@@ -1,0 +1,677 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { authenticate, AuthenticationRequiredError, connectSocket } from "./api";
+import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, ServerEvent, User } from "./types";
+import {
+  defaultSettings,
+  dolphinGameKey,
+  gameName,
+  games,
+  type ActiveView,
+  type AuthMode,
+  type AuthSubmission,
+  type ChatLine,
+  type ClientState,
+  type CreateLobbySubmission,
+  type DolphinGame,
+  type GameOption,
+  type GameId,
+  type LaunchState,
+  type PlayerMenu,
+  type QueueState,
+  type ReplayEntry,
+} from "./app-model";
+import {
+  configureDolphin,
+  launchDolphinMatch,
+  launchReplay,
+  listReplays,
+  loadClientState,
+  refreshDolphinGameList,
+  saveClientState,
+  selectOtherGamesFolder,
+  selectSetupFile,
+  subscribeDolphinExit,
+  subscribeDolphinStatus,
+  subscribeFileDrop,
+  validateSetupFile,
+} from "./services/native";
+import { AuthView, LoadingView } from "./ui/AuthView";
+import { MainView } from "./ui/MainView";
+import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, type SetupCallbacks } from "./ui/overlays";
+
+let nextMessageKey = 0;
+function messageKey(): string {
+  nextMessageKey += 1;
+  return `${Date.now()}-${nextMessageKey}`;
+}
+
+
+function App() {
+  const [settings, setSettings] = useState(defaultSettings);
+  const [dolphinGames, setDolphinGames] = useState<DolphinGame[]>([]);
+  const [stateLoaded, setStateLoaded] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showSetup, setShowSetup] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [token, setToken] = useState("");
+  const [user, setUser] = useState<User | null>(null);
+  const [error, setError] = useState("");
+  const [connected, setConnected] = useState(false);
+  const [queueState, setQueueState] = useState<QueueState>("idle");
+  const [partySize, setPartySize] = useState<2 | 4>(2);
+  const [queueGame, setQueueGame] = useState<GameId>("project-plus");
+  const [challengeGame, setChallengeGame] = useState<GameId>("project-plus");
+  const [chat, setChat] = useState<ChatLine[]>([]);
+  const [chatCoolingDown, setChatCoolingDown] = useState(false);
+  const [online, setOnline] = useState<Map<string, User>>(new Map());
+  const [onlineCount, setOnlineCount] = useState(0);
+  const [playerFilter, setPlayerFilter] = useState("");
+  const [gameLobbies, setGameLobbies] = useState<GameLobbySummary[]>([]);
+  const [gameLobbyFilter, setGameLobbyFilter] = useState("");
+  const [gameLobby, setGameLobby] = useState<GameLobbyState | null>(null);
+  const [showCreateLobby, setShowCreateLobby] = useState(false);
+  const [passwordLobby, setPasswordLobby] = useState<GameLobbySummary | null>(null);
+  const [match, setMatch] = useState<MatchFound | null>(null);
+  const [launchState, setLaunchState] = useState<LaunchState>("idle");
+  const [incomingChallenge, setIncomingChallenge] = useState<IncomingChallenge | null>(null);
+  const [playerMenu, setPlayerMenu] = useState<PlayerMenu | null>(null);
+  const [activeView, setActiveView] = useState<ActiveView>("lobby");
+  const [replays, setReplays] = useState<ReplayEntry[]>([]);
+  const [replayFolder, setReplayFolder] = useState("");
+  const [replayFilter, setReplayFilter] = useState("");
+  const [replayLoading, setReplayLoading] = useState(false);
+  const socketRef = useRef<WebSocket | null>(null);
+  const settingsRef = useRef(settings);
+  const customGameMapRef = useRef<Map<string, DolphinGame>>(new Map());
+  const launchedMatchesRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    let stopExitListening: (() => void) | undefined;
+    let stopStatusListening: (() => void) | undefined;
+    void subscribeDolphinStatus((payload) => {
+      if (!launchedMatchesRef.current.has(payload.matchId)) return;
+      if (payload.state === "connecting") setLaunchState("connecting");
+      else if (payload.state === "started") setLaunchState("started");
+      else {
+        setLaunchState("failed");
+        setError(payload.reason || "Dolphin could not start the game");
+      }
+    }).then((unlisten) => {
+      stopStatusListening = unlisten;
+    }).catch((reason) => setError(`Could not monitor Dolphin status: ${String(reason)}`));
+    void subscribeDolphinExit((payload) => {
+      if (payload.matchId.startsWith("replay-")) {
+        if (payload.result !== "normal") setError(`Replay playback ended unexpectedly${payload.exitCode === null ? "" : ` (code ${payload.exitCode})`}`);
+        return;
+      }
+      launchedMatchesRef.current.delete(payload.matchId);
+      if (payload.result === "failed") {
+        setLaunchState("failed");
+        return;
+      }
+      if (socketRef.current?.readyState === WebSocket.OPEN)
+        socketRef.current.send(JSON.stringify({ action: "match_ended", match_id: payload.matchId }));
+      setMatch((current) => current?.match_id === payload.matchId ? null : current);
+      setQueueState("idle");
+      setLaunchState("idle");
+      const description = payload.result === "normal"
+        ? "Match ended"
+        : `Dolphin exited unexpectedly${payload.exitCode === null ? "" : ` (code ${payload.exitCode})`}`;
+      setChat((current) => [...current.slice(-199), {
+        key: messageKey(),
+        author: "System",
+        body: description,
+        system: true,
+      }]);
+      if (payload.result !== "normal") setError(description);
+    }).then((unlisten) => {
+      stopExitListening = unlisten;
+    }).catch((reason) => setError(`Could not monitor Dolphin: ${String(reason)}`));
+    return () => {
+      stopStatusListening?.();
+      stopExitListening?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    void loadClientState()
+      .then((state) => {
+        setSettings({
+          serverUrl: ["", "ws://127.0.0.1:8080", "ws://localhost:8080"].includes(state.settings?.serverUrl?.trim() ?? "")
+            ? defaultSettings.serverUrl
+            : state.settings.serverUrl.trim(),
+          saveReplays: state.settings?.saveReplays ?? defaultSettings.saveReplays,
+          brawlIsoPath: state.settings?.brawlIsoPath ?? defaultSettings.brawlIsoPath,
+          projectPlusSdPath: state.settings?.projectPlusSdPath ?? defaultSettings.projectPlusSdPath,
+          otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
+          setupComplete: state.settings?.setupComplete ?? defaultSettings.setupComplete,
+        });
+        setToken(state.token ?? "");
+        setUser(state.user ?? null);
+        localStorage.removeItem("brawlback.settings");
+      })
+      .catch((reason) => setError(`Could not load local client settings: ${String(reason)}`))
+      .finally(() => setStateLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    if (!stateLoaded) return;
+    let disposed = false;
+    void refreshDolphinGameList(settings.otherGamesPath)
+      .then((result) => {
+        if (disposed) return;
+        customGameMapRef.current = new Map(result.map((game) => [dolphinGameKey(game), game]));
+        setDolphinGames(result);
+      })
+      .catch((reason) => { if (!disposed) setError(`Could not refresh Dolphin game list: ${String(reason)}`); });
+    return () => { disposed = true; };
+  }, [stateLoaded, settings.otherGamesPath]);
+
+  useEffect(() => {
+    if (!stateLoaded) return;
+    const saveTimer = window.setTimeout(() => {
+      void saveClientState({ settings, token, user })
+        .catch((reason) => setError(`Could not save local client settings: ${String(reason)}`));
+    }, 100);
+    return () => window.clearTimeout(saveTimer);
+  }, [settings, token, user, stateLoaded]);
+
+  useEffect(() => {
+    if (stateLoaded && user && !settings.setupComplete) setShowSetup(true);
+  }, [stateLoaded, user, settings.setupComplete]);
+
+  useEffect(() => {
+    if (settings.brawlIsoPath && !settings.projectPlusSdPath) {
+      setQueueGame("brawl");
+      setChallengeGame("brawl");
+    }
+  }, [settings.brawlIsoPath, settings.projectPlusSdPath]);
+
+  useEffect(() => {
+    if (!stateLoaded || !token) return;
+    let disposed = false;
+    let retryTimer: number | undefined;
+
+    const scheduleReconnect = () => {
+      setConnected(false);
+      if (disposed || retryTimer !== undefined) return;
+      retryTimer = window.setTimeout(connect, 5000);
+    };
+
+    const connect = async () => {
+      retryTimer = undefined;
+      if (disposed) return;
+      try {
+        const socket = await connectSocket(
+          settings,
+          token,
+          (event) => handleEvent(event),
+          scheduleReconnect,
+        );
+        if (disposed) {
+          socket.close();
+          return;
+        }
+        socket.onopen = () => {
+          if (disposed) return;
+          setConnected(true);
+          setError((current) => current === "Connection failed" ? "" : current);
+        };
+        socketRef.current = socket;
+      } catch (reason) {
+        if (reason instanceof AuthenticationRequiredError) {
+          setToken("");
+          setUser(null);
+          setError("Session expired. Sign in again.");
+          return;
+        }
+        setError("Connection failed");
+        scheduleReconnect();
+      }
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+      const socket = socketRef.current;
+      socketRef.current = null;
+      socket?.close();
+      setConnected(false);
+    };
+  }, [token, settings.serverUrl, stateLoaded]);
+
+  useEffect(() => {
+    if (!connected) return;
+    const timer = window.setTimeout(() => {
+      if (socketRef.current?.readyState === WebSocket.OPEN)
+        socketRef.current.send(JSON.stringify({ action: "players_search", query: playerFilter.trim() }));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [connected, playerFilter]);
+
+  useEffect(() => {
+    if (!connected) return;
+    const timer = window.setTimeout(() => {
+      if (socketRef.current?.readyState === WebSocket.OPEN)
+        socketRef.current.send(JSON.stringify({ action: "game_lobbies_list", query: gameLobbyFilter.trim() }));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [connected, gameLobbyFilter]);
+
+  useEffect(() => {
+    if (!playerMenu) return;
+    const closeMenu = () => setPlayerMenu(null);
+    window.addEventListener("pointerdown", closeMenu);
+    return () => window.removeEventListener("pointerdown", closeMenu);
+  }, [playerMenu]);
+
+  useEffect(() => {
+    if (!user || !error) return;
+    const timer = window.setTimeout(() => setError(""), 6000);
+    return () => window.clearTimeout(timer);
+  }, [error, user]);
+
+  useEffect(() => {
+    if (!incomingChallenge) return;
+    const remaining = Math.max(0, Date.parse(incomingChallenge.expires_at) - Date.now());
+    const timer = window.setTimeout(() => {
+      setIncomingChallenge((current) => current?.challenge_id === incomingChallenge.challenge_id ? null : current);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [incomingChallenge]);
+
+  function handleEvent(event: ServerEvent) {
+    if (event.type === "hello") {
+      setConnected(true);
+      setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
+      setOnlineCount(event.online_count);
+      setChat(event.history.map((message, index) => ({
+        key: `history-${message.sent_at}-${index}`,
+        author: message.user.display_name,
+        body: message.body,
+      })));
+      return;
+    }
+    if (event.type === "lobby_snapshot") {
+      setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
+      setOnlineCount(event.online_count);
+      setChat(event.history.map((message, index) => ({
+        key: `history-${message.sent_at}-${index}`,
+        author: message.user.display_name,
+        body: message.body,
+      })));
+      return;
+    }
+    if (event.type === "player_directory") {
+      setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
+      setOnlineCount(event.online_count);
+      return;
+    }
+    if (event.type === "presence_summary") {
+      setOnlineCount(event.online_count);
+      return;
+    }
+    if (event.type === "game_lobby_list") {
+      setGameLobbies(event.lobbies);
+      return;
+    }
+    if (event.type === "game_lobby_snapshot") {
+      setGameLobby({ lobby: event.lobby, host_id: event.host_id, members: event.members });
+      setPasswordLobby(null);
+      setShowCreateLobby(false);
+      setQueueState("idle");
+      return;
+    }
+    if (event.type === "game_lobby_left") {
+      setGameLobby(null);
+      return;
+    }
+    if (event.type === "game_lobby_closed") {
+      setGameLobby(null);
+      setError(event.reason);
+      return;
+    }
+    if (event.type === "presence") {
+      setOnline((current) => {
+        const next = new Map(current);
+        if (event.event === "join") next.set(event.user.id, event.user);
+        else next.delete(event.user.id);
+        return next;
+      });
+      return;
+    }
+    if (event.type === "presence_batch") {
+      setOnline((current) => {
+        const next = new Map(current);
+        for (const player of event.joined) next.set(player.id, player);
+        for (const playerId of event.left) next.delete(playerId);
+        return next;
+      });
+      return;
+    }
+    if (event.type === "chat") {
+      setChat((current) => [...current.slice(-199), { key: messageKey(), author: event.user.display_name, body: event.body }]);
+      return;
+    }
+    if (event.type === "queue") {
+      setQueueState(event.state);
+      return;
+    }
+    if (event.type === "challenge_received") {
+      setIncomingChallenge(event);
+      return;
+    }
+    if (event.type === "challenge_sent") {
+      setChat((current) => [...current.slice(-199), { key: messageKey(), author: "System", body: `Challenge sent to ${event.to.display_name}`, system: true }]);
+      return;
+    }
+    if (event.type === "challenge_resolved") {
+      setIncomingChallenge((current) => current?.challenge_id === event.challenge_id ? null : current);
+      setChat((current) => [...current.slice(-199), { key: messageKey(), author: "System", body: `${event.user.display_name} ${event.status} the challenge`, system: true }]);
+      return;
+    }
+    if (event.type === "match_cancelled") {
+      setMatch((current) => current?.match_id === event.match_id ? null : current);
+      setQueueState("idle");
+      setLaunchState("idle");
+      setError(event.reason);
+      return;
+    }
+    if (event.type === "match_found") {
+      setGameLobby(null);
+      setQueueState("matched");
+      setMatch(event);
+      setLaunchState("launching");
+      void launchDolphin(event);
+      setChat((current) => [...current, { key: messageKey(), author: "System", body: `Match ${event.match_id.slice(0, 8)} found`, system: true }]);
+      return;
+    }
+    if (event.type === "error") setError(event.error);
+  }
+
+  function send(message: object): boolean {
+    if (socketRef.current?.readyState !== WebSocket.OPEN) {
+      setError("Not connected to the server");
+      return false;
+    }
+    socketRef.current.send(JSON.stringify(message));
+    return true;
+  }
+
+  function submitChat(body: string): boolean {
+    if (chatCoolingDown || !body.trim()) return false;
+    if (!send({ action: "chat_send", body: body.trim() })) return false;
+    setChatCoolingDown(true);
+    window.setTimeout(() => setChatCoolingDown(false), 2000);
+    return true;
+  }
+
+  async function submitAuth(submission: AuthSubmission) {
+    setError("");
+    if (authMode === "register" && submission.password !== submission.confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+    try {
+      const result = await authenticate(settings, authMode, {
+        username: submission.username,
+        password: submission.password,
+        ...(authMode === "register" ? { display_name: submission.displayName ?? "" } : {}),
+      });
+      setUser(result.user);
+      setToken(result.token);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Authentication failed");
+    }
+  }
+
+  function toggleQueue() {
+    if (queueState === "searching") {
+      send({ action: "queue_leave" });
+      setQueueState("idle");
+      return;
+    }
+    if (!isGameAvailable(queueGame)) {
+      setError(queueGame === "project-plus" ? "Select a Brawl ISO and Project+ SD card before matchmaking" : "Select a Brawl ISO before matchmaking");
+      setShowSetup(true);
+      return;
+    }
+    setMatch(null);
+    setLaunchState("idle");
+    send({ action: "queue_join", game: queueGame, mode: "unranked", players: partySize });
+    setQueueState("searching");
+  }
+
+  function joinGameLobby(lobby: GameLobbySummary, password = "") {
+    if (!isGameAvailable(lobby.game)) {
+      setError(`${lobby.game_name || gameName(lobby.game, gameOptions)} is not available in your Dolphin game list`);
+      return;
+    }
+    if (lobby.password_protected && !password) {
+      setPasswordLobby(lobby);
+      return;
+    }
+    send({ action: "game_lobby_join", lobby_id: lobby.id, password });
+  }
+
+  function createGameLobby(submission: CreateLobbySubmission) {
+    if (!isGameAvailable(submission.game)) {
+      setError(`${gameName(submission.game, gameOptions)} is not available`);
+      return;
+    }
+    send({
+      action: "game_lobby_create",
+      name: submission.name,
+      game: submission.game,
+      game_name: gameName(submission.game, gameOptions),
+      max_players: submission.maxPlayers,
+      password: submission.password,
+    });
+  }
+
+  function challengePlayer(player: User) {
+    if (!isGameAvailable(challengeGame)) {
+      setError(challengeGame === "project-plus" ? "Project+ is not configured" : "Brawl is not configured");
+      setShowSetup(true);
+      return;
+    }
+    send({ action: "challenge_send", target_player_id: player.id, game: challengeGame });
+    setPlayerMenu(null);
+  }
+
+  function respondToChallenge(accept: boolean) {
+    if (!incomingChallenge) return;
+    if (accept && !isGameAvailable(incomingChallenge.game)) {
+      setError(`${gameName(incomingChallenge.game, gameOptions)} is not configured`);
+      setShowSetup(true);
+      return;
+    }
+    send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept });
+    setIncomingChallenge(null);
+  }
+
+  async function launchDolphin(ticket: MatchFound | null = match) {
+    if (!ticket || launchedMatchesRef.current.has(ticket.match_id)) return;
+    launchedMatchesRef.current.add(ticket.match_id);
+    setLaunchState("launching");
+    setError("");
+    try {
+      const launchParameters = games.find((game) => game.id === ticket.game)?.launch;
+      const customGame = customGameMapRef.current.get(ticket.game);
+      await launchDolphinMatch(
+        ticket,
+        settingsRef.current,
+        customGame,
+        launchParameters?.gamecubeMemoryCardPath,
+        launchParameters?.wiiNandPath,
+      );
+    } catch (reason) {
+      launchedMatchesRef.current.delete(ticket.match_id);
+      setLaunchState("failed");
+      setError(String(reason));
+    }
+  }
+
+  async function refreshReplays() {
+    setReplayLoading(true);
+    setError("");
+    try {
+      const result = await listReplays();
+      setReplays(result);
+      const folders = [...new Set(result.map((entry) => entry.folder))];
+      setReplayFolder((current) => current && folders.includes(current) ? current : (folders[0] ?? ""));
+    } catch (reason) {
+      setError(`Could not load replays: ${String(reason)}`);
+    } finally {
+      setReplayLoading(false);
+    }
+  }
+
+  async function playReplay(replay: ReplayEntry) {
+    setError("");
+    try {
+      await launchReplay(replay, settingsRef.current);
+    } catch (reason) {
+      setError(`Could not play replay: ${String(reason)}`);
+    }
+  }
+
+  useEffect(() => {
+    if (activeView === "replays") void refreshReplays();
+  }, [activeView]);
+
+  const customGameMap = useMemo(() => {
+    const result = new Map<string, DolphinGame>();
+    for (const game of dolphinGames) result.set(dolphinGameKey(game), game);
+    return result;
+  }, [dolphinGames]);
+  const gameOptions = useMemo<ReadonlyArray<GameOption>>(() => {
+    const knownBrawlIds = new Set(["RSBE01", "RSBP01", "RSBJ01", "RSBK01"]);
+    const custom = [...customGameMap.entries()]
+      .filter(([, game]) => game.revision <= 255 && !knownBrawlIds.has(game.gameId) && !game.gameId.startsWith("ID-Project+"))
+      .map(([id, game]) => ({ id, name: `${game.name} · ${game.gameId} · Rev ${game.revision}` }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    return [...games, ...custom];
+  }, [customGameMap]);
+  const sortedUsers = useMemo(() => [...online.values()].sort((a, b) => a.display_name.localeCompare(b.display_name)), [online]);
+  function isGameAvailable(game: string): boolean {
+    if (game.startsWith("dolphin:")) return customGameMap.has(game);
+    if (!settings.brawlIsoPath) return false;
+    return game !== "project-plus" || Boolean(settings.projectPlusSdPath);
+  }
+  const filteredUsers = useMemo(() => {
+    const query = playerFilter.trim().toLocaleLowerCase();
+    if (!query) return sortedUsers;
+    return sortedUsers.filter((player) => player.display_name.toLocaleLowerCase().includes(query));
+  }, [playerFilter, sortedUsers]);
+  const filteredGameLobbies = useMemo(() => {
+    const query = gameLobbyFilter.trim().toLocaleLowerCase();
+    if (!query) return gameLobbies;
+    return gameLobbies.filter((lobby) => lobby.name.toLocaleLowerCase().includes(query) || (lobby.game_name || gameName(lobby.game, gameOptions)).toLocaleLowerCase().includes(query));
+  }, [gameLobbies, gameLobbyFilter, gameOptions]);
+  const replayFolders = useMemo(() => [...new Set(replays.map((entry) => entry.folder))].sort().reverse(), [replays]);
+  const filteredReplays = useMemo(() => {
+    const query = replayFilter.trim().toLocaleLowerCase();
+    return replays.filter((entry) => (!replayFolder || entry.folder === replayFolder) && (!query || entry.fileName.toLocaleLowerCase().includes(query) || entry.characters.some((character) => character.toLocaleLowerCase().includes(query))));
+  }, [replays, replayFolder, replayFilter]);
+
+  const setupCallbacks: SetupCallbacks = {
+    selectFile: selectSetupFile,
+    validateFile: validateSetupFile,
+    subscribeFileDrop,
+  };
+
+  const overlays = <>
+    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
+    {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
+    {showSettings && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
+    {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
+  </>;
+
+  if (!stateLoaded) return <LoadingView />;
+
+  if (!user) {
+    return <AuthView
+      mode={authMode}
+      error={error}
+      onModeChange={(mode) => { setError(""); setAuthMode(mode); }}
+      onSubmit={submitAuth}
+      onOpenSettings={() => setShowSettings(true)}
+    >{overlays}</AuthView>;
+  }
+
+  return <>
+    <MainView
+      user={user}
+      connected={connected}
+      activeView={activeView}
+      error={error}
+      onlineCount={onlineCount}
+      users={sortedUsers}
+      filteredUsers={filteredUsers}
+      playerFilter={playerFilter}
+      chat={chat}
+      chatCoolingDown={chatCoolingDown}
+      queueState={queueState}
+      queueGame={queueGame}
+      partySize={partySize}
+      match={match}
+      launchState={launchState}
+      gameLobbies={filteredGameLobbies}
+      gameLobbyFilter={gameLobbyFilter}
+      gameLobby={gameLobby}
+      incomingChallenge={incomingChallenge}
+      playerMenu={playerMenu}
+      challengeGame={challengeGame}
+      replayFolders={replayFolders}
+      replayFolder={replayFolder}
+      replayFilter={replayFilter}
+      replays={filteredReplays}
+      replayLoading={replayLoading}
+      gameOptions={gameOptions}
+      isGameAvailable={isGameAvailable}
+      onActiveViewChange={setActiveView}
+      onPlayerFilterChange={setPlayerFilter}
+      onPlayerMenuOpen={(player, x, y) => {
+        setChallengeGame(settings.projectPlusSdPath && settings.brawlIsoPath ? "project-plus" : "brawl");
+        setPlayerMenu({ player, x, y });
+      }}
+      onSignOut={() => {
+        setToken("");
+        setUser(null);
+        setOnline(new Map());
+        setOnlineCount(0);
+        setChat([]);
+      }}
+      onOpenSettings={() => setShowSettings(true)}
+      onDismissError={() => setError("")}
+      onSendChat={submitChat}
+      onQueueGameChange={setQueueGame}
+      onPartySizeChange={setPartySize}
+      onToggleQueue={toggleQueue}
+      onOpenSetup={() => setShowSetup(true)}
+      onRetryLaunch={() => void launchDolphin()}
+      onGameLobbyFilterChange={setGameLobbyFilter}
+      onOpenCreateLobby={() => setShowCreateLobby(true)}
+      onJoinLobby={joinGameLobby}
+      onKickLobbyMember={(playerId) => send({ action: "game_lobby_kick", player_id: playerId })}
+      onStartLobby={() => { send({ action: "game_lobby_start" }); }}
+      onLeaveLobby={() => { send({ action: "game_lobby_leave" }); }}
+      onRespondToChallenge={respondToChallenge}
+      onReplayFolderChange={setReplayFolder}
+      onReplayFilterChange={setReplayFilter}
+      onRefreshReplays={() => void refreshReplays()}
+      onPlayReplay={(replay) => void playReplay(replay)}
+      onChallengeGameChange={setChallengeGame}
+      onChallengePlayer={challengePlayer}
+    />
+    {overlays}
+  </>;
+}
+
+export default App;

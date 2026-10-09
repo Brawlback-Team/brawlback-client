@@ -1,0 +1,925 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
+use tauri::{Emitter, Manager, State};
+
+#[derive(Default)]
+struct DolphinProcessState(Mutex<Option<String>>);
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DolphinExited {
+    match_id: String,
+    result: String,
+    exit_code: Option<i32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DolphinStatus {
+    match_id: String,
+    state: String,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DolphinGame {
+    name: String,
+    path: String,
+    game_id: String,
+    revision: u16,
+    disc_number: u8,
+    platform: u8,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientSettings {
+    server_url: String,
+    #[serde(default = "default_save_replays")]
+    save_replays: bool,
+    #[serde(default)]
+    brawl_iso_path: String,
+    #[serde(default)]
+    project_plus_sd_path: String,
+    #[serde(default)]
+    other_games_path: String,
+    #[serde(default)]
+    setup_complete: bool,
+}
+
+fn default_save_replays() -> bool {
+    true
+}
+
+impl Default for ClientSettings {
+    fn default() -> Self {
+        Self {
+            server_url: "ws://15.204.91.26".into(),
+            save_replays: default_save_replays(),
+            brawl_iso_path: String::new(),
+            project_plus_sd_path: String::new(),
+            other_games_path: String::new(),
+            setup_complete: false,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StoredUser {
+    id: String,
+    username: String,
+    display_name: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ClientState {
+    settings: ClientSettings,
+    token: String,
+    user: Option<StoredUser>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RosterPlayer {
+    player_id: String,
+    display_name: String,
+    seat: u8,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct MatchTicket {
+    match_id: String,
+    player_id: String,
+    seat: u8,
+    players: Vec<RosterPlayer>,
+    rendezvous_addr: String,
+    rendezvous_token: String,
+    expires_at: String,
+    #[serde(default)]
+    test_solo: bool,
+    game: String,
+    #[serde(default)]
+    brawl_iso_path: String,
+    #[serde(default)]
+    project_plus_sd_path: String,
+    #[serde(default)]
+    game_path: String,
+    #[serde(default)]
+    game_id: String,
+    #[serde(default)]
+    game_revision: u16,
+    #[serde(default)]
+    status_path: String,
+    #[serde(default)]
+    replay_output_path: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplayEntry {
+    path: String,
+    folder: String,
+    file_name: String,
+    game: String,
+    size: u64,
+    modified_ms: u64,
+    characters: Vec<String>,
+}
+
+const REPLAY_HEADER_SIZE: usize = 32;
+const CHARACTER_OFFSETS: [usize; 4] = [0xB0, 0x10C, 0x168, 0x1C4];
+
+fn decompress_lz11(encoded: &[u8]) -> Option<Vec<u8>> {
+    if encoded.len() < 4 || encoded[0] != 0x11 {
+        return None;
+    }
+
+    let short_size =
+        usize::from(encoded[1]) | (usize::from(encoded[2]) << 8) | (usize::from(encoded[3]) << 16);
+    let (output_size, mut input_offset) = if short_size == 0 {
+        if encoded.len() < 8 {
+            return None;
+        }
+        (
+            u32::from_le_bytes(encoded[4..8].try_into().ok()?) as usize,
+            8,
+        )
+    } else {
+        (short_size, 4)
+    };
+    // Replay metadata is small. Reject unreasonable sizes before allocating for malformed files.
+    if output_size == 0 || output_size > 16 * 1024 * 1024 {
+        return None;
+    }
+
+    let mut output = Vec::with_capacity(output_size);
+    while output.len() < output_size {
+        let flags = *encoded.get(input_offset)?;
+        input_offset += 1;
+        for bit in 0..8 {
+            if output.len() == output_size {
+                break;
+            }
+            if flags & (0x80 >> bit) == 0 {
+                output.push(*encoded.get(input_offset)?);
+                input_offset += 1;
+                continue;
+            }
+
+            let first = *encoded.get(input_offset)?;
+            input_offset += 1;
+            let high = first >> 4;
+            let (length, displacement) = match high {
+                0 => {
+                    let second = *encoded.get(input_offset)?;
+                    let third = *encoded.get(input_offset + 1)?;
+                    input_offset += 2;
+                    (
+                        ((usize::from(first & 0x0f) << 4) | usize::from(second >> 4)) + 0x11,
+                        ((usize::from(second & 0x0f) << 8) | usize::from(third)) + 1,
+                    )
+                }
+                1 => {
+                    let second = *encoded.get(input_offset)?;
+                    let third = *encoded.get(input_offset + 1)?;
+                    let fourth = *encoded.get(input_offset + 2)?;
+                    input_offset += 3;
+                    (
+                        ((usize::from(first & 0x0f) << 12)
+                            | (usize::from(second) << 4)
+                            | usize::from(third >> 4))
+                            + 0x111,
+                        ((usize::from(third & 0x0f) << 8) | usize::from(fourth)) + 1,
+                    )
+                }
+                _ => {
+                    let second = *encoded.get(input_offset)?;
+                    input_offset += 1;
+                    (
+                        usize::from(high) + 1,
+                        ((usize::from(first & 0x0f) << 8) | usize::from(second)) + 1,
+                    )
+                }
+            };
+            if displacement > output.len() || output.len().checked_add(length)? > output_size {
+                return None;
+            }
+            for _ in 0..length {
+                let value = output[output.len() - displacement];
+                output.push(value);
+            }
+        }
+    }
+    Some(output)
+}
+
+fn character_name(id: u8) -> Option<&'static str> {
+    Some(match id {
+        0x00 => "Mario",
+        0x01 => "Donkey Kong",
+        0x02 => "Link",
+        0x03 => "Samus",
+        0x04 => "Zero Suit Samus",
+        0x05 => "Yoshi",
+        0x06 => "Kirby",
+        0x07 => "Fox",
+        0x08 => "Pikachu",
+        0x09 => "Luigi",
+        0x0A => "Captain Falcon",
+        0x0B => "Ness",
+        0x0C => "Bowser",
+        0x0D => "Peach",
+        0x0E => "Zelda",
+        0x0F => "Sheik",
+        0x10 => "Ice Climbers",
+        0x11 => "Popo",
+        0x12 => "Nana",
+        0x13 => "Marth",
+        0x14 => "Mr. Game & Watch",
+        0x15 => "Falco",
+        0x16 => "Ganondorf",
+        0x17 => "Wario",
+        0x18 => "Meta Knight",
+        0x19 => "Pit",
+        0x1A => "Olimar",
+        0x1B => "Lucas",
+        0x1C => "Diddy Kong",
+        0x1D | 0x1E => "Charizard",
+        0x1F | 0x20 => "Squirtle",
+        0x21 | 0x22 => "Ivysaur",
+        0x23 => "King Dedede",
+        0x24 => "Lucario",
+        0x25 => "Ike",
+        0x26 => "R.O.B.",
+        0x27 => "Jigglypuff",
+        0x28 => "Toon Link",
+        0x29 => "Wolf",
+        0x2A => "Snake",
+        0x2B => "Sonic",
+        0x2C => "Giga Bowser",
+        0x2D => "Wario-Man",
+        0x2E => "Red Alloy",
+        0x2F => "Blue Alloy",
+        0x30 => "Yellow Alloy",
+        0x31 => "Green Alloy",
+        0x48 => "Pokémon Trainer",
+        0x3E => return None,
+        _ => return None,
+    })
+}
+
+fn replay_characters(path: &Path) -> Vec<String> {
+    let Ok(encoded) = fs::read(path) else {
+        return Vec::new();
+    };
+    let Some(data) = encoded.get(REPLAY_HEADER_SIZE..) else {
+        return Vec::new();
+    };
+    let payload = if data.first() == Some(&0x11) {
+        let Some(payload) = decompress_lz11(data) else {
+            return Vec::new();
+        };
+        payload
+    } else {
+        data.to_vec()
+    };
+
+    characters_from_replay_payload(&payload)
+}
+
+fn characters_from_replay_payload(payload: &[u8]) -> Vec<String> {
+    let signature_search_length = payload.len().min(0x100);
+    let Some(replay_start) = payload[..signature_search_length]
+        .windows(4)
+        .position(|value| value == b"PR05")
+    else {
+        return Vec::new();
+    };
+
+    CHARACTER_OFFSETS
+        .iter()
+        .filter_map(|&offset| {
+            let offset = replay_start.checked_add(offset)?;
+            let id = *payload.get(offset)?;
+            let controller = *payload.get(offset + 1)?;
+            (controller != 0x03).then(|| {
+                character_name(id)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Unknown (0x{id:02X})"))
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    #[test]
+    fn decompresses_lz11_literals() {
+        assert_eq!(
+            decompress_lz11(&[0x11, 3, 0, 0, 0, b'A', b'B', b'C']),
+            Some(b"ABC".to_vec())
+        );
+    }
+
+    #[test]
+    fn reads_character_slots_relative_to_replay_signature() {
+        let mut payload = vec![0_u8; 0x22 + 0x1C4 + 2];
+        payload[0x22..0x26].copy_from_slice(b"PR05");
+        payload[0x22 + 0xB0] = 0x14;
+        payload[0x22 + 0x10C] = 0x29;
+        payload[0x22 + 0x168] = 0x3E;
+        payload[0x22 + 0x168 + 1] = 0x03;
+        payload[0x22 + 0x1C4] = 0x3E;
+        payload[0x22 + 0x1C4 + 1] = 0x03;
+
+        assert_eq!(
+            characters_from_replay_payload(&payload),
+            ["Mr. Game & Watch", "Wolf"]
+        );
+    }
+}
+
+#[derive(Serialize)]
+struct ReplayLaunchTicket {
+    mode: &'static str,
+    match_id: String,
+    game: String,
+    brawl_iso_path: String,
+    project_plus_sd_path: String,
+    replay_path: String,
+    status_path: String,
+}
+
+fn validate_brawl_iso(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("The selected Brawl ISO does not exist".into());
+    }
+    if path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.eq_ignore_ascii_case("iso"))
+        != Some(true)
+    {
+        return Err("Select an uncompressed Super Smash Bros. Brawl .iso file".into());
+    }
+
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut disc_id = [0_u8; 6];
+    file.read_exact(&mut disc_id)
+        .map_err(|_| "The selected file is not a valid Wii disc image".to_string())?;
+    const BRAWL_DISC_IDS: [&[u8; 6]; 4] = [b"RSBE01", b"RSBP01", b"RSBJ01", b"RSBK01"];
+    if !BRAWL_DISC_IDS.contains(&&disc_id) {
+        return Err("The selected ISO is not Super Smash Bros. Brawl".into());
+    }
+    Ok(())
+}
+
+fn validate_project_plus_sd(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("The selected Project+ SD card image does not exist".into());
+    }
+    let valid_extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| {
+            value.eq_ignore_ascii_case("raw") || value.eq_ignore_ascii_case("img")
+        });
+    if !valid_extension {
+        return Err("Select a Project+ .raw or .img SD card image".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn validate_setup_file(kind: String, path: String) -> Result<String, String> {
+    let selected = PathBuf::from(path.trim());
+    match kind.as_str() {
+        "brawl" => validate_brawl_iso(&selected)?,
+        "project-plus" => validate_project_plus_sd(&selected)?,
+        _ => return Err("Unknown setup file type".into()),
+    }
+    Ok(selected.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn validate_save_path(kind: String, path: String) -> Result<String, String> {
+    let selected = PathBuf::from(path.trim());
+    match kind.as_str() {
+        "gamecube" if !selected.is_file() => {
+            return Err("The selected GameCube memory card does not exist".into())
+        }
+        "wii" if !selected.is_dir() => {
+            return Err("The selected Wii NAND folder does not exist".into())
+        }
+        "gamecube" | "wii" => {}
+        _ => return Err("Unknown save data type".into()),
+    }
+    Ok(selected.to_string_lossy().into_owned())
+}
+
+fn client_state_path() -> Result<PathBuf, String> {
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let directory = executable
+        .parent()
+        .ok_or_else(|| "Could not determine the client executable directory".to_string())?;
+    Ok(directory.join("brawlback-client.json"))
+}
+
+fn bundled_dolphin_path() -> Result<PathBuf, String> {
+    let client = std::env::current_exe().map_err(|error| error.to_string())?;
+    let directory = client
+        .parent()
+        .ok_or_else(|| "Could not determine the client executable directory".to_string())?;
+    let dolphin = directory.join("Dolphin").join("Dolphin.exe");
+    if !dolphin.is_file() {
+        return Err(format!(
+            "Bundled Dolphin.exe is missing from {}",
+            directory.join("Dolphin").display()
+        ));
+    }
+    Ok(dolphin)
+}
+
+fn client_directory() -> Result<PathBuf, String> {
+    std::env::current_exe()
+        .map_err(|error| error.to_string())?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "Could not determine the client executable directory".to_string())
+}
+
+fn replay_root() -> Result<PathBuf, String> {
+    Ok(client_directory()?.join("Replays"))
+}
+
+#[tauri::command]
+fn list_replays() -> Result<Vec<ReplayEntry>, String> {
+    let root = replay_root()?;
+    fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    let mut entries = Vec::new();
+    let mut pending = vec![root.clone()];
+    while let Some(directory) = pending.pop() {
+        for item in fs::read_dir(&directory).map_err(|error| error.to_string())? {
+            let item = item.map_err(|error| error.to_string())?;
+            let path = item.path();
+            let file_type = item.file_type().map_err(|error| error.to_string())?;
+            if file_type.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            if !file_type.is_file()
+                || path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .map(|value| value.eq_ignore_ascii_case("bin"))
+                    != Some(true)
+            {
+                continue;
+            }
+            let relative = path
+                .strip_prefix(&root)
+                .map_err(|error| error.to_string())?;
+            let components: Vec<_> = relative.components().collect();
+            let game = components
+                .first()
+                .map(|value| value.as_os_str().to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Unknown".into());
+            let folder = relative
+                .parent()
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let metadata = item.metadata().map_err(|error| error.to_string())?;
+            let modified_ms = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|value| value.as_millis() as u64)
+                .unwrap_or(0);
+            entries.push(ReplayEntry {
+                characters: replay_characters(&path),
+                path: path.to_string_lossy().into_owned(),
+                folder,
+                file_name: item.file_name().to_string_lossy().into_owned(),
+                game,
+                size: metadata.len(),
+                modified_ms,
+            });
+        }
+    }
+    entries.sort_by(|left, right| right.modified_ms.cmp(&left.modified_ms));
+    Ok(entries)
+}
+
+#[tauri::command]
+fn load_client_state() -> Result<ClientState, String> {
+    let path = client_state_path()?;
+    if !path.exists() {
+        return Ok(ClientState::default());
+    }
+    let encoded = fs::read(path).map_err(|error| error.to_string())?;
+    let mut state: ClientState = serde_json::from_slice(&encoded)
+        .map_err(|error| format!("Could not read client settings: {error}"))?;
+    if !state.settings.brawl_iso_path.is_empty()
+        && validate_brawl_iso(Path::new(&state.settings.brawl_iso_path)).is_err()
+    {
+        state.settings.brawl_iso_path.clear();
+    }
+    if !state.settings.project_plus_sd_path.is_empty()
+        && validate_project_plus_sd(Path::new(&state.settings.project_plus_sd_path)).is_err()
+    {
+        state.settings.project_plus_sd_path.clear();
+    }
+    if !state.settings.other_games_path.is_empty()
+        && !Path::new(&state.settings.other_games_path).is_dir()
+    {
+        state.settings.other_games_path.clear();
+    }
+    Ok(state)
+}
+
+#[tauri::command]
+fn save_client_state(state: ClientState) -> Result<(), String> {
+    let path = client_state_path()?;
+    let temporary_path = path.with_extension("json.tmp");
+    let encoded = serde_json::to_vec_pretty(&state).map_err(|error| error.to_string())?;
+    fs::write(&temporary_path, encoded)
+        .map_err(|error| format!("Could not write client settings: {error}"))?;
+    if path.exists() {
+        fs::remove_file(&path)
+            .map_err(|error| format!("Could not replace client settings: {error}"))?;
+    }
+    fs::rename(&temporary_path, &path)
+        .map_err(|error| format!("Could not save client settings: {error}"))
+}
+
+#[tauri::command]
+fn configure_dolphin() -> Result<(), String> {
+    let executable = bundled_dolphin_path()?;
+    Command::new(executable)
+        .spawn()
+        .map_err(|error| format!("Could not open Dolphin: {error}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn refresh_dolphin_game_list(
+    app: tauri::AppHandle,
+    other_games_path: String,
+) -> Result<Vec<DolphinGame>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let executable = bundled_dolphin_path()?;
+        if !other_games_path.is_empty() && !Path::new(&other_games_path).is_dir() {
+            return Err("The selected other-games folder does not exist".into());
+        }
+        let output_dir = app
+            .path()
+            .app_cache_dir()
+            .map_err(|error| error.to_string())?;
+        fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
+        let output_path = output_dir.join(format!("game-list-{}.json", std::process::id()));
+        let _ = fs::remove_file(&output_path);
+
+        let mut command = Command::new(executable);
+        command.arg("--brawlback-game-list").arg(&output_path);
+        if !other_games_path.is_empty() {
+            command.arg("--brawlback-game-path").arg(&other_games_path);
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("Could not refresh Dolphin's game list: {error}"))?;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = fs::remove_file(&output_path);
+                    return Err("Dolphin's game-list refresh timed out".into());
+                }
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = fs::remove_file(&output_path);
+                    return Err(format!(
+                        "Could not monitor Dolphin's game-list refresh: {error}"
+                    ));
+                }
+            }
+        };
+        if !status.success() {
+            let _ = fs::remove_file(&output_path);
+            return Err(format!(
+                "Dolphin's game-list refresh failed with exit code {}",
+                status
+                    .code()
+                    .map_or_else(|| "unknown".into(), |code| code.to_string())
+            ));
+        }
+
+        let encoded = fs::read(&output_path)
+            .map_err(|error| format!("Could not read Dolphin's game list: {error}"))?;
+        let _ = fs::remove_file(&output_path);
+        serde_json::from_slice(&encoded)
+            .map_err(|error| format!("Dolphin returned an invalid game list: {error}"))
+    })
+    .await
+    .map_err(|error| format!("Dolphin game-list task failed: {error}"))?
+}
+
+#[tauri::command]
+fn launch_dolphin(
+    app: tauri::AppHandle,
+    process_state: State<'_, DolphinProcessState>,
+    save_replays: bool,
+    brawl_iso_path: String,
+    project_plus_sd_path: String,
+    gamecube_memory_card_path: String,
+    wii_nand_path: String,
+    custom_game_path: String,
+    custom_game_id: String,
+    custom_game_revision: u16,
+    mut ticket: MatchTicket,
+) -> Result<(), String> {
+    let executable = bundled_dolphin_path()?;
+
+    let custom_game = ticket.game.starts_with("dolphin:");
+    if custom_game {
+        if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {
+            return Err("The selected custom game is missing from Dolphin's game list".into());
+        }
+        ticket.game_path = custom_game_path;
+        ticket.game_id = custom_game_id;
+        ticket.game_revision = custom_game_revision;
+    } else {
+        validate_brawl_iso(Path::new(&brawl_iso_path))?;
+    }
+    if ticket.game == "project-plus" {
+        validate_project_plus_sd(Path::new(&project_plus_sd_path))?;
+    }
+    ticket.brawl_iso_path = if custom_game {
+        String::new()
+    } else {
+        brawl_iso_path
+    };
+    ticket.project_plus_sd_path = if ticket.game == "project-plus" {
+        project_plus_sd_path
+    } else {
+        String::new()
+    };
+    if !gamecube_memory_card_path.is_empty() {
+        validate_save_path("gamecube".into(), gamecube_memory_card_path.clone())?;
+    }
+    if !wii_nand_path.is_empty() {
+        validate_save_path("wii".into(), wii_nand_path.clone())?;
+    }
+
+    let ticket_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| error.to_string())?
+        .join("tickets");
+    fs::create_dir_all(&ticket_dir).map_err(|error| error.to_string())?;
+    // Portable client instances share the OS cache directory. Each Dolphin needs its own one-shot
+    // ticket, so key the filename by both match and player rather than letting peers race on one
+    // match-wide file.
+    let ticket_path = ticket_dir.join(format!("{}-{}.json", ticket.match_id, ticket.player_id));
+    let status_path = ticket_dir.join(format!(
+        "{}-{}.status.json",
+        ticket.match_id, ticket.player_id
+    ));
+    ticket.status_path = status_path.to_string_lossy().into_owned();
+    ticket.replay_output_path = replay_root()?.to_string_lossy().into_owned();
+    let _ = fs::remove_file(&status_path);
+    let encoded = serde_json::to_vec(&ticket).map_err(|error| error.to_string())?;
+    fs::write(&ticket_path, encoded).map_err(|error| error.to_string())?;
+
+    let match_id = ticket.match_id.clone();
+    let mut active_match = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
+    if let Some(active) = active_match.as_ref() {
+        return Err(format!("Dolphin is already running for match {active}"));
+    }
+
+    let mut command = Command::new(executable);
+    command.arg("--batch").arg("--config").arg(format!(
+        "Main.Core.SaveNetplayReplays={}",
+        if save_replays { "True" } else { "False" }
+    ));
+    if !gamecube_memory_card_path.is_empty() {
+        command.arg("--config").arg(format!(
+            "Main.Core.MemcardAPath={gamecube_memory_card_path}"
+        ));
+    }
+    if !wii_nand_path.is_empty() {
+        command
+            .arg("--config")
+            .arg(format!("Main.General.NANDRootPath={wii_nand_path}"));
+    }
+    let mut child = command
+        .arg("--brawlback-ticket")
+        .arg(ticket_path)
+        .spawn()
+        .map_err(|error| format!("Could not launch Dolphin: {error}"))?;
+    *active_match = Some(match_id.clone());
+    drop(active_match);
+
+    thread::spawn(move || {
+        let mut last_status = String::new();
+        let (mut result, exit_code) = loop {
+            if let Ok(encoded) = fs::read(&status_path) {
+                if let Ok(status) = serde_json::from_slice::<DolphinStatus>(&encoded) {
+                    if status.match_id == match_id && status.state != last_status {
+                        last_status = status.state.clone();
+                        let _ = app.emit("dolphin-status", status);
+                    }
+                }
+            }
+
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => {
+                    break ("normal".to_string(), status.code());
+                }
+                Ok(Some(status)) => break ("error".to_string(), status.code()),
+                Ok(None) => thread::sleep(Duration::from_millis(100)),
+                Err(_) => break ("unknown".to_string(), None),
+            }
+        };
+
+        // The process can write its final failure and exit between the poll's read and try_wait.
+        // Read once more after exit so a managed launch failure is never mistaken for a crash.
+        if let Ok(encoded) = fs::read(&status_path) {
+            if let Ok(status) = serde_json::from_slice::<DolphinStatus>(&encoded) {
+                if status.match_id == match_id && status.state != last_status {
+                    last_status = status.state.clone();
+                    let _ = app.emit("dolphin-status", status);
+                }
+            }
+        }
+
+        if last_status == "failed" {
+            result = "failed".into();
+        }
+
+        if last_status != "started" && last_status != "failed" {
+            let _ = app.emit(
+                "dolphin-status",
+                DolphinStatus {
+                    match_id: match_id.clone(),
+                    state: "failed".into(),
+                    reason: "Dolphin closed before the game started".into(),
+                },
+            );
+        }
+        let _ = fs::remove_file(status_path);
+
+        if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
+            if active.as_deref() == Some(match_id.as_str()) {
+                active.take();
+            }
+        }
+        let _ = app.emit(
+            "dolphin-exited",
+            DolphinExited {
+                match_id,
+                result,
+                exit_code,
+            },
+        );
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn launch_replay(
+    app: tauri::AppHandle,
+    process_state: State<'_, DolphinProcessState>,
+    replay_path: String,
+    game: String,
+    brawl_iso_path: String,
+    project_plus_sd_path: String,
+) -> Result<(), String> {
+    let executable = bundled_dolphin_path()?;
+    validate_brawl_iso(Path::new(&brawl_iso_path))?;
+    if game == "Project+" {
+        validate_project_plus_sd(Path::new(&project_plus_sd_path))?;
+    } else if game != "Brawl" {
+        return Err("This replay is not inside a supported game folder".into());
+    }
+
+    let root = replay_root()?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let replay = PathBuf::from(replay_path)
+        .canonicalize()
+        .map_err(|error| format!("Replay file is missing: {error}"))?;
+    if !replay.starts_with(&root)
+        || replay
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| value.eq_ignore_ascii_case("bin"))
+            != Some(true)
+    {
+        return Err("The replay must be a .bin file inside this client's Replays folder".into());
+    }
+
+    let launch_id = format!("replay-{}", std::process::id());
+    let ticket_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| error.to_string())?
+        .join("tickets");
+    fs::create_dir_all(&ticket_dir).map_err(|error| error.to_string())?;
+    let ticket_path = ticket_dir.join(format!("{launch_id}.json"));
+    let status_path = ticket_dir.join(format!("{launch_id}.status.json"));
+    let _ = fs::remove_file(&status_path);
+    let ticket = ReplayLaunchTicket {
+        mode: "replay",
+        match_id: launch_id.clone(),
+        game,
+        brawl_iso_path,
+        project_plus_sd_path,
+        replay_path: replay.to_string_lossy().into_owned(),
+        status_path: status_path.to_string_lossy().into_owned(),
+    };
+    fs::write(
+        &ticket_path,
+        serde_json::to_vec(&ticket).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+
+    let mut active = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
+    if active.is_some() {
+        return Err("Dolphin is already running".into());
+    }
+    let mut child = Command::new(executable)
+        .arg("--batch")
+        .arg("--config")
+        .arg("Main.Core.SaveNetplayReplays=False")
+        .arg("--brawlback-ticket")
+        .arg(&ticket_path)
+        .spawn()
+        .map_err(|error| format!("Could not launch Dolphin: {error}"))?;
+    *active = Some(launch_id.clone());
+    drop(active);
+
+    thread::spawn(move || {
+        let exit = child.wait().ok();
+        let _ = fs::remove_file(ticket_path);
+        let _ = fs::remove_file(status_path);
+        if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
+            if active.as_deref() == Some(launch_id.as_str()) {
+                active.take();
+            }
+        }
+        let _ = app.emit(
+            "dolphin-exited",
+            DolphinExited {
+                match_id: launch_id,
+                result: if exit.as_ref().is_some_and(|status| status.success()) {
+                    "normal".into()
+                } else {
+                    "error".into()
+                },
+                exit_code: exit.and_then(|status| status.code()),
+            },
+        );
+    });
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(DolphinProcessState::default())
+        .invoke_handler(tauri::generate_handler![
+            load_client_state,
+            save_client_state,
+            validate_setup_file,
+            validate_save_path,
+            configure_dolphin,
+            refresh_dolphin_game_list,
+            launch_dolphin,
+            list_replays,
+            launch_replay
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Brawlback client");
+}

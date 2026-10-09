@@ -1,0 +1,189 @@
+import { useEffect, useState, type FormEvent } from "react";
+import type { CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
+import { setupFileName } from "../app-model";
+import type { ClientSettings, GameLobbySummary } from "../types";
+import { AnimatedDots, GameSelector } from "./shared";
+
+export function CreateLobbyDialog({ defaultGame, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
+  const [game, setGame] = useState<GameId>(defaultGame);
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    onSubmit({
+      name: String(data.get("name") ?? ""),
+      game,
+      maxPlayers: Number(data.get("maxPlayers")) as 2 | 3 | 4,
+      password: String(data.get("password") ?? ""),
+    });
+  }
+  return <div className="modal-backdrop"><form className="modal game-lobby-dialog" onSubmit={submit}>
+    <header><div><p className="eyebrow">NEW LOBBY</p><h2>Create lobby</h2></div><button type="button" className="modal-close" onClick={onClose} aria-label="Close">&times;</button></header>
+    <label>Lobby name<input name="name" required maxLength={32} autoFocus placeholder="Lobby name" /></label>
+    <label>Game<GameSelector value={game} onChange={setGame} isAvailable={isAvailable} options={games} /></label>
+    <label>Maximum players<select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select></label>
+    <label>Password <small className="optional-label">Optional</small><input name="password" type="password" maxLength={64} autoComplete="new-password" placeholder="Leave empty for public" /></label>
+    <button className="primary" type="submit" disabled={!isAvailable(game)}>Create lobby</button>
+  </form></div>;
+}
+
+export function PasswordLobbyDialog({ lobby, onJoin, onClose }: { lobby: GameLobbySummary; onJoin: (password: string) => void; onClose: () => void }) {
+  return <div className="modal-backdrop"><form className="modal game-lobby-dialog" onSubmit={(event) => {
+    event.preventDefault();
+    onJoin(String(new FormData(event.currentTarget).get("password") ?? ""));
+  }}>
+    <header><div><p className="eyebrow">PRIVATE LOBBY</p><h2>{lobby.name}</h2></div><button type="button" className="modal-close" onClick={onClose} aria-label="Close">&times;</button></header>
+    <label>Password<input name="password" type="password" required maxLength={64} autoFocus autoComplete="current-password" /></label>
+    <button className="primary" type="submit">Join lobby</button>
+  </form></div>;
+}
+
+export interface SetupCallbacks {
+  selectFile: (kind: SetupKind) => Promise<string | null>;
+  validateFile: (kind: SetupKind, path: string) => Promise<string>;
+  subscribeFileDrop: (onPath: (path: string) => void) => Promise<() => void>;
+}
+
+export function GameSetup({ settings, onChange, onClose, files }: { settings: ClientSettings; onChange: (settings: ClientSettings) => void; onClose: () => void; files: SetupCallbacks }) {
+  return <InitialSetupWizard settings={settings} onChange={onChange} onClose={onClose} files={files} />;
+}
+
+function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: ClientSettings; onChange: (settings: ClientSettings) => void; onClose: () => void; files: SetupCallbacks }) {
+  const [step, setStep] = useState<1 | 2>(settings.brawlIsoPath ? 2 : 1);
+  const [selecting, setSelecting] = useState(false);
+  const [setupError, setSetupError] = useState("");
+  const kind: SetupKind = step === 1 ? "brawl" : "project-plus";
+  const selectedPath = step === 1 ? settings.brawlIsoPath : settings.projectPlusSdPath;
+
+  async function applyPath(path: string, alreadyValidated = false) {
+    setSelecting(true);
+    setSetupError("");
+    try {
+      const validated = alreadyValidated ? path : await files.validateFile(kind, path);
+      if (kind === "brawl") {
+        onChange({ ...settings, brawlIsoPath: validated });
+        setStep(2);
+      } else {
+        onChange({ ...settings, projectPlusSdPath: validated });
+      }
+    } catch (reason) {
+      setSetupError(String(reason));
+    } finally {
+      setSelecting(false);
+    }
+  }
+
+  async function browse() {
+    setSelecting(true);
+    setSetupError("");
+    try {
+      const validated = await files.selectFile(kind);
+      if (validated) await applyPath(validated, true);
+    } catch (reason) {
+      setSetupError(String(reason));
+    } finally {
+      setSelecting(false);
+    }
+  }
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void files.subscribeFileDrop((path) => void applyPath(path)).then((stop) => { unlisten = stop; });
+    return () => unlisten?.();
+  }, [kind, settings]);
+
+  function finish() {
+    onChange({ ...settings, setupComplete: true });
+    onClose();
+  }
+
+  return <div className="modal-backdrop setup-backdrop"><section className="setup-modal setup-wizard">
+    <header className="setup-header"><div><p className="eyebrow">FIRST-TIME SETUP</p><h2>{step === 1 ? "Choose your Brawl ISO" : "Choose your Project+ SD card"}</h2></div><span className="setup-progress">{step} / 2</span></header>
+    <div className="setup-steps"><span className={step >= 1 ? "active" : ""} /><span className={step >= 2 ? "active" : ""} /></div>
+    <div className="setup-body">
+      <p>{step === 1 ? "Select your Super Smash Bros. Brawl ISO." : "Select your Project+ SD card image."}</p>
+      <button type="button" className={`setup-dropzone ${selectedPath ? "selected" : ""}`} disabled={selecting} onClick={() => void browse()}>
+        <span className="setup-drop-icon">{selectedPath ? "✓" : "+"}</span>
+        <strong>{selectedPath ? setupFileName(selectedPath) : selecting ? <>Checking<AnimatedDots /></> : "Drop a file here"}</strong>
+        <small>{selectedPath || (step === 1 ? "or click to select an ISO" : "or click to select an SD image")}</small>
+      </button>
+      {setupError && <p className="error">{setupError}</p>}
+    </div>
+    <footer className="setup-footer">
+      {step === 2 && <button className="text-button" disabled={selecting} onClick={() => setStep(1)}>Back</button>}
+      <button className="text-button" disabled={selecting} onClick={finish}>Skip</button>
+      {step === 2 && <button className="primary" disabled={selecting} onClick={finish}>Done</button>}
+    </footer>
+  </section></div>;
+}
+
+export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { settings: ClientSettings; onChange: (settings: ClientSettings) => void; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
+  const [section, setSection] = useState<"netplay" | "game-files">("netplay");
+  const [actionError, setActionError] = useState("");
+  const [openingDolphin, setOpeningDolphin] = useState(false);
+  const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
+
+  async function configure() {
+    setActionError("");
+    setOpeningDolphin(true);
+    try { await onConfigureDolphin(); }
+    catch (reason) { setActionError(String(reason)); }
+    finally { setOpeningDolphin(false); }
+  }
+
+  async function selectGameFile(kind: SetupKind) {
+    setActionError("");
+    setSelecting(kind);
+    try {
+      const selected = await files.selectFile(kind);
+      if (selected) onChange(kind === "brawl" ? { ...settings, brawlIsoPath: selected } : { ...settings, projectPlusSdPath: selected });
+    } catch (reason) {
+      setActionError(String(reason));
+    } finally {
+      setSelecting(null);
+    }
+  }
+
+  async function selectGamesFolder() {
+    setActionError("");
+    setSelecting("other-games");
+    try {
+      const selected = await onSelectOtherGamesFolder();
+      if (selected) onChange({ ...settings, otherGamesPath: selected });
+    } catch (reason) {
+      setActionError(String(reason));
+    } finally {
+      setSelecting(null);
+    }
+  }
+
+  return <div className="modal-backdrop"><section className="modal settings-modal">
+    <header><div><p className="eyebrow">CLIENT</p><h2>Settings</h2></div><button className="modal-close" aria-label="Close settings" onClick={onClose}>×</button></header>
+    <div className="settings-layout">
+      <nav className="settings-menu" aria-label="Settings sections"><p className="settings-menu-heading">SETTINGS</p><ul className="settings-menu-list">
+        <li className={section === "netplay" ? "active" : ""}><a href="#settings-netplay" aria-current={section === "netplay" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("netplay"); }}><span className="settings-menu-icon">N</span><strong>Netplay</strong></a></li>
+        <li className={section === "game-files" ? "active" : ""}><a href="#settings-game-files" aria-current={section === "game-files" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("game-files"); }}><span className="settings-menu-icon">G</span><strong>Game Files</strong></a></li>
+      </ul></nav>
+      <section className="settings-page">
+        {section === "netplay" ? <>
+          <div><p className="eyebrow">NETPLAY</p><h3>Netplay</h3></div>
+          <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><span className="settings-action-icon">⚙</span><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong><small>Open Dolphin's controller, graphics, and audio settings</small></span><span className="settings-action-arrow">›</span></button>
+          <label className="settings-toggle"><span><strong>Save replays</strong><small>Save individual replay files to the local replay library</small></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+        </> : <>
+          <div><p className="eyebrow">LIBRARY</p><h3>Game Files</h3></div>
+          <SettingsPathRow label="Brawl ISO" path={settings.brawlIsoPath} placeholder="No Brawl ISO selected" busy={selecting === "brawl"} onChange={() => void selectGameFile("brawl")} />
+          <SettingsPathRow label="Project+ SD card" path={settings.projectPlusSdPath} placeholder="No Project+ SD card selected" busy={selecting === "project-plus"} onChange={() => void selectGameFile("project-plus")} />
+          <SettingsPathRow label="Other games folder" path={settings.otherGamesPath} placeholder="No additional games folder selected" busy={selecting === "other-games"} onChange={() => void selectGamesFolder()} />
+        </>}
+        {actionError && <p className="error">{actionError}</p>}
+      </section>
+    </div>
+    <footer className="settings-footer"><button className="primary" onClick={onClose}>Done</button></footer>
+  </section></div>;
+}
+
+function SettingsPathRow({ label, path, placeholder, busy, onChange }: { label: string; path: string; placeholder: string; busy: boolean; onChange: () => void }) {
+  return <div className="settings-file-row">
+    <strong>{label}</strong>
+    <div className="settings-file-value"><span title={path}>{path || placeholder}</span><button type="button" disabled={busy} onClick={onChange}>{busy ? <>Selecting<AnimatedDots /></> : "Change"}</button></div>
+  </div>;
+}

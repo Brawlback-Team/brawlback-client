@@ -1,0 +1,83 @@
+export interface User {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
+export interface RosterPlayer {
+  player_id: string;
+  display_name: string;
+  seat: number;
+}
+
+export interface MatchFound {
+  type: "match_found";
+  match_id: string;
+  player_id: string;
+  seat: number;
+  players: RosterPlayer[];
+  rendezvous_addr: string;
+  rendezvous_token: string;
+  expires_at: string;
+  test_solo?: boolean;
+  game: string;
+}
+
+export interface ChatMessage {
+  lobby: string;
+  user: User;
+  body: string;
+  sent_at: string;
+}
+
+export interface IncomingChallenge {
+  challenge_id: string;
+  from: User;
+  game: string;
+  expires_at: string;
+}
+
+export interface GameLobbySummary {
+  id: string;
+  name: string;
+  game: string;
+  game_name?: string;
+  players: number;
+  max_players: 2 | 3 | 4;
+  password_protected: boolean;
+}
+
+export interface GameLobbyState {
+  lobby: GameLobbySummary;
+  host_id: string;
+  members: User[];
+}
+
+export type ServerEvent =
+  | { type: "hello"; user: User; lobby: string; rendezvous: string; users: User[]; online_count: number; history: ChatMessage[] }
+  | { type: "lobby_snapshot"; lobby: string; users: User[]; online_count: number; history: ChatMessage[] }
+  | { type: "player_directory"; query: string; users: User[]; online_count: number }
+  | { type: "presence_summary"; online_count: number }
+  | { type: "presence"; event: "join" | "leave"; user: User }
+  | { type: "presence_batch"; joined: User[]; left: string[] }
+  | { type: "chat"; lobby: string; user: User; body: string; sent_at: string }
+  | { type: "queue"; state: "idle" | "searching" }
+  | ({ type: "challenge_received" } & IncomingChallenge)
+  | { type: "challenge_sent"; challenge_id: string; to: User; game: string; expires_at: string }
+  | { type: "challenge_resolved"; challenge_id: string; status: "accepted" | "declined" | "expired"; user: User }
+  | { type: "game_lobby_list"; query: string; lobbies: GameLobbySummary[] }
+  | ({ type: "game_lobby_snapshot" } & GameLobbyState)
+  | { type: "game_lobby_left" }
+  | { type: "game_lobby_closed"; lobby_id: string; reason: string }
+  | { type: "match_cancelled"; match_id: string; reason: string }
+  | MatchFound
+  | { type: "error"; error: string };
+
+export interface ClientSettings {
+  serverUrl: string;
+  saveReplays: boolean;
+  brawlIsoPath: string;
+  projectPlusSdPath: string;
+  otherGamesPath: string;
+  setupComplete: boolean;
+}

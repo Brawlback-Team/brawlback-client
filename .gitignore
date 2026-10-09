@@ -1,0 +1,44 @@
+# Dependencies and build output
+/node_modules/
+/dist/
+/src-tauri/target/
+
+# Packaged/test installations and local state
+/Dolphin/
+/test-clients/
+/brawlback-client.exe
+/brawlback-client.json
+/ReplayData/
+/Replays/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.env
+*.env.*
+!*.env.example
+*.local
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials.json
+secrets.json
+
+# Local agent instructions stay outside the repository
+AGENT.md
+AGENTS.md
+CLAUDE.md
+CODEX.md
+.agents/
+.codex/
+
+# Editor and operating-system files
+/.idea/
+/.vscode/
+.DS_Store
+Thumbs.db
+*.log

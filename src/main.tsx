@@ -1,0 +1,10 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App";
+import { DesignGallery } from "./ui/DesignGallery";
+import "./theme/tokens.css";
+import "./styles.css";
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>{import.meta.env.MODE === "design" ? <DesignGallery /> : <App />}</StrictMode>,
+);
