@@ -1,24 +1,64 @@
 :root {
   color-scheme: dark;
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-synthesis: none;
 
-  --accent: #4eeeb7;
-  --accent-bright: #78ffd2;
-  --accent-deep: #199a75;
-  --accent-muted: #255e50;
-  --surface-app: #0b0d16;
-  --surface-sidebar: #0e111c;
-  --surface-raised: #171a27;
-  --surface-modal: #121522;
-  --border-subtle: #222636;
-  --text-primary: #f5fffc;
-  --text-secondary: #aeb4ca;
-  --text-muted: #777f99;
-  --danger: #df5266;
-  --radius-small: 8px;
-  --radius-medium: 10px;
-  --radius-large: 16px;
-  --motion-fast: 150ms;
-  --motion-normal: 240ms;
+  --color-paper: oklch(13% 0.014 190);
+  --color-paper-2: oklch(16% 0.016 190);
+  --color-paper-3: oklch(20% 0.018 190);
+  --color-paper-4: oklch(24% 0.02 190);
+  --color-ink: oklch(96% 0.012 175);
+  --color-ink-2: oklch(82% 0.018 180);
+  --color-muted: oklch(68% 0.022 190);
+  --color-neutral: oklch(53% 0.026 190);
+  --color-rule: oklch(28% 0.022 190);
+  --color-rule-2: oklch(39% 0.03 185);
+  --color-accent: oklch(82% 0.16 166);
+  --color-accent-soft: oklch(27% 0.055 170);
+  --color-accent-ink: oklch(16% 0.035 170);
+  --color-focus: oklch(88% 0.18 166);
+  --color-danger: oklch(72% 0.17 22);
+  --color-danger-soft: oklch(23% 0.055 22);
+  --color-danger-ink: oklch(96% 0.018 22);
+  --color-success: oklch(78% 0.13 158);
+  --color-overlay: oklch(7% 0.012 190 / 82%);
+
+  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, sans-serif;
+  --font-body: "Geist Variable", Geist, ui-sans-serif, sans-serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.563rem;
+  --text-2xl: 1.953rem;
+  --text-display: clamp(3.5rem, 7vw, 6.5rem);
+
+  --space-3xs: 0.25rem;
+  --space-2xs: 0.5rem;
+  --space-xs: 0.75rem;
+  --space-sm: 1rem;
+  --space-md: 1.5rem;
+  --space-lg: 2rem;
+  --space-xl: 3rem;
+  --space-2xl: 4.5rem;
+
+  --rule-hair: 1px;
+  --rule-fine: 2px;
+  --radius-card: 0;
+  --radius-input: 2px;
+  --radius-soft: 4px;
+  --radius-pill: 999px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 180ms;
+  --dur-hover: 220ms;
+  --dur-long: 320ms;
+
+  --shadow-overlay: 0 24px 80px oklch(5% 0.01 190 / 72%);
+  --z-dropdown: 20;
+  --z-toast: 40;
+  --z-modal: 60;
+  --z-challenge: 80;
 }

@@ -109,7 +109,7 @@ export function DesignGallery() {
 
   const auth = scenario === "sign-in" || scenario === "register";
   return <>
-    {auth ? <AuthView mode={authMode} error="" onModeChange={setAuthMode} onSubmit={async () => undefined} onOpenSettings={() => choose("settings")} /> : <MainView {...mainProps} />}
+    {auth ? <AuthView mode={authMode} error="" onModeChange={setAuthMode} onSubmit={async () => undefined} /> : <MainView {...mainProps} />}
     {scenario === "settings" && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-sd" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}

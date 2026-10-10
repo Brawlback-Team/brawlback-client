@@ -35,7 +35,7 @@ import {
   subscribeFileDrop,
   validateSetupFile,
 } from "./services/native";
-import { AuthView, LoadingView } from "./ui/AuthView";
+import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
 import { MainView } from "./ui/MainView";
 import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, type SetupCallbacks } from "./ui/overlays";
 
@@ -55,6 +55,7 @@ function App() {
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [token, setToken] = useState("");
   const [user, setUser] = useState<User | null>(null);
+  const [loginTransition, setLoginTransition] = useState<"idle" | "hold" | "fade">("idle");
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const [queueState, setQueueState] = useState<QueueState>("idle");
@@ -183,6 +184,16 @@ function App() {
   useEffect(() => {
     if (stateLoaded && user && !settings.setupComplete) setShowSetup(true);
   }, [stateLoaded, user, settings.setupComplete]);
+
+  useEffect(() => {
+    if (loginTransition === "idle") return;
+    const delay = loginTransition === "hold" ? 2000 : 320;
+    const timer = window.setTimeout(
+      () => setLoginTransition(loginTransition === "hold" ? "fade" : "idle"),
+      delay,
+    );
+    return () => window.clearTimeout(timer);
+  }, [loginTransition]);
 
   useEffect(() => {
     if (settings.brawlIsoPath && !settings.projectPlusSdPath) {
@@ -425,6 +436,7 @@ function App() {
       });
       setUser(result.user);
       setToken(result.token);
+      setLoginTransition("hold");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Authentication failed");
     }
@@ -589,7 +601,7 @@ function App() {
   const overlays = <>
     {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
-    {showSettings && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
+    {user && showSettings && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
   </>;
 
@@ -601,7 +613,6 @@ function App() {
       error={error}
       onModeChange={(mode) => { setError(""); setAuthMode(mode); }}
       onSubmit={submitAuth}
-      onOpenSettings={() => setShowSettings(true)}
     >{overlays}</AuthView>;
   }
 
@@ -642,6 +653,7 @@ function App() {
         setPlayerMenu({ player, x, y });
       }}
       onSignOut={() => {
+        setLoginTransition("idle");
         setToken("");
         setUser(null);
         setOnline(new Map());
@@ -670,6 +682,7 @@ function App() {
       onChallengeGameChange={setChallengeGame}
       onChallengePlayer={challengePlayer}
     />
+    {loginTransition !== "idle" && <LoginTransition fading={loginTransition === "fade"} />}
     {overlays}
   </>;
 }

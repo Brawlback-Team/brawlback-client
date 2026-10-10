@@ -7,16 +7,21 @@ export function LoadingView() {
   return <main className="loading-shell"><div className="brand-logo brand-logo-large"><img src={brawlbackLogo} alt="Brawlback" /></div><p>Loading local profile<AnimatedDots /></p></main>;
 }
 
+export function LoginTransition({ fading }: { fading: boolean }) {
+  return <div className={`login-transition${fading ? " fading" : ""}`} role="status" aria-live="polite">
+    <div className="login-transition-logo"><img src={brawlbackLogo} alt="" /></div>
+  </div>;
+}
+
 export interface AuthViewProps {
   mode: AuthMode;
   error: string;
   onModeChange: (mode: AuthMode) => void;
   onSubmit: (submission: AuthSubmission) => Promise<void>;
-  onOpenSettings: () => void;
   children?: React.ReactNode;
 }
 
-export function AuthView({ mode, error, onModeChange, onSubmit, onOpenSettings, children }: AuthViewProps) {
+export function AuthView({ mode, error, onModeChange, onSubmit, children }: AuthViewProps) {
   const [submitting, setSubmitting] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -38,12 +43,10 @@ export function AuthView({ mode, error, onModeChange, onSubmit, onOpenSettings, 
   return <main className="auth-shell">
     <section className="brand-panel">
       <div className="brand-logo brand-logo-large"><img src={brawlbackLogo} alt="Brawlback" /></div>
-      <div><p className="eyebrow">WII/GC ROLLBACK NETPLAY</p><h1>Brawlback</h1></div>
+      <div><h1>Brawlback</h1><p className="brand-deck">Rollback play for Wii and GameCube.</p></div>
     </section>
     <section className="auth-panel">
-      <button className="icon-button settings-button" onClick={onOpenSettings} aria-label="Settings">⚙</button>
       <form className="auth-card" onSubmit={submit}>
-        <p className="eyebrow">{mode === "login" ? "WELCOME BACK" : "CREATE ACCOUNT"}</p>
         <h2>{mode === "login" ? "Sign in" : "Join Brawlback"}</h2>
         {mode === "register" && <label>Display name<input name="displayName" autoComplete="nickname" required maxLength={32} /></label>}
         <label>Username<input name="username" autoComplete="username" required minLength={3} maxLength={24} /></label>

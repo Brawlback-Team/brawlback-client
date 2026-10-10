@@ -12,7 +12,7 @@ import {
   type ReplayEntry,
 } from "../app-model";
 import type { GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, User } from "../types";
-import { AnimatedDots, ErrorToast, GameSelector, stockIcon } from "./shared";
+import { AnimatedDots, ErrorToast, GameSelector, Icon, stockIcon } from "./shared";
 
 export interface MainViewProps {
   user: User;
@@ -93,15 +93,15 @@ function Sidebar(props: MainViewProps) {
   return <aside className="sidebar">
     <div className="compact-brand"><span className="brand-logo brand-logo-small"><img src={brawlbackLogo} alt="" /></span><strong>Brawlback</strong></div>
     <nav className="main-nav" aria-label="Main views">
-      <button className={props.activeView === "lobby" ? "active" : ""} onClick={() => props.onActiveViewChange("lobby")}>Play</button>
-      <button className={props.activeView === "replays" ? "active" : ""} onClick={() => props.onActiveViewChange("replays")}>Replays</button>
+      <button className={props.activeView === "lobby" ? "active" : ""} onClick={() => props.onActiveViewChange("lobby")}><Icon name="gamepad" />Play</button>
+      <button className={props.activeView === "replays" ? "active" : ""} onClick={() => props.onActiveViewChange("replays")}><Icon name="files" />Replays</button>
     </nav>
     {props.activeView === "lobby" ? <section className="player-list" aria-label="Online players">
       <div className="player-list-heading"><span>PLAYERS</span><strong>{props.playerFilter ? props.filteredUsers.length : `${props.users.length}/${props.onlineCount}`}</strong></div>
       <div className="player-filter">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+        <Icon name="search" />
         <input value={props.playerFilter} onChange={(event) => props.onPlayerFilterChange(event.target.value)} placeholder="Filter players" aria-label="Filter players by name" />
-        {props.playerFilter && <button onClick={() => props.onPlayerFilterChange("")} aria-label="Clear player filter">×</button>}
+        {props.playerFilter && <button onClick={() => props.onPlayerFilterChange("")} aria-label="Clear player filter"><Icon name="close" /></button>}
       </div>
       <div className="player-list-scroll">
         {props.filteredUsers.length === 0 && <p className="player-filter-empty">No matching players</p>}
@@ -118,7 +118,7 @@ function Sidebar(props: MainViewProps) {
       <div className="player-list-heading"><span>REPLAY FOLDERS</span><strong>{props.replayFolders.length}</strong></div>
       <div className="replay-folder-list">
         {props.replayFolders.length === 0 && <p className="player-filter-empty">No replay folders</p>}
-        {props.replayFolders.map((folder) => <button className={folder === props.replayFolder ? "active" : ""} key={folder} onClick={() => props.onReplayFolderChange(folder)}><span>▰</span>{folder}</button>)}
+        {props.replayFolders.map((folder) => <button className={folder === props.replayFolder ? "active" : ""} key={folder} onClick={() => props.onReplayFolderChange(folder)}><Icon name="folder" />{folder}</button>)}
       </div>
     </section>}
     <div className="profile">
@@ -132,7 +132,7 @@ function Sidebar(props: MainViewProps) {
 function PlayView(props: MainViewProps) {
   return <>
     <section className="lobby">
-      <header><div><p className="eyebrow">PUBLIC ROOM</p><h2>Global lobby</h2></div><span className="pill">{props.onlineCount} online</span></header>
+      <header><h2>Global lobby</h2><span className="status-line"><span />{props.onlineCount} online</span></header>
       <ErrorToast message={props.error} onDismiss={props.onDismissError} />
       <div className="chat-feed">
         {props.chat.length === 0 && <div className="empty"><strong>No messages yet</strong><span>Say hello while you wait for a match.</span></div>}
@@ -159,11 +159,10 @@ function MatchPanel(props: MainViewProps) {
   const unavailableDuringGame = Boolean(props.match) || ["connecting", "launching", "started"].includes(props.launchState);
   return <aside className="match-panel">
     <section className="matchmaking-section">
-      <p className="eyebrow">MATCHMAKING</p>
       <h2>{props.launchState === "launching" ? <>Starting game<AnimatedDots /></> : props.launchState === "connecting" ? <>Connecting<AnimatedDots /></> : props.launchState === "started" ? "Game started" : props.queueState === "matched" ? "Match ready" : props.queueState === "searching" ? <>Searching<AnimatedDots /></> : "Play"}</h2>
       {!props.match ? <>
         <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
-        <label>Players<select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select></label>
+        <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
         <button
           className={props.queueState === "searching" ? "danger large" : "primary large"}
           disabled={Boolean(props.gameLobby)}
@@ -178,7 +177,7 @@ function MatchPanel(props: MainViewProps) {
       </>}
     </section>
     <section className="game-lobbies-section">
-      <div className="game-lobbies-heading"><div><p className="eyebrow">LOBBIES</p><strong>{props.gameLobby ? props.gameLobby.lobby.name : "Custom games"}</strong></div>{!props.gameLobby && <button type="button" disabled={props.queueState === "searching" || unavailableDuringGame} title={props.queueState === "searching" ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"} onClick={props.onOpenCreateLobby}>Create</button>}</div>
+      <div className="game-lobbies-heading"><strong>{props.gameLobby ? props.gameLobby.lobby.name : "Open lobbies"}</strong>{!props.gameLobby && <button type="button" disabled={props.queueState === "searching" || unavailableDuringGame} title={props.queueState === "searching" ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"} onClick={props.onOpenCreateLobby}><Icon name="plus" />Create</button>}</div>
       {props.gameLobby ? <JoinedLobby lobby={props.gameLobby} gameOptions={props.gameOptions} user={props.user} onKick={props.onKickLobbyMember} onStart={props.onStartLobby} onLeave={props.onLeaveLobby} /> : <LobbyDirectory lobbies={props.gameLobbies} gameOptions={props.gameOptions} filter={props.gameLobbyFilter} isGameAvailable={props.isGameAvailable} onFilterChange={props.onGameLobbyFilterChange} onJoin={props.onJoinLobby} />}
     </section>
   </aside>;
@@ -187,7 +186,7 @@ function MatchPanel(props: MainViewProps) {
 function LobbyDirectory({ lobbies, gameOptions, filter, isGameAvailable, onFilterChange, onJoin }: { lobbies: GameLobbySummary[]; gameOptions: ReadonlyArray<GameOption>; filter: string; isGameAvailable: (game: string) => boolean; onFilterChange: (filter: string) => void; onJoin: (lobby: GameLobbySummary) => void }) {
   return <><div className="game-lobby-filter"><input value={filter} onChange={(event) => onFilterChange(event.target.value)} placeholder="Filter lobbies" aria-label="Filter lobbies" /></div><div className="game-lobby-list">
     {lobbies.length === 0 && <p className="game-lobby-empty">No open lobbies</p>}
-    {lobbies.map((lobby) => <div className="game-lobby-row" key={lobby.id}><div><strong>{lobby.password_protected && <span className="game-lobby-lock" aria-label="Password protected">●</span>}{lobby.name}</strong><small>{lobby.game_name || gameName(lobby.game, gameOptions)} · {lobby.players}/{lobby.max_players}</small></div><button disabled={lobby.players >= lobby.max_players || !isGameAvailable(lobby.game)} onClick={() => onJoin(lobby)}>Join</button></div>)}
+    {lobbies.map((lobby) => <div className="game-lobby-row" key={lobby.id}><div><strong>{lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}{lobby.name}</strong><small>{lobby.game_name || gameName(lobby.game, gameOptions)} · {lobby.players}/{lobby.max_players}</small></div><button disabled={lobby.players >= lobby.max_players || !isGameAvailable(lobby.game)} onClick={() => onJoin(lobby)}>Join</button></div>)}
   </div></>;
 }
 
@@ -199,7 +198,7 @@ function JoinedLobby({ lobby, gameOptions, user, onKick, onStart, onLeave }: { l
 
 function ReplayView(props: MainViewProps) {
   return <section className="replay-library">
-    <header><div><p className="eyebrow">LOCAL LIBRARY</p><h2>Replays</h2></div><button className="replay-refresh" disabled={props.replayLoading} onClick={props.onRefreshReplays}>{props.replayLoading ? <>Refreshing<AnimatedDots /></> : "Refresh"}</button></header>
+    <header><h2>Replays</h2><button className="replay-refresh" disabled={props.replayLoading} onClick={props.onRefreshReplays}>{props.replayLoading ? <>Refreshing<AnimatedDots /></> : "Refresh"}</button></header>
     <ErrorToast message={props.error} onDismiss={props.onDismissError} />
     <div className="replay-toolbar"><strong>{props.replayFolder || "All replays"}</strong><input value={props.replayFilter} onChange={(event) => props.onReplayFilterChange(event.target.value)} placeholder="Search replays" aria-label="Search replays" /></div>
     <div className="replay-list">
@@ -208,7 +207,7 @@ function ReplayView(props: MainViewProps) {
         <div className="replay-game">{replay.game}</div>
         <div className="replay-characters" aria-label={replay.characters.join(" versus ")}>{replay.characters.map((character, index) => { const icon = stockIcon(character); return icon ? <img src={icon} alt={character} title={character} key={`${character}-${index}`} /> : null; })}</div>
         <div className="replay-details"><strong title={replay.fileName}>{replay.characters.length > 0 ? replay.characters.join(" vs ") : "Unknown characters"}</strong><span>{new Date(replay.modifiedMs).toLocaleString()} · {(replay.size / 1024).toFixed(1)} KB · {replay.fileName}</span></div>
-        <button aria-label={`Play ${replay.fileName}`} disabled={!props.isGameAvailable(replay.game === "Project+" ? "project-plus" : "brawl")} onClick={() => props.onPlayReplay(replay)}>▶</button>
+        <button aria-label={`Play ${replay.fileName}`} disabled={!props.isGameAvailable(replay.game === "Project+" ? "project-plus" : "brawl")} onClick={() => props.onPlayReplay(replay)}><Icon name="play" /></button>
       </article>)}
     </div>
     <footer><span>{props.replays.length} replay{props.replays.length === 1 ? "" : "s"}</span><span>Replays are stored beside Brawlback.</span></footer>
