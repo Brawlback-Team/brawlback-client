@@ -1,0 +1,23 @@
+{
+  "scanned_at": "2026-10-10",
+  "sources": {
+    "package": "package.json",
+    "tokens": "src/theme/tokens.css",
+    "styles": "src/styles.css",
+    "entry": "src/main.tsx"
+  },
+  "findings": {
+    "framework": "React 19, Vite 7, Tauri 2",
+    "styling": "Tailwind CSS 4 via the official Vite plugin, bridged to semantic application tokens",
+    "font_stack": "Bricolage Grotesque Variable for major headings and Geist Variable for interface text",
+    "palette": "Dark, subtly blue-green OKLCH surfaces with a restrained turquoise accent",
+    "motion": "CSS transitions and keyframes; no motion library",
+    "spacing": "Shared 4px semantic scale from 4px through 72px"
+  },
+  "preserve": [
+    "turquoise brand accent",
+    "dark application shell",
+    "designer-owned UI boundary",
+    "existing component prop contracts"
+  ]
+}

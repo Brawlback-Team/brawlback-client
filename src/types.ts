@@ -4,6 +4,8 @@ export interface User {
   display_name: string;
 }
 
+export type InputDelayMode = "safe" | "normal" | "aggressive";
+
 export interface RosterPlayer {
   player_id: string;
   display_name: string;
@@ -76,6 +78,7 @@ export type ServerEvent =
 export interface ClientSettings {
   serverUrl: string;
   saveReplays: boolean;
+  inputDelayMode: InputDelayMode;
   brawlIsoPath: string;
   projectPlusSdPath: string;
   otherGamesPath: string;

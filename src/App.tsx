@@ -6,6 +6,7 @@ import {
   dolphinGameKey,
   gameName,
   games,
+  isInputDelayMode,
   type ActiveView,
   type AuthMode,
   type AuthSubmission,
@@ -30,6 +31,7 @@ import {
   saveClientState,
   selectOtherGamesFolder,
   selectSetupFile,
+  stopDolphinMatch,
   subscribeDolphinExit,
   subscribeDolphinStatus,
   subscribeFileDrop,
@@ -114,7 +116,14 @@ function App() {
         if (payload.result !== "normal") setError(`Replay playback ended unexpectedly${payload.exitCode === null ? "" : ` (code ${payload.exitCode})`}`);
         return;
       }
+      if (payload.result === "restart") return;
       launchedMatchesRef.current.delete(payload.matchId);
+      if (payload.result === "cancelled") {
+        setMatch((current) => current?.match_id === payload.matchId ? null : current);
+        setQueueState("idle");
+        setLaunchState("idle");
+        return;
+      }
       if (payload.result === "failed") {
         setLaunchState("failed");
         return;
@@ -153,6 +162,9 @@ function App() {
             ? defaultSettings.serverUrl
             : state.settings.serverUrl.trim(),
           saveReplays: state.settings?.saveReplays ?? defaultSettings.saveReplays,
+          inputDelayMode: isInputDelayMode(state.settings?.inputDelayMode)
+            ? state.settings.inputDelayMode
+            : defaultSettings.inputDelayMode,
           brawlIsoPath: state.settings?.brawlIsoPath ?? defaultSettings.brawlIsoPath,
           projectPlusSdPath: state.settings?.projectPlusSdPath ?? defaultSettings.projectPlusSdPath,
           otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
@@ -542,6 +554,38 @@ function App() {
     }
   }
 
+  async function retryDolphinLaunch() {
+    if (!match) return;
+    const ticket = match;
+    setLaunchState("launching");
+    setError("");
+    try {
+      await stopDolphinMatch(ticket.match_id, true);
+      launchedMatchesRef.current.delete(ticket.match_id);
+      await launchDolphin(ticket);
+    } catch (reason) {
+      setLaunchState("failed");
+      setError(String(reason));
+    }
+  }
+
+  async function leaveFailedMatch() {
+    if (!match) return;
+    const matchId = match.match_id;
+    launchedMatchesRef.current.delete(matchId);
+    if (socketRef.current?.readyState === WebSocket.OPEN)
+      socketRef.current.send(JSON.stringify({ action: "match_ended", match_id: matchId }));
+    setMatch(null);
+    setQueueState("idle");
+    setLaunchState("idle");
+    setError("");
+    try {
+      await stopDolphinMatch(matchId, false);
+    } catch (reason) {
+      setError(`Could not close Dolphin: ${String(reason)}`);
+    }
+  }
+
   async function refreshReplays() {
     setReplayLoading(true);
     setError("");
@@ -644,6 +688,7 @@ function App() {
       queueState={queueState}
       queueGame={queueGame}
       partySize={partySize}
+      inputDelayMode={settings.inputDelayMode}
       match={match}
       launchState={launchState}
       gameLobbies={filteredGameLobbies}
@@ -678,9 +723,12 @@ function App() {
       onSendChat={submitChat}
       onQueueGameChange={setQueueGame}
       onPartySizeChange={setPartySize}
+      onInputDelayModeChange={(inputDelayMode) =>
+        setSettings((current) => ({ ...current, inputDelayMode }))}
       onToggleQueue={toggleQueue}
       onOpenSetup={() => setShowSetup(true)}
-      onRetryLaunch={() => void launchDolphin()}
+      onRetryLaunch={() => void retryDolphinLaunch()}
+      onLeaveMatch={() => void leaveFailedMatch()}
       onGameLobbyFilterChange={setGameLobbyFilter}
       onOpenCreateLobby={() => setShowCreateLobby(true)}
       onJoinLobby={joinGameLobby}

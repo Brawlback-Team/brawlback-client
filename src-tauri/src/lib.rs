@@ -4,14 +4,27 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
 use tauri::{Emitter, Manager, State};
 
+#[derive(Clone)]
+struct ActiveDolphinProcess {
+    id: String,
+    stop_request: Arc<AtomicU8>,
+}
+
 #[derive(Default)]
-struct DolphinProcessState(Mutex<Option<String>>);
+struct DolphinProcessState(Mutex<Option<ActiveDolphinProcess>>);
+
+const STOP_NONE: u8 = 0;
+const STOP_LEAVE: u8 = 1;
+const STOP_RETRY: u8 = 2;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +61,8 @@ struct ClientSettings {
     #[serde(default = "default_save_replays")]
     save_replays: bool,
     #[serde(default)]
+    input_delay_mode: InputDelayMode,
+    #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
     project_plus_sd_path: String,
@@ -61,11 +76,21 @@ fn default_save_replays() -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum InputDelayMode {
+    #[default]
+    Safe,
+    Normal,
+    Aggressive,
+}
+
 impl Default for ClientSettings {
     fn default() -> Self {
         Self {
             server_url: "ws://15.204.91.26".into(),
             save_replays: default_save_replays(),
+            input_delay_mode: InputDelayMode::Safe,
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
             other_games_path: String::new(),
@@ -107,6 +132,8 @@ struct MatchTicket {
     #[serde(default)]
     test_solo: bool,
     game: String,
+    #[serde(default)]
+    input_delay_mode: InputDelayMode,
     #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
@@ -643,6 +670,7 @@ fn launch_dolphin(
     app: tauri::AppHandle,
     process_state: State<'_, DolphinProcessState>,
     save_replays: bool,
+    input_delay_mode: InputDelayMode,
     brawl_iso_path: String,
     project_plus_sd_path: String,
     gamecube_memory_card_path: String,
@@ -655,6 +683,7 @@ fn launch_dolphin(
     let executable = bundled_dolphin_path()?;
 
     let custom_game = ticket.game.starts_with("dolphin:");
+    ticket.input_delay_mode = input_delay_mode;
     if custom_game {
         if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {
             return Err("The selected custom game is missing from Dolphin's game list".into());
@@ -711,7 +740,10 @@ fn launch_dolphin(
         .lock()
         .map_err(|_| "Dolphin process state is unavailable".to_string())?;
     if let Some(active) = active_match.as_ref() {
-        return Err(format!("Dolphin is already running for match {active}"));
+        return Err(format!(
+            "Dolphin is already running for match {}",
+            active.id
+        ));
     }
 
     let mut command = Command::new(executable);
@@ -734,12 +766,28 @@ fn launch_dolphin(
         .arg(ticket_path)
         .spawn()
         .map_err(|error| format!("Could not launch Dolphin: {error}"))?;
-    *active_match = Some(match_id.clone());
+    let stop_request = Arc::new(AtomicU8::new(STOP_NONE));
+    *active_match = Some(ActiveDolphinProcess {
+        id: match_id.clone(),
+        stop_request: Arc::clone(&stop_request),
+    });
     drop(active_match);
 
     thread::spawn(move || {
         let mut last_status = String::new();
         let (mut result, exit_code) = loop {
+            let requested_stop = stop_request.load(Ordering::Acquire);
+            if requested_stop != STOP_NONE {
+                let _ = child.kill();
+                let exit = child.wait().ok();
+                let result = if requested_stop == STOP_RETRY {
+                    "restart"
+                } else {
+                    "cancelled"
+                };
+                break (result.to_string(), exit.and_then(|status| status.code()));
+            }
+
             if let Ok(encoded) = fs::read(&status_path) {
                 if let Ok(status) = serde_json::from_slice::<DolphinStatus>(&encoded) {
                     if status.match_id == match_id && status.state != last_status {
@@ -770,7 +818,7 @@ fn launch_dolphin(
             }
         }
 
-        if last_status == "failed" {
+        if last_status == "failed" && result != "restart" && result != "cancelled" {
             result = "failed".into();
         }
 
@@ -787,7 +835,10 @@ fn launch_dolphin(
         let _ = fs::remove_file(status_path);
 
         if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
-            if active.as_deref() == Some(match_id.as_str()) {
+            if active
+                .as_ref()
+                .is_some_and(|process| process.id == match_id)
+            {
                 active.take();
             }
         }
@@ -801,6 +852,43 @@ fn launch_dolphin(
         );
     });
     Ok(())
+}
+
+#[tauri::command]
+fn stop_dolphin(
+    process_state: State<'_, DolphinProcessState>,
+    match_id: String,
+    retry: bool,
+) -> Result<(), String> {
+    let stop_request = {
+        let active = process_state
+            .0
+            .lock()
+            .map_err(|_| "Dolphin process state is unavailable".to_string())?;
+        match active.as_ref() {
+            Some(process) if process.id == match_id => Arc::clone(&process.stop_request),
+            Some(_) => return Err("A different Dolphin session is running".into()),
+            None => return Ok(()),
+        }
+    };
+
+    stop_request.store(
+        if retry { STOP_RETRY } else { STOP_LEAVE },
+        Ordering::Release,
+    );
+    for _ in 0..120 {
+        let stopped = process_state
+            .0
+            .lock()
+            .map_err(|_| "Dolphin process state is unavailable".to_string())?
+            .as_ref()
+            .is_none_or(|process| process.id != match_id);
+        if stopped {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    Err("Dolphin did not close in time".into())
 }
 
 #[tauri::command]
@@ -876,7 +964,10 @@ fn launch_replay(
         .arg(&ticket_path)
         .spawn()
         .map_err(|error| format!("Could not launch Dolphin: {error}"))?;
-    *active = Some(launch_id.clone());
+    *active = Some(ActiveDolphinProcess {
+        id: launch_id.clone(),
+        stop_request: Arc::new(AtomicU8::new(STOP_NONE)),
+    });
     drop(active);
 
     thread::spawn(move || {
@@ -884,7 +975,10 @@ fn launch_replay(
         let _ = fs::remove_file(ticket_path);
         let _ = fs::remove_file(status_path);
         if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
-            if active.as_deref() == Some(launch_id.as_str()) {
+            if active
+                .as_ref()
+                .is_some_and(|process| process.id == launch_id)
+            {
                 active.take();
             }
         }
@@ -917,6 +1011,7 @@ pub fn run() {
             configure_dolphin,
             refresh_dolphin_game_list,
             launch_dolphin,
+            stop_dolphin,
             list_replays,
             launch_replay
         ])

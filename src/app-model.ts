@@ -1,4 +1,4 @@
-import type { ClientSettings, User } from "./types";
+import type { ClientSettings, InputDelayMode, User } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -33,7 +33,7 @@ export interface ChatLine {
 
 export interface DolphinExited {
   matchId: string;
-  result: "normal" | "failed" | "error" | "unknown";
+  result: "normal" | "failed" | "error" | "unknown" | "restart" | "cancelled";
   exitCode: number | null;
 }
 
@@ -85,11 +85,16 @@ export interface CreateLobbySubmission {
 export const defaultSettings: ClientSettings = {
   serverUrl: "ws://15.204.91.26",
   saveReplays: true,
+  inputDelayMode: "safe",
   brawlIsoPath: "",
   projectPlusSdPath: "",
   otherGamesPath: "",
   setupComplete: false,
 };
+
+export function isInputDelayMode(value: unknown): value is InputDelayMode {
+  return value === "safe" || value === "normal" || value === "aggressive";
+}
 
 export const games: ReadonlyArray<GameOption> = [
   { id: "project-plus", name: "Project+" },

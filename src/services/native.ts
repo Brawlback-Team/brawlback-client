@@ -41,6 +41,7 @@ export function launchDolphinMatch(
 ): Promise<void> {
   return invoke("launch_dolphin", {
     saveReplays: settings.saveReplays,
+    inputDelayMode: settings.inputDelayMode,
     brawlIsoPath: settings.brawlIsoPath,
     projectPlusSdPath: settings.projectPlusSdPath,
     gamecubeMemoryCardPath,
@@ -50,6 +51,10 @@ export function launchDolphinMatch(
     customGameRevision: customGame?.revision ?? 0,
     ticket,
   });
+}
+
+export function stopDolphinMatch(matchId: string, retry: boolean): Promise<void> {
+  return invoke("stop_dolphin", { matchId, retry });
 }
 
 export function listReplays(): Promise<ReplayEntry[]> {

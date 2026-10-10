@@ -1006,6 +1006,16 @@ select:focus,
   overflow: visible;
 }
 
+.match-launch-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.match-launch-actions .large {
+  padding-inline: var(--space-xs);
+}
+
 .matchmaking-section h2 {
   margin-bottom: var(--space-md);
 }

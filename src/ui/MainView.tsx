@@ -11,7 +11,7 @@ import {
   type QueueState,
   type ReplayEntry,
 } from "../app-model";
-import type { GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, User } from "../types";
+import type { GameLobbyState, GameLobbySummary, IncomingChallenge, InputDelayMode, MatchFound, User } from "../types";
 import { AnimatedDots, ErrorToast, GameSelector, Icon, stockIcon } from "./shared";
 
 export interface MainViewProps {
@@ -28,6 +28,7 @@ export interface MainViewProps {
   queueState: QueueState;
   queueGame: GameId;
   partySize: 2 | 4;
+  inputDelayMode: InputDelayMode;
   match: MatchFound | null;
   launchState: LaunchState;
   gameLobbies: GameLobbySummary[];
@@ -52,9 +53,11 @@ export interface MainViewProps {
   onSendChat: (body: string) => boolean;
   onQueueGameChange: (game: GameId) => void;
   onPartySizeChange: (size: 2 | 4) => void;
+  onInputDelayModeChange: (mode: InputDelayMode) => void;
   onToggleQueue: () => void;
   onOpenSetup: () => void;
   onRetryLaunch: () => void;
+  onLeaveMatch: () => void;
   onGameLobbyFilterChange: (filter: string) => void;
   onOpenCreateLobby: () => void;
   onJoinLobby: (lobby: GameLobbySummary) => void;
@@ -163,6 +166,7 @@ function MatchPanel(props: MainViewProps) {
       {!props.match ? <>
         <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
         <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
+        <label>Input Delay<div className="native-selector"><select value={props.inputDelayMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onInputDelayModeChange(event.target.value as InputDelayMode)}><option value="safe">Safe</option><option value="normal">Normal</option><option value="aggressive">Aggressive</option></select><Icon name="chevron-down" /></div></label>
         <button
           className={props.queueState === "searching" ? "danger large" : "primary large"}
           disabled={Boolean(props.gameLobby)}
@@ -173,7 +177,10 @@ function MatchPanel(props: MainViewProps) {
         {props.launchState === "launching" && <p className="hint">Opening the game<AnimatedDots /></p>}
         {props.launchState === "connecting" && <p className="hint">Connecting to the other players<AnimatedDots /></p>}
         {props.launchState === "started" && <p className="hint">The game is running in Dolphin.</p>}
-        {props.launchState === "failed" && <button className="primary large" onClick={props.onRetryLaunch}>Retry Dolphin launch</button>}
+        {props.launchState === "failed" && <div className="match-launch-actions">
+          <button className="primary large" onClick={props.onRetryLaunch}>Retry launch</button>
+          <button className="danger large" onClick={props.onLeaveMatch}>Leave match</button>
+        </div>}
       </>}
     </section>
     <section className="game-lobbies-section">

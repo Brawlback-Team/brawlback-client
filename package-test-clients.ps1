@@ -12,18 +12,20 @@ if (-not (Test-Path -LiteralPath (Join-Path $CleanRelease 'Dolphin.exe') -PathTy
     throw "Clean Dolphin release does not exist: $CleanRelease"
 }
 
-$destinations = @(
-    $PSScriptRoot
-    (Join-Path $PSScriptRoot 'test-clients\p1')
-    (Join-Path $PSScriptRoot 'test-clients\p2')
-    (Join-Path $PSScriptRoot 'test-clients\p3')
-    (Join-Path $PSScriptRoot 'test-clients\p4')
+$packages = @(
+    @{ Directory = $PSScriptRoot; Executable = 'brawlback-client.exe' }
+    @{ Directory = (Join-Path $PSScriptRoot 'test-clients\Brawlback Client'); Executable = 'Brawlback Client.exe' }
+    @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p1'); Executable = 'brawlback-client.exe' }
+    @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p2'); Executable = 'brawlback-client.exe' }
+    @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p3'); Executable = 'brawlback-client.exe' }
+    @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p4'); Executable = 'brawlback-client.exe' }
 )
 
 $releaseEntries = Get-ChildItem -LiteralPath $CleanRelease -Force
-foreach ($destination in $destinations) {
+foreach ($package in $packages) {
+    $destination = $package.Directory
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
-    Copy-Item -LiteralPath $client -Destination (Join-Path $destination 'brawlback-client.exe') -Force
+    Copy-Item -LiteralPath $client -Destination (Join-Path $destination $package.Executable) -Force
     $dolphinDirectory = Join-Path $destination 'Dolphin'
     New-Item -ItemType Directory -Path $dolphinDirectory -Force | Out-Null
     foreach ($entry in $releaseEntries) {
@@ -32,8 +34,10 @@ foreach ($destination in $destinations) {
 }
 
 $expectedClientHash = (Get-FileHash -LiteralPath $client -Algorithm SHA256).Hash
-foreach ($destination in $destinations) {
-    $packagedClient = Join-Path $destination 'brawlback-client.exe'
+$expectedDolphinHash = (Get-FileHash -LiteralPath (Join-Path $CleanRelease 'Dolphin.exe') -Algorithm SHA256).Hash
+foreach ($package in $packages) {
+    $destination = $package.Directory
+    $packagedClient = Join-Path $destination $package.Executable
     $packagedDolphin = Join-Path $destination 'Dolphin\Dolphin.exe'
     if ((Get-FileHash -LiteralPath $packagedClient -Algorithm SHA256).Hash -ne $expectedClientHash) {
         throw "Client hash mismatch: $packagedClient"
@@ -41,6 +45,9 @@ foreach ($destination in $destinations) {
     if (-not (Test-Path -LiteralPath $packagedDolphin -PathType Leaf)) {
         throw "Packaged Dolphin is missing: $packagedDolphin"
     }
+    if ((Get-FileHash -LiteralPath $packagedDolphin -Algorithm SHA256).Hash -ne $expectedDolphinHash) {
+        throw "Dolphin hash mismatch: $packagedDolphin"
+    }
 }
 
-Write-Host "Packaged Brawlback client and clean Dolphin release into $($destinations.Count) directories."
+Write-Host "Packaged Brawlback client and clean Dolphin release into $($packages.Count) directories."
