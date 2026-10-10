@@ -83,12 +83,17 @@ function App() {
   const [replayLoading, setReplayLoading] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const settingsRef = useRef(settings);
+  const playerFilterRef = useRef(playerFilter);
   const customGameMapRef = useRef<Map<string, DolphinGame>>(new Map());
   const launchedMatchesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    playerFilterRef.current = playerFilter;
+  }, [playerFilter]);
 
   useEffect(() => {
     let stopExitListening: (() => void) | undefined;
@@ -330,6 +335,9 @@ function App() {
     }
     if (event.type === "presence_summary") {
       setOnlineCount(event.online_count);
+      if (socketRef.current?.readyState === WebSocket.OPEN) {
+        socketRef.current.send(JSON.stringify({ action: "players_search", query: playerFilterRef.current.trim() }));
+      }
       return;
     }
     if (event.type === "game_lobby_list") {
