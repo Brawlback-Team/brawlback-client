@@ -51,9 +51,10 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-sine: cubic-bezier(0.37, 0, 0.63, 1);
   --dur-micro: 120ms;
   --dur-short: 180ms;
-  --dur-hover: 220ms;
+  --dur-hover: 200ms;
   --dur-long: 320ms;
 
   --shadow-overlay: 0 24px 80px oklch(5% 0.01 190 / 72%);

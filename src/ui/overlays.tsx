@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
 import { setupFileName } from "../app-model";
 import type { ClientSettings, GameLobbySummary } from "../types";
@@ -6,18 +6,32 @@ import { AnimatedDots, GameSelector, Icon } from "./shared";
 
 export function CreateLobbyDialog({ defaultGame, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
+  const [closing, setClosing] = useState(false);
+  const closeTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+  }, []);
+
+  function finish(action: () => void) {
+    if (closing) return;
+    setClosing(true);
+    closeTimer.current = window.setTimeout(action, 180);
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    onSubmit({
+    const submission: CreateLobbySubmission = {
       name: String(data.get("name") ?? ""),
       game,
       maxPlayers: Number(data.get("maxPlayers")) as 2 | 3 | 4,
       password: String(data.get("password") ?? ""),
-    });
+    };
+    finish(() => onSubmit(submission));
   }
-  return <div className="modal-backdrop"><form className="modal game-lobby-dialog" onSubmit={submit}>
-    <header><h2>Create lobby</h2><button type="button" className="modal-close" onClick={onClose} aria-label="Close"><Icon name="close" /></button></header>
+  return <div className={`modal-backdrop lobby-dialog-backdrop${closing ? " closing" : ""}`}><form className="modal game-lobby-dialog" onSubmit={submit}>
+    <header><h2>Create lobby</h2><button type="button" className="modal-close" onClick={() => finish(onClose)} aria-label="Close"><Icon name="close" /></button></header>
     <label>Lobby name<input name="name" required maxLength={32} autoFocus placeholder="Lobby name" /></label>
     <label>Game<GameSelector value={game} onChange={setGame} isAvailable={isAvailable} options={games} /></label>
     <label>Maximum players<div className="native-selector"><select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select><Icon name="chevron-down" /></div></label>
@@ -121,6 +135,18 @@ export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
+  const [closing, setClosing] = useState(false);
+  const closeTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+  }, []);
+
+  function close() {
+    if (closing) return;
+    setClosing(true);
+    closeTimer.current = window.setTimeout(onClose, 180);
+  }
 
   async function configure() {
     setActionError("");
@@ -156,14 +182,14 @@ export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin
     }
   }
 
-  return <div className="modal-backdrop"><section className="modal settings-modal">
-    <header><h2>Settings</h2><button className="modal-close" aria-label="Close settings" onClick={onClose}><Icon name="close" /></button></header>
+  return <div className={`modal-backdrop settings-backdrop${closing ? " closing" : ""}`}><section className="modal settings-modal">
+    <header><h2>Settings</h2><button className="modal-close" aria-label="Close settings" onClick={close}><Icon name="close" /></button></header>
     <div className="settings-layout">
       <nav className="settings-menu" aria-label="Settings sections"><p className="settings-menu-heading">SETTINGS</p><ul className="settings-menu-list">
         <li className={section === "netplay" ? "active" : ""}><a href="#settings-netplay" aria-current={section === "netplay" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("netplay"); }}><Icon name="gamepad" className="settings-menu-icon" /><strong>Netplay</strong></a></li>
         <li className={section === "game-files" ? "active" : ""}><a href="#settings-game-files" aria-current={section === "game-files" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("game-files"); }}><Icon name="files" className="settings-menu-icon" /><strong>Game Files</strong></a></li>
       </ul></nav>
-      <section className="settings-page">
+      <section className="settings-page" key={section}>
         {section === "netplay" ? <>
           <div><h3>Netplay</h3><p className="settings-page-intro">Configure how Brawlback launches and records Dolphin sessions.</p></div>
           <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong><small>Open Dolphin's controller, graphics, and audio settings</small></span><Icon name="chevron-right" className="settings-action-arrow" /></button>
@@ -177,7 +203,7 @@ export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin
         {actionError && <p className="error">{actionError}</p>}
       </section>
     </div>
-    <footer className="settings-footer"><button className="primary" onClick={onClose}>Done</button></footer>
+    <footer className="settings-footer"><button className="primary" onClick={close}>Done</button></footer>
   </section></div>;
 }
 

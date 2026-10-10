@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { gameName, games, type GameId, type GameOption } from "../app-model";
 
 const stockIconModules = import.meta.glob("../assets/stock-icons/*.png", {
@@ -57,17 +58,50 @@ export function AnimatedDots() {
 
 export function GameSelector({ value, onChange, disabled = false, isAvailable = () => true, options = games }: { value: GameId; onChange: (game: GameId) => void; disabled?: boolean; isAvailable?: (game: GameId) => boolean; options?: ReadonlyArray<GameOption> }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const selected = options.find((game) => game.id === value) ?? options[0];
+  const filteredOptions = useMemo(() => {
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    if (!normalizedQuery) return options;
+    return options.filter((game) => `${game.name} ${game.id}`.toLocaleLowerCase().includes(normalizedQuery));
+  }, [options, query]);
 
-  return <div className={`game-selector ${open ? "open" : ""}`}>
-    <button type="button" className="game-selector-trigger" disabled={disabled} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
-      <span>{selected?.name ?? value}</span><Icon name="chevron-down" />
+  useEffect(() => {
+    if (!open) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [open]);
+
+  function openPicker() {
+    setQuery("");
+    setOpen(true);
+  }
+
+  function choose(game: GameId) {
+    onChange(game);
+    setOpen(false);
+  }
+
+  return <div className="game-selector">
+    <button type="button" className="game-selector-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={openPicker}>
+      <span>{selected?.name ?? value}</span><Icon name="chevron-right" />
     </button>
-    {open && <div className="game-selector-options" role="listbox" aria-label="Game">
-      {options.map((game) => <button type="button" role="option" aria-selected={game.id === value} disabled={!isAvailable(game.id)} key={game.id} onClick={() => { onChange(game.id); setOpen(false); }}>
-        <span>{gameName(game.id, options)}</span>{!isAvailable(game.id) ? <span className="game-selector-lock">Setup required</span> : game.id === value && <Icon name="check" className="game-selector-check" />}
-      </button>)}
-    </div>}
+    {open && createPortal(<div className="modal-backdrop game-picker-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+      <section className="modal game-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="game-picker-title">
+        <header><h2 id="game-picker-title">Choose a game</h2><button type="button" className="modal-close" onClick={() => setOpen(false)} aria-label="Close game picker"><Icon name="close" /></button></header>
+        <div className="game-picker-search"><Icon name="search" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search games" aria-label="Search games" /></div>
+        <div className="game-picker-list" role="listbox" aria-label="Games">
+          {filteredOptions.length === 0 && <p className="game-picker-empty">No matching games</p>}
+          {filteredOptions.map((game) => <button type="button" role="option" aria-selected={game.id === value} disabled={!isAvailable(game.id)} key={game.id} onClick={() => choose(game.id)}>
+            <span><strong>{gameName(game.id, options)}</strong><small>{game.id}</small></span>
+            {!isAvailable(game.id) ? <span className="game-selector-lock">Setup required</span> : game.id === value && <Icon name="check" className="game-selector-check" />}
+          </button>)}
+        </div>
+      </section>
+    </div>, document.body)}
   </div>;
 }
 

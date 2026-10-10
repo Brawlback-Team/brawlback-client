@@ -204,7 +204,7 @@ select:hover:not(:disabled),
 
 input:focus,
 select:focus,
-.game-selector.open .game-selector-trigger {
+.game-selector-trigger[aria-expanded="true"] {
   border-color: var(--color-accent);
   background: var(--color-paper-3);
 }
@@ -388,15 +388,6 @@ select:focus,
   height: 32px;
 }
 
-.loading-shell {
-  min-height: 100vh;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: var(--space-md);
-  color: var(--color-muted);
-}
-
 .login-transition {
   position: fixed;
   z-index: calc(var(--z-challenge) + 1);
@@ -419,7 +410,9 @@ select:focus,
 .login-transition-logo {
   width: 88px;
   height: 88px;
-  animation: login-logo-hover 1.8s var(--ease-in-out) infinite alternate;
+  animation:
+    login-logo-enter var(--dur-hover) var(--ease-out),
+    login-logo-hover 1.2s var(--ease-sine) -300ms infinite;
 }
 
 .login-transition-logo img {
@@ -430,8 +423,13 @@ select:focus,
 }
 
 @keyframes login-logo-hover {
-  from { transform: translateY(0); }
-  to { transform: translateY(calc(var(--space-2xs) * -1)); }
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(calc(var(--space-2xs) * -1)); }
+}
+
+@keyframes login-logo-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .auth-shell {
@@ -485,10 +483,28 @@ select:focus,
 }
 
 .auth-card {
+  --auth-enter-x: var(--space-xs);
   width: min(420px, 100%);
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
+  animation: auth-panel-enter var(--dur-hover) var(--ease-out);
+}
+
+.auth-card-login {
+  --auth-enter-x: calc(var(--space-xs) * -1);
+}
+
+@keyframes auth-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateX(var(--auth-enter-x));
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .auth-card h2 {
@@ -976,15 +992,18 @@ select:focus,
 
 .match-panel {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   border-left: var(--rule-hair) solid var(--color-rule);
 }
 
 .matchmaking-section,
 .game-lobbies-section {
   min-height: 0;
-  overflow-y: auto;
   padding: var(--space-md);
+}
+
+.matchmaking-section {
+  overflow: visible;
 }
 
 .matchmaking-section h2 {
@@ -1049,6 +1068,7 @@ select:focus,
 .game-lobbies-section {
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   border-top: var(--rule-hair) solid var(--color-rule);
   background: var(--color-paper);
 }
@@ -1107,6 +1127,7 @@ select:focus,
 
 .game-lobby-list,
 .game-lobby-members {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
   display: grid;
@@ -1514,48 +1535,6 @@ select:focus,
   transition: transform var(--dur-micro) var(--ease-out);
 }
 
-.game-selector.open .game-selector-trigger svg {
-  transform: rotate(180deg);
-}
-
-.game-selector-options {
-  position: absolute;
-  z-index: var(--z-dropdown);
-  top: calc(100% + var(--space-3xs));
-  right: 0;
-  left: 0;
-  display: grid;
-  border: var(--rule-hair) solid var(--color-rule-2);
-  border-radius: var(--radius-input);
-  background: var(--color-paper-3);
-  box-shadow: var(--shadow-overlay);
-}
-
-.game-selector-options button {
-  width: 100%;
-  min-height: 42px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-xs);
-  padding: 0 var(--space-xs);
-  border: 0;
-  border-bottom: var(--rule-hair) solid var(--color-rule);
-  background: transparent;
-  color: var(--color-ink-2);
-  text-align: left;
-}
-
-.game-selector-options button:last-child {
-  border-bottom: 0;
-}
-
-.game-selector-options button:hover:not(:disabled),
-.game-selector-options button[aria-selected="true"] {
-  background: var(--color-accent-soft);
-  color: var(--color-ink);
-}
-
 .game-selector-check {
   width: 17px;
   height: 17px;
@@ -1565,6 +1544,102 @@ select:focus,
 .game-selector-lock {
   color: var(--color-muted);
   font-size: var(--text-xs);
+}
+
+.game-picker-dialog {
+  width: min(520px, 92vw);
+  height: min(620px, 84vh);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  animation: settings-fade-in var(--dur-short) var(--ease-out) both;
+}
+
+.game-picker-backdrop {
+  z-index: calc(var(--z-modal) + 1);
+}
+
+.game-picker-dialog > header {
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+
+.game-picker-search {
+  position: relative;
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+
+.game-picker-search svg {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--space-md) + var(--space-xs));
+  width: 18px;
+  height: 18px;
+  transform: translateY(-50%);
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+.game-picker-search input {
+  padding-left: var(--space-xl);
+}
+
+.game-picker-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.game-picker-list button {
+  width: 100%;
+  min-height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  border: 0;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  background: transparent;
+  color: var(--color-ink-2);
+  text-align: left;
+  transition:
+    background-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
+}
+
+.game-picker-list button:hover:not(:disabled),
+.game-picker-list button[aria-selected="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+}
+
+.game-picker-list button > span:first-child,
+.game-picker-list strong,
+.game-picker-list small {
+  min-width: 0;
+  display: block;
+}
+
+.game-picker-list strong,
+.game-picker-list small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-picker-list small {
+  margin-top: var(--space-3xs);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 450;
+}
+
+.game-picker-empty {
+  margin: var(--space-xl) var(--space-md);
+  color: var(--color-muted);
+  text-align: center;
 }
 
 .player-context-menu {
@@ -1649,6 +1724,17 @@ select:focus,
 
 .game-lobby-dialog {
   width: min(440px, 92vw);
+  animation: settings-fade-in var(--dur-short) var(--ease-out) both;
+}
+
+.lobby-dialog-backdrop {
+  opacity: 1;
+  transition: opacity var(--dur-short) var(--ease-in);
+}
+
+.lobby-dialog-backdrop.closing {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .optional-label {
@@ -1794,6 +1880,22 @@ select:focus,
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 0;
   padding: 0;
+  animation: settings-fade-in var(--dur-short) var(--ease-out) both;
+}
+
+.settings-backdrop {
+  opacity: 1;
+  transition: opacity var(--dur-short) var(--ease-in);
+}
+
+.settings-backdrop.closing {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes settings-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .settings-modal > header {
@@ -1866,6 +1968,7 @@ select:focus,
   flex-direction: column;
   gap: var(--space-md);
   padding: var(--space-lg);
+  animation: settings-fade-in var(--dur-short) var(--ease-out) both;
 }
 
 .settings-page-intro {
@@ -2081,7 +2184,13 @@ select:focus,
   }
 
   .animated-dots span,
+  .auth-card,
+  .game-picker-dialog,
+  .login-transition,
   .login-transition-logo,
+  .game-lobby-dialog,
+  .settings-modal,
+  .settings-page,
   .app-toast {
     animation: none;
   }

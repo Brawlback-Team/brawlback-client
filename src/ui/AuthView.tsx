@@ -4,11 +4,11 @@ import type { AuthMode, AuthSubmission } from "../app-model";
 import { AnimatedDots } from "./shared";
 
 export function LoadingView() {
-  return <main className="loading-shell"><div className="brand-logo brand-logo-large"><img src={brawlbackLogo} alt="Brawlback" /></div><p>Loading local profile<AnimatedDots /></p></main>;
+  return <LoginTransition fading={false} />;
 }
 
 export function LoginTransition({ fading }: { fading: boolean }) {
-  return <div className={`login-transition${fading ? " fading" : ""}`} role="status" aria-live="polite">
+  return <div className={`login-transition${fading ? " fading" : ""}`} role="status" aria-label="Loading" aria-live="polite">
     <div className="login-transition-logo"><img src={brawlbackLogo} alt="" /></div>
   </div>;
 }
@@ -46,7 +46,7 @@ export function AuthView({ mode, error, onModeChange, onSubmit, children }: Auth
       <div><h1>Brawlback</h1><p className="brand-deck">Rollback play for Wii and GameCube.</p></div>
     </section>
     <section className="auth-panel">
-      <form className="auth-card" onSubmit={submit}>
+      <form key={mode} className={`auth-card auth-card-${mode}`} onSubmit={submit}>
         <h2>{mode === "login" ? "Sign in" : "Join Brawlback"}</h2>
         {mode === "register" && <label>Display name<input name="displayName" autoComplete="nickname" required maxLength={32} /></label>}
         <label>Username<input name="username" autoComplete="username" required minLength={3} maxLength={24} /></label>
