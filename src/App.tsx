@@ -139,7 +139,9 @@ function App() {
   }, []);
 
   useEffect(() => {
-    void loadClientState()
+    let disposed = false;
+    const minimumBootDisplay = new Promise<void>((resolve) => window.setTimeout(resolve, 800));
+    const stateLoad = loadClientState()
       .then((state) => {
         setSettings({
           serverUrl: ["", "ws://127.0.0.1:8080", "ws://localhost:8080"].includes(state.settings?.serverUrl?.trim() ?? "")
@@ -155,8 +157,11 @@ function App() {
         setUser(state.user ?? null);
         localStorage.removeItem("brawlback.settings");
       })
-      .catch((reason) => setError(`Could not load local client settings: ${String(reason)}`))
-      .finally(() => setStateLoaded(true));
+      .catch((reason) => setError(`Could not load local client settings: ${String(reason)}`));
+    void Promise.all([stateLoad, minimumBootDisplay]).then(() => {
+      if (!disposed) setStateLoaded(true);
+    });
+    return () => { disposed = true; };
   }, []);
 
   useEffect(() => {
