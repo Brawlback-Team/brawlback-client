@@ -80,6 +80,8 @@ export interface ClientSettings {
   serverUrl: string;
   saveReplays: boolean;
   enableDeepLogging: boolean;
+  enableNetplayReplays: boolean;
+  enableRandomInputs: boolean;
   latencyMode: LatencyMode;
   brawlIsoPath: string;
   projectPlusSdPath: string;

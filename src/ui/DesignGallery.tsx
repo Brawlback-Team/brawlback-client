@@ -75,8 +75,8 @@ export function DesignGallery() {
     replayFolder: "Project+\\2026-10",
     replayFilter: "",
     replays: [
-      { path: "preview-1", folder: "Project+\\2026-10", fileName: "rp_261010_0005_18.bin", game: "Project+", size: 3072, modifiedMs: Date.now(), recordedAt: "2026-10-10T00:05:18", playerCount: 2, characters: ["Mr. Game & Watch", "Wolf"] },
-      { path: "preview-2", folder: "Project+\\2026-10", fileName: "four_player_replay_with_a_very_long_filename.bin", game: "Project+", size: 8192, modifiedMs: Date.now() - 60_000, playerCount: 4, characters: ["Mario", "Mewtwo", "Roy", "Knuckles"] },
+      { path: "preview-1", folder: "Project+\\2026-10", fileName: "rp_261010_0005_18.bin", game: "Project+", gameKey: "project-plus", size: 3072, modifiedMs: Date.now(), recordedAt: "2026-10-10T00:05:18", playerCount: 2, characters: ["Mr. Game & Watch", "Wolf"] },
+      { path: "preview-2", folder: "Project+\\2026-10", fileName: "four_player_replay_with_a_very_long_filename.bin", game: "Project+", gameKey: "project-plus", size: 8192, modifiedMs: Date.now() - 60_000, playerCount: 4, characters: ["Mario", "Mewtwo", "Roy", "Knuckles"] },
     ],
     replayLoading: false,
     gameOptions: games,

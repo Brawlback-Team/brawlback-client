@@ -62,6 +62,10 @@ struct ClientSettings {
     save_replays: bool,
     #[serde(default = "default_enable_deep_logging")]
     enable_deep_logging: bool,
+    #[serde(default, alias = "enableDtmReplays")]
+    enable_netplay_replays: bool,
+    #[serde(default)]
+    enable_random_inputs: bool,
     #[serde(default)]
     latency_mode: LatencyMode,
     #[serde(default)]
@@ -97,6 +101,8 @@ impl Default for ClientSettings {
             server_url: "ws://15.204.91.26".into(),
             save_replays: default_save_replays(),
             enable_deep_logging: default_enable_deep_logging(),
+            enable_netplay_replays: false,
+            enable_random_inputs: false,
             latency_mode: LatencyMode::Safe,
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
@@ -144,6 +150,10 @@ struct MatchTicket {
     #[serde(default = "default_enable_deep_logging")]
     enable_deep_logging: bool,
     #[serde(default)]
+    enable_netplay_replays: bool,
+    #[serde(default)]
+    enable_random_inputs: bool,
+    #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
     project_plus_sd_path: String,
@@ -166,6 +176,7 @@ struct ReplayEntry {
     folder: String,
     file_name: String,
     game: String,
+    game_key: String,
     size: u64,
     modified_ms: u64,
     recorded_at: Option<String>,
@@ -174,7 +185,44 @@ struct ReplayEntry {
 }
 
 const REPLAY_HEADER_SIZE: usize = 32;
+const NETPLAY_REPLAY_HEADER_SIZE: usize = 160;
+const NETPLAY_REPLAY_VERSION: u32 = 2;
+const NETPLAY_REPLAY_MAGIC: &[u8; 8] = b"BBNPR\0\r\n";
 const CHARACTER_OFFSETS: [usize; 4] = [0xB0, 0x10C, 0x168, 0x1C4];
+
+fn netplay_replay_metadata(path: &Path) -> Option<(String, usize)> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut header = [0_u8; NETPLAY_REPLAY_HEADER_SIZE];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..8] != NETPLAY_REPLAY_MAGIC
+        || u32::from_le_bytes(header[8..12].try_into().ok()?) != NETPLAY_REPLAY_VERSION
+    {
+        return None;
+    }
+    let players = u32::from_le_bytes(header[12..16].try_into().ok()?) as usize;
+    if !(1..=4).contains(&players) {
+        return None;
+    }
+    let game_key_end = header[38..62]
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(24);
+    let game_key = std::str::from_utf8(&header[38..38 + game_key_end])
+        .ok()?
+        .to_owned();
+    if game_key.is_empty() {
+        return None;
+    }
+    Some((game_key, players))
+}
+
+fn replay_game_name(game_key: &str) -> String {
+    match game_key {
+        "project-plus" => "Project+".into(),
+        "brawl" => "Brawl".into(),
+        _ => game_key.into(),
+    }
+}
 
 fn decompress_lz11(encoded: &[u8]) -> Option<Vec<u8>> {
     if encoded.len() < 4 || encoded[0] != 0x11 {
@@ -440,6 +488,25 @@ mod replay_tests {
         );
         assert_eq!(replay_recorded_at("replay.bin"), None);
     }
+
+    #[test]
+    fn reads_netplay_replay_header() {
+        let path = std::env::temp_dir().join(format!(
+            "brawlback-netplay-replay-header-{}.npr",
+            std::process::id()
+        ));
+        let mut header = [0_u8; NETPLAY_REPLAY_HEADER_SIZE];
+        header[0..8].copy_from_slice(NETPLAY_REPLAY_MAGIC);
+        header[8..12].copy_from_slice(&NETPLAY_REPLAY_VERSION.to_le_bytes());
+        header[12..16].copy_from_slice(&4_u32.to_le_bytes());
+        header[38..50].copy_from_slice(b"project-plus");
+        fs::write(&path, header).expect("write test replay header");
+        assert_eq!(
+            netplay_replay_metadata(&path),
+            Some(("project-plus".into(), 4))
+        );
+        fs::remove_file(path).expect("remove test replay header");
+    }
 }
 
 #[derive(Serialize)]
@@ -449,6 +516,7 @@ struct ReplayLaunchTicket {
     game: String,
     brawl_iso_path: String,
     project_plus_sd_path: String,
+    game_path: String,
     replay_path: String,
     status_path: String,
 }
@@ -570,20 +638,17 @@ fn list_replays() -> Result<Vec<ReplayEntry>, String> {
                 pending.push(path);
                 continue;
             }
-            if !file_type.is_file()
-                || path
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .map(|value| value.eq_ignore_ascii_case("bin"))
-                    != Some(true)
-            {
+            let extension = path.extension().and_then(|value| value.to_str());
+            let is_bin = extension.is_some_and(|value| value.eq_ignore_ascii_case("bin"));
+            let is_npr = extension.is_some_and(|value| value.eq_ignore_ascii_case("npr"));
+            if !file_type.is_file() || (!is_bin && !is_npr) {
                 continue;
             }
             let relative = path
                 .strip_prefix(&root)
                 .map_err(|error| error.to_string())?;
             let components: Vec<_> = relative.components().collect();
-            let game = components
+            let folder_game = components
                 .first()
                 .map(|value| value.as_os_str().to_string_lossy().into_owned())
                 .unwrap_or_else(|| "Unknown".into());
@@ -599,7 +664,26 @@ fn list_replays() -> Result<Vec<ReplayEntry>, String> {
                 .map(|value| value.as_millis() as u64)
                 .unwrap_or(0);
             let file_name = item.file_name().to_string_lossy().into_owned();
-            let replay_metadata = replay_metadata(&path);
+            let (game_key, game, replay_metadata) = if is_npr {
+                let Some((game_key, player_count)) = netplay_replay_metadata(&path) else {
+                    continue;
+                };
+                (
+                    game_key.clone(),
+                    replay_game_name(&game_key),
+                    ReplayMetadata {
+                        characters: Vec::new(),
+                        player_count,
+                    },
+                )
+            } else {
+                let game_key = match folder_game.as_str() {
+                    "Project+" => "project-plus".into(),
+                    "Brawl" => "brawl".into(),
+                    _ => folder_game.to_ascii_lowercase(),
+                };
+                (game_key, folder_game, replay_metadata(&path))
+            };
             entries.push(ReplayEntry {
                 characters: replay_metadata.characters,
                 path: path.to_string_lossy().into_owned(),
@@ -607,6 +691,7 @@ fn list_replays() -> Result<Vec<ReplayEntry>, String> {
                 recorded_at: replay_recorded_at(&file_name),
                 file_name,
                 game,
+                game_key,
                 size: metadata.len(),
                 modified_ms,
                 player_count: replay_metadata.player_count,
@@ -746,6 +831,8 @@ fn launch_dolphin(
     process_state: State<'_, DolphinProcessState>,
     save_replays: bool,
     enable_deep_logging: bool,
+    enable_netplay_replays: bool,
+    enable_random_inputs: bool,
     brawl_iso_path: String,
     project_plus_sd_path: String,
     gamecube_memory_card_path: String,
@@ -759,6 +846,8 @@ fn launch_dolphin(
 
     let custom_game = ticket.game.starts_with("dolphin:");
     ticket.enable_deep_logging = enable_deep_logging;
+    ticket.enable_netplay_replays = enable_netplay_replays;
+    ticket.enable_random_inputs = enable_random_inputs;
     if custom_game {
         if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {
             return Err("The selected custom game is missing from Dolphin's game list".into());
@@ -974,13 +1063,20 @@ fn launch_replay(
     game: String,
     brawl_iso_path: String,
     project_plus_sd_path: String,
+    custom_game_path: String,
 ) -> Result<(), String> {
     let executable = bundled_dolphin_path()?;
-    validate_brawl_iso(Path::new(&brawl_iso_path))?;
-    if game == "Project+" {
+    let custom_game = game.starts_with("dolphin:");
+    if !custom_game {
+        validate_brawl_iso(Path::new(&brawl_iso_path))?;
+    }
+    if game == "project-plus" {
         validate_project_plus_sd(Path::new(&project_plus_sd_path))?;
-    } else if game != "Brawl" {
+    } else if game != "brawl" && !custom_game {
         return Err("This replay is not inside a supported game folder".into());
+    }
+    if custom_game && !Path::new(&custom_game_path).is_file() {
+        return Err("The selected custom game is missing from Dolphin's game list".into());
     }
 
     let root = replay_root()?
@@ -989,16 +1085,14 @@ fn launch_replay(
     let replay = PathBuf::from(replay_path)
         .canonicalize()
         .map_err(|error| format!("Replay file is missing: {error}"))?;
-    if !replay.starts_with(&root)
-        || replay
-            .extension()
-            .and_then(|value| value.to_str())
-            .map(|value| value.eq_ignore_ascii_case("bin"))
-            != Some(true)
-    {
-        return Err("The replay must be a .bin file inside this client's Replays folder".into());
+    let extension = replay.extension().and_then(|value| value.to_str());
+    let is_bin = extension.is_some_and(|value| value.eq_ignore_ascii_case("bin"));
+    let is_npr = extension.is_some_and(|value| value.eq_ignore_ascii_case("npr"));
+    if !replay.starts_with(&root) || (!is_bin && !is_npr) {
+        return Err(
+            "The replay must be a .bin or .npr file inside this client's Replays folder".into(),
+        );
     }
-
     let launch_id = format!("replay-{}", std::process::id());
     let ticket_dir = app
         .path()
@@ -1010,11 +1104,16 @@ fn launch_replay(
     let status_path = ticket_dir.join(format!("{launch_id}.status.json"));
     let _ = fs::remove_file(&status_path);
     let ticket = ReplayLaunchTicket {
-        mode: "replay",
+        mode: if is_npr { "netplay_replay" } else { "replay" },
         match_id: launch_id.clone(),
-        game,
+        game: if is_bin {
+            replay_game_name(&game)
+        } else {
+            game
+        },
         brawl_iso_path,
         project_plus_sd_path,
+        game_path: custom_game_path,
         replay_path: replay.to_string_lossy().into_owned(),
         status_path: status_path.to_string_lossy().into_owned(),
     };

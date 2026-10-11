@@ -57,6 +57,7 @@ export interface ReplayEntry {
   folder: string;
   fileName: string;
   game: string;
+  gameKey: string;
   size: number;
   modifiedMs: number;
   recordedAt?: string;
@@ -89,6 +90,8 @@ export const defaultSettings: ClientSettings = {
   serverUrl: "ws://15.204.91.26",
   saveReplays: true,
   enableDeepLogging: true,
+  enableNetplayReplays: false,
+  enableRandomInputs: false,
   latencyMode: "safe",
   brawlIsoPath: "",
   projectPlusSdPath: "",

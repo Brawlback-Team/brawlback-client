@@ -163,6 +163,8 @@ function App() {
             : state.settings.serverUrl.trim(),
           saveReplays: state.settings?.saveReplays ?? defaultSettings.saveReplays,
           enableDeepLogging: state.settings?.enableDeepLogging ?? defaultSettings.enableDeepLogging,
+          enableNetplayReplays: state.settings?.enableNetplayReplays ?? defaultSettings.enableNetplayReplays,
+          enableRandomInputs: state.settings?.enableRandomInputs ?? defaultSettings.enableRandomInputs,
           latencyMode: isLatencyMode(state.settings?.latencyMode)
             ? state.settings.latencyMode
             : defaultSettings.latencyMode,
@@ -612,7 +614,7 @@ function App() {
   async function playReplay(replay: ReplayEntry) {
     setError("");
     try {
-      await launchReplay(replay, settingsRef.current);
+      await launchReplay(replay, settingsRef.current, customGameMapRef.current.get(replay.gameKey));
     } catch (reason) {
       setError(`Could not play replay: ${String(reason)}`);
     }

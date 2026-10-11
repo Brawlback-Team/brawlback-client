@@ -42,6 +42,8 @@ export function launchDolphinMatch(
   return invoke("launch_dolphin", {
     saveReplays: settings.saveReplays,
     enableDeepLogging: settings.enableDeepLogging,
+    enableNetplayReplays: settings.enableNetplayReplays,
+    enableRandomInputs: settings.enableRandomInputs,
     brawlIsoPath: settings.brawlIsoPath,
     projectPlusSdPath: settings.projectPlusSdPath,
     gamecubeMemoryCardPath,
@@ -61,12 +63,13 @@ export function listReplays(): Promise<ReplayEntry[]> {
   return invoke<ReplayEntry[]>("list_replays");
 }
 
-export function launchReplay(replay: ReplayEntry, settings: ClientSettings): Promise<void> {
+export function launchReplay(replay: ReplayEntry, settings: ClientSettings, customGame?: DolphinGame): Promise<void> {
   return invoke("launch_replay", {
     replayPath: replay.path,
-    game: replay.game,
+    game: replay.gameKey,
     brawlIsoPath: settings.brawlIsoPath,
     projectPlusSdPath: settings.projectPlusSdPath,
+    customGamePath: customGame?.path ?? "",
   });
 }
 

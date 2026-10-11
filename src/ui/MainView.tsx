@@ -216,10 +216,10 @@ function ReplayView(props: MainViewProps) {
     <div className="replay-list">
       {props.replays.length === 0 && <div className="empty"><strong>No replays here</strong><span>Completed matches will appear automatically.</span></div>}
       {props.replays.map((replay) => <article className="replay-row" key={replay.path}>
-        <div className="replay-game">{replay.game}</div>
+        <div className="replay-game">{gameName(replay.gameKey, props.gameOptions)}</div>
         <div className="replay-characters" aria-label={replayTitle(replay)}>{replay.characters.map((character, index) => { const icon = stockIcon(character); return icon ? <img src={icon} alt={character} title={character} key={`${character}-${index}`} /> : null; })}</div>
         <div className="replay-details"><strong title={replay.fileName}>{replayTitle(replay)}</strong><span>{new Date(replay.recordedAt ?? replay.modifiedMs).toLocaleString()} · {(replay.size / 1024).toFixed(1)} KB · {replay.fileName}</span></div>
-        <button aria-label={`Play ${replay.fileName}`} disabled={!props.isGameAvailable(replay.game === "Project+" ? "project-plus" : "brawl")} onClick={() => props.onPlayReplay(replay)}><Icon name="play" /></button>
+        <button aria-label={`Play ${replay.fileName}`} disabled={!props.isGameAvailable(replay.gameKey)} onClick={() => props.onPlayReplay(replay)}><Icon name="play" /></button>
       </article>)}
     </div>
     <footer><span>{props.replays.length} replay{props.replays.length === 1 ? "" : "s"}</span><span>Replays are stored beside Brawlback.</span></footer>
