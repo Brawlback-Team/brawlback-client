@@ -59,6 +59,8 @@ export interface ReplayEntry {
   game: string;
   size: number;
   modifiedMs: number;
+  recordedAt?: string;
+  playerCount: number;
   characters: string[];
 }
 

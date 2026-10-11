@@ -168,6 +168,8 @@ struct ReplayEntry {
     game: String,
     size: u64,
     modified_ms: u64,
+    recorded_at: Option<String>,
+    player_count: usize,
     characters: Vec<String>,
 }
 
@@ -313,47 +315,88 @@ fn character_name(id: u8) -> Option<&'static str> {
     })
 }
 
-fn replay_characters(path: &Path) -> Vec<String> {
+#[derive(Debug, Default, PartialEq)]
+struct ReplayMetadata {
+    characters: Vec<String>,
+    player_count: usize,
+}
+
+fn replay_metadata(path: &Path) -> ReplayMetadata {
     let Ok(encoded) = fs::read(path) else {
-        return Vec::new();
+        return ReplayMetadata::default();
     };
     let Some(data) = encoded.get(REPLAY_HEADER_SIZE..) else {
-        return Vec::new();
+        return ReplayMetadata::default();
     };
     let payload = if data.first() == Some(&0x11) {
         let Some(payload) = decompress_lz11(data) else {
-            return Vec::new();
+            return ReplayMetadata::default();
         };
         payload
     } else {
         data.to_vec()
     };
 
-    characters_from_replay_payload(&payload)
+    metadata_from_replay_payload(&payload)
 }
 
-fn characters_from_replay_payload(payload: &[u8]) -> Vec<String> {
+fn metadata_from_replay_payload(payload: &[u8]) -> ReplayMetadata {
     let signature_search_length = payload.len().min(0x100);
     let Some(replay_start) = payload[..signature_search_length]
         .windows(4)
         .position(|value| value == b"PR05")
     else {
-        return Vec::new();
+        return ReplayMetadata::default();
     };
 
-    CHARACTER_OFFSETS
-        .iter()
-        .filter_map(|&offset| {
-            let offset = replay_start.checked_add(offset)?;
-            let id = *payload.get(offset)?;
-            let controller = *payload.get(offset + 1)?;
-            (controller != 0x03).then(|| {
-                character_name(id)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Unknown (0x{id:02X})"))
-            })
-        })
-        .collect()
+    let mut metadata = ReplayMetadata::default();
+    for &offset in &CHARACTER_OFFSETS {
+        let Some(offset) = replay_start.checked_add(offset) else {
+            continue;
+        };
+        let (Some(&id), Some(&controller)) = (payload.get(offset), payload.get(offset + 1)) else {
+            continue;
+        };
+        if controller != 0x00 {
+            continue;
+        }
+        metadata.player_count += 1;
+        metadata.characters.push(
+            character_name(id)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("Unknown (0x{id:02X})")),
+        );
+    }
+    metadata
+}
+
+fn replay_recorded_at(file_name: &str) -> Option<String> {
+    let marker = file_name.rfind("rp_")?;
+    let timestamp = file_name.get(marker + 3..)?;
+    let mut parts = timestamp.split(['_', '.']);
+    let date = parts.next()?;
+    let time = parts.next()?;
+    let seconds = parts.next()?;
+    if date.len() != 6
+        || time.len() != 4
+        || seconds.len() != 2
+        || !date
+            .bytes()
+            .chain(time.bytes())
+            .chain(seconds.bytes())
+            .all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!(
+        "20{}-{}-{}T{}:{}:{}",
+        &date[0..2],
+        &date[2..4],
+        &date[4..6],
+        &time[0..2],
+        &time[2..4],
+        seconds
+    ))
 }
 
 #[cfg(test)]
@@ -369,20 +412,33 @@ mod replay_tests {
     }
 
     #[test]
-    fn reads_character_slots_relative_to_replay_signature() {
+    fn reads_character_slots_and_human_player_count() {
         let mut payload = vec![0_u8; 0x22 + 0x1C4 + 2];
         payload[0x22..0x26].copy_from_slice(b"PR05");
         payload[0x22 + 0xB0] = 0x14;
         payload[0x22 + 0x10C] = 0x29;
+        payload[0x22 + 0x10C + 1] = 0x01;
         payload[0x22 + 0x168] = 0x3E;
         payload[0x22 + 0x168 + 1] = 0x03;
         payload[0x22 + 0x1C4] = 0x3E;
         payload[0x22 + 0x1C4 + 1] = 0x03;
 
         assert_eq!(
-            characters_from_replay_payload(&payload),
-            ["Mr. Game & Watch", "Wolf"]
+            metadata_from_replay_payload(&payload),
+            ReplayMetadata {
+                characters: vec!["Mr. Game & Watch".into()],
+                player_count: 1,
+            }
         );
+    }
+
+    #[test]
+    fn reads_recording_time_from_exported_replay_name() {
+        assert_eq!(
+            replay_recorded_at("Nyx 2026-10-11 20_45_44 rp_261011_2045_34.bin"),
+            Some("2026-10-11T20:45:34".into())
+        );
+        assert_eq!(replay_recorded_at("replay.bin"), None);
     }
 }
 
@@ -542,18 +598,28 @@ fn list_replays() -> Result<Vec<ReplayEntry>, String> {
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|value| value.as_millis() as u64)
                 .unwrap_or(0);
+            let file_name = item.file_name().to_string_lossy().into_owned();
+            let replay_metadata = replay_metadata(&path);
             entries.push(ReplayEntry {
-                characters: replay_characters(&path),
+                characters: replay_metadata.characters,
                 path: path.to_string_lossy().into_owned(),
                 folder,
-                file_name: item.file_name().to_string_lossy().into_owned(),
+                recorded_at: replay_recorded_at(&file_name),
+                file_name,
                 game,
                 size: metadata.len(),
                 modified_ms,
+                player_count: replay_metadata.player_count,
             });
         }
     }
-    entries.sort_by(|left, right| right.modified_ms.cmp(&left.modified_ms));
+    entries.sort_by(|left, right| {
+        right
+            .recorded_at
+            .cmp(&left.recorded_at)
+            .then_with(|| right.modified_ms.cmp(&left.modified_ms))
+            .then_with(|| right.file_name.cmp(&left.file_name))
+    });
     Ok(entries)
 }
 
