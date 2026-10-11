@@ -62,7 +62,7 @@ export function DesignGallery() {
     queueState: "idle",
     queueGame: "project-plus",
     partySize: 2,
-    inputDelayMode: settings.inputDelayMode,
+    latencyMode: settings.latencyMode,
     match: null,
     launchState: "idle",
     gameLobbies: lobbies,
@@ -75,8 +75,8 @@ export function DesignGallery() {
     replayFolder: "Project+\\2026-10",
     replayFilter: "",
     replays: [
-      { path: "preview-1", folder: "Project+\\2026-10", fileName: "rp_261010_0005_18.bin", game: "Project+", size: 3072, modifiedMs: Date.now(), characters: ["Mr. Game & Watch", "Wolf"] },
-      { path: "preview-2", folder: "Project+\\2026-10", fileName: "four_player_replay_with_a_very_long_filename.bin", game: "Project+", size: 8192, modifiedMs: Date.now() - 60_000, characters: ["Mario", "Mewtwo", "Roy", "Knuckles"] },
+      { path: "preview-1", folder: "Project+\\2026-10", fileName: "rp_261010_0005_18.bin", game: "Project+", size: 3072, modifiedMs: Date.now(), recordedAt: "2026-10-10T00:05:18", playerCount: 2, characters: ["Mr. Game & Watch", "Wolf"] },
+      { path: "preview-2", folder: "Project+\\2026-10", fileName: "four_player_replay_with_a_very_long_filename.bin", game: "Project+", size: 8192, modifiedMs: Date.now() - 60_000, playerCount: 4, characters: ["Mario", "Mewtwo", "Roy", "Knuckles"] },
     ],
     replayLoading: false,
     gameOptions: games,
@@ -90,8 +90,8 @@ export function DesignGallery() {
     onSendChat: () => true,
     onQueueGameChange: () => undefined,
     onPartySizeChange: () => undefined,
-    onInputDelayModeChange: (inputDelayMode) =>
-      setSettings((current) => ({ ...current, inputDelayMode })),
+    onLatencyModeChange: (latencyMode) =>
+      setSettings((current) => ({ ...current, latencyMode })),
     onToggleQueue: () => undefined,
     onOpenSetup: () => choose("setup-iso"),
     onRetryLaunch: () => undefined,
@@ -117,7 +117,7 @@ export function DesignGallery() {
     {scenario === "settings" && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-sd" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" inputDelayMode={settings.inputDelayMode} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, inputDelayMode: submission.inputDelayMode })); choose("play"); }} onClose={() => choose("play")} />}
+    {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" latencyMode={settings.latencyMode} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyMode: submission.latencyMode })); choose("play"); }} onClose={() => choose("play")} />}
     {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
     <label className="design-gallery-picker">Preview<select value={scenario} onChange={(event) => choose(event.target.value as Scenario)}>
       <option value="play">Play</option><option value="replays">Replays</option><option value="settings">Settings</option><option value="setup-iso">Setup: ISO</option><option value="setup-sd">Setup: SD</option><option value="create-lobby">Create lobby</option><option value="password-lobby">Private lobby</option><option value="challenge">Incoming challenge</option><option value="sign-in">Sign in</option><option value="register">Register</option>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { gameName, games, type GameId, type GameOption } from "../app-model";
-import type { InputDelayMode } from "../types";
+import type { LatencyMode } from "../types";
 
 const stockIconModules = import.meta.glob("../assets/stock-icons/*.png", {
   eager: true,
@@ -57,8 +57,8 @@ export function AnimatedDots() {
   return <span className="animated-dots" aria-label="loading"><span>.</span><span>.</span><span>.</span></span>;
 }
 
-export function InputDelaySelector({ value, onChange, disabled = false }: { value: InputDelayMode; onChange: (mode: InputDelayMode) => void; disabled?: boolean }) {
-  return <div className="native-selector"><select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as InputDelayMode)}><option value="safe">Safe</option><option value="normal">Normal</option><option value="aggressive">Aggressive</option></select><Icon name="chevron-down" /></div>;
+export function LatencySelector({ value, onChange, disabled = false }: { value: LatencyMode; onChange: (mode: LatencyMode) => void; disabled?: boolean }) {
+  return <div className="native-selector"><select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as LatencyMode)}><option value="safe">Safe</option><option value="normal">Normal</option><option value="aggressive">Aggressive</option></select><Icon name="chevron-down" /></div>;
 }
 
 export function GameSelector({ value, onChange, disabled = false, isAvailable = () => true, options = games }: { value: GameId; onChange: (game: GameId) => void; disabled?: boolean; isAvailable?: (game: GameId) => boolean; options?: ReadonlyArray<GameOption> }) {

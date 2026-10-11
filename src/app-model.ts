@@ -1,4 +1,4 @@
-import type { ClientSettings, InputDelayMode, User } from "./types";
+import type { ClientSettings, LatencyMode, User } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -59,6 +59,8 @@ export interface ReplayEntry {
   game: string;
   size: number;
   modifiedMs: number;
+  recordedAt?: string;
+  playerCount: number;
   characters: string[];
 }
 
@@ -80,21 +82,21 @@ export interface CreateLobbySubmission {
   game: GameId;
   maxPlayers: 2 | 3 | 4;
   password: string;
-  inputDelayMode: InputDelayMode;
+  latencyMode: LatencyMode;
 }
 
 export const defaultSettings: ClientSettings = {
   serverUrl: "ws://15.204.91.26",
   saveReplays: true,
   enableDeepLogging: true,
-  inputDelayMode: "safe",
+  latencyMode: "safe",
   brawlIsoPath: "",
   projectPlusSdPath: "",
   otherGamesPath: "",
   setupComplete: false,
 };
 
-export function isInputDelayMode(value: unknown): value is InputDelayMode {
+export function isLatencyMode(value: unknown): value is LatencyMode {
   return value === "safe" || value === "normal" || value === "aggressive";
 }
 

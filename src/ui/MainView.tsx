@@ -11,8 +11,8 @@ import {
   type QueueState,
   type ReplayEntry,
 } from "../app-model";
-import type { GameLobbyState, GameLobbySummary, IncomingChallenge, InputDelayMode, MatchFound, User } from "../types";
-import { AnimatedDots, ErrorToast, GameSelector, Icon, InputDelaySelector, stockIcon } from "./shared";
+import type { GameLobbyState, GameLobbySummary, IncomingChallenge, LatencyMode, MatchFound, User } from "../types";
+import { AnimatedDots, ErrorToast, GameSelector, Icon, LatencySelector, stockIcon } from "./shared";
 
 export interface MainViewProps {
   user: User;
@@ -28,7 +28,7 @@ export interface MainViewProps {
   queueState: QueueState;
   queueGame: GameId;
   partySize: 2 | 4;
-  inputDelayMode: InputDelayMode;
+  latencyMode: LatencyMode;
   match: MatchFound | null;
   launchState: LaunchState;
   gameLobbies: GameLobbySummary[];
@@ -53,7 +53,7 @@ export interface MainViewProps {
   onSendChat: (body: string) => boolean;
   onQueueGameChange: (game: GameId) => void;
   onPartySizeChange: (size: 2 | 4) => void;
-  onInputDelayModeChange: (mode: InputDelayMode) => void;
+  onLatencyModeChange: (mode: LatencyMode) => void;
   onToggleQueue: () => void;
   onOpenSetup: () => void;
   onRetryLaunch: () => void;
@@ -166,7 +166,7 @@ function MatchPanel(props: MainViewProps) {
       {!props.match ? <>
         <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
         <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
-        <label>Input Delay<InputDelaySelector value={props.inputDelayMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={props.onInputDelayModeChange} /></label>
+        <label>Latency<LatencySelector value={props.latencyMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={props.onLatencyModeChange} /></label>
         <button
           className={props.queueState === "searching" ? "danger large" : "primary large"}
           disabled={Boolean(props.gameLobby)}
@@ -203,6 +203,11 @@ function JoinedLobby({ lobby, gameOptions, user, onKick, onStart, onLeave }: { l
   </div>{user.id === lobby.host_id && <button className="primary game-lobby-start" onClick={onStart}>Start session</button>}<button className="game-lobby-leave" onClick={onLeave}>{user.id === lobby.host_id ? "Close lobby" : "Leave lobby"}</button></>;
 }
 
+function replayTitle(replay: ReplayEntry) {
+  if (replay.playerCount < 2) return "1 Player";
+  return replay.characters.length > 0 ? replay.characters.join(" vs ") : `${replay.playerCount} Players`;
+}
+
 function ReplayView(props: MainViewProps) {
   return <section className="replay-library">
     <header><h2>Replays</h2><button className="replay-refresh" disabled={props.replayLoading} onClick={props.onRefreshReplays}>{props.replayLoading ? <>Refreshing<AnimatedDots /></> : "Refresh"}</button></header>
@@ -212,8 +217,8 @@ function ReplayView(props: MainViewProps) {
       {props.replays.length === 0 && <div className="empty"><strong>No replays here</strong><span>Completed matches will appear automatically.</span></div>}
       {props.replays.map((replay) => <article className="replay-row" key={replay.path}>
         <div className="replay-game">{replay.game}</div>
-        <div className="replay-characters" aria-label={replay.characters.join(" versus ")}>{replay.characters.map((character, index) => { const icon = stockIcon(character); return icon ? <img src={icon} alt={character} title={character} key={`${character}-${index}`} /> : null; })}</div>
-        <div className="replay-details"><strong title={replay.fileName}>{replay.characters.length > 0 ? replay.characters.join(" vs ") : "Unknown characters"}</strong><span>{new Date(replay.modifiedMs).toLocaleString()} · {(replay.size / 1024).toFixed(1)} KB · {replay.fileName}</span></div>
+        <div className="replay-characters" aria-label={replayTitle(replay)}>{replay.characters.map((character, index) => { const icon = stockIcon(character); return icon ? <img src={icon} alt={character} title={character} key={`${character}-${index}`} /> : null; })}</div>
+        <div className="replay-details"><strong title={replay.fileName}>{replayTitle(replay)}</strong><span>{new Date(replay.recordedAt ?? replay.modifiedMs).toLocaleString()} · {(replay.size / 1024).toFixed(1)} KB · {replay.fileName}</span></div>
         <button aria-label={`Play ${replay.fileName}`} disabled={!props.isGameAvailable(replay.game === "Project+" ? "project-plus" : "brawl")} onClick={() => props.onPlayReplay(replay)}><Icon name="play" /></button>
       </article>)}
     </div>

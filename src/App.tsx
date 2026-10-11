@@ -6,7 +6,7 @@ import {
   dolphinGameKey,
   gameName,
   games,
-  isInputDelayMode,
+  isLatencyMode,
   type ActiveView,
   type AuthMode,
   type AuthSubmission,
@@ -163,9 +163,9 @@ function App() {
             : state.settings.serverUrl.trim(),
           saveReplays: state.settings?.saveReplays ?? defaultSettings.saveReplays,
           enableDeepLogging: state.settings?.enableDeepLogging ?? defaultSettings.enableDeepLogging,
-          inputDelayMode: isInputDelayMode(state.settings?.inputDelayMode)
-            ? state.settings.inputDelayMode
-            : defaultSettings.inputDelayMode,
+          latencyMode: isLatencyMode(state.settings?.latencyMode)
+            ? state.settings.latencyMode
+            : defaultSettings.latencyMode,
           brawlIsoPath: state.settings?.brawlIsoPath ?? defaultSettings.brawlIsoPath,
           projectPlusSdPath: state.settings?.projectPlusSdPath ?? defaultSettings.projectPlusSdPath,
           otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
@@ -481,7 +481,7 @@ function App() {
     }
     setMatch(null);
     setLaunchState("idle");
-    send({ action: "queue_join", game: queueGame, mode: "unranked", players: partySize });
+    send({ action: "queue_join", game: queueGame, mode: "unranked", players: partySize, input_delay_mode: settingsRef.current.latencyMode });
     setQueueState("searching");
   }
 
@@ -494,7 +494,7 @@ function App() {
       setPasswordLobby(lobby);
       return;
     }
-    send({ action: "game_lobby_join", lobby_id: lobby.id, password });
+    send({ action: "game_lobby_join", lobby_id: lobby.id, password, input_delay_mode: settingsRef.current.latencyMode });
   }
 
   function createGameLobby(submission: CreateLobbySubmission) {
@@ -502,7 +502,7 @@ function App() {
       setError(`${gameName(submission.game, gameOptions)} is not available`);
       return;
     }
-    changeInputDelayMode(submission.inputDelayMode);
+    changeLatencyMode(submission.latencyMode);
     send({
       action: "game_lobby_create",
       name: submission.name,
@@ -510,6 +510,7 @@ function App() {
       game_name: gameName(submission.game, gameOptions),
       max_players: submission.maxPlayers,
       password: submission.password,
+      input_delay_mode: submission.latencyMode,
     });
   }
 
@@ -519,7 +520,7 @@ function App() {
       setShowSetup(true);
       return;
     }
-    send({ action: "challenge_send", target_player_id: player.id, game: challengeGame });
+    send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, input_delay_mode: settingsRef.current.latencyMode });
     setPlayerMenu(null);
   }
 
@@ -530,13 +531,13 @@ function App() {
       setShowSetup(true);
       return;
     }
-    send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept });
+    send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept, input_delay_mode: settingsRef.current.latencyMode });
     setIncomingChallenge(null);
   }
 
-  function changeInputDelayMode(inputDelayMode: ClientSettings["inputDelayMode"]) {
-    settingsRef.current = { ...settingsRef.current, inputDelayMode };
-    setSettings((current) => ({ ...current, inputDelayMode }));
+  function changeLatencyMode(latencyMode: ClientSettings["latencyMode"]) {
+    settingsRef.current = { ...settingsRef.current, latencyMode };
+    setSettings((current) => ({ ...current, latencyMode }));
   }
 
   async function launchDolphin(ticket: MatchFound | null = match) {
@@ -663,7 +664,7 @@ function App() {
   };
 
   const overlays = <>
-    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} inputDelayMode={settings.inputDelayMode} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
+    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} latencyMode={settings.latencyMode} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
     {user && showSettings && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
@@ -695,7 +696,7 @@ function App() {
       queueState={queueState}
       queueGame={queueGame}
       partySize={partySize}
-      inputDelayMode={settings.inputDelayMode}
+      latencyMode={settings.latencyMode}
       match={match}
       launchState={launchState}
       gameLobbies={filteredGameLobbies}
@@ -730,7 +731,7 @@ function App() {
       onSendChat={submitChat}
       onQueueGameChange={setQueueGame}
       onPartySizeChange={setPartySize}
-      onInputDelayModeChange={changeInputDelayMode}
+      onLatencyModeChange={changeLatencyMode}
       onToggleQueue={toggleQueue}
       onOpenSetup={() => setShowSetup(true)}
       onRetryLaunch={() => void retryDolphinLaunch()}

@@ -4,7 +4,7 @@ export interface User {
   display_name: string;
 }
 
-export type InputDelayMode = "safe" | "normal" | "aggressive";
+export type LatencyMode = "safe" | "normal" | "aggressive";
 
 export interface RosterPlayer {
   player_id: string;
@@ -23,6 +23,7 @@ export interface MatchFound {
   expires_at: string;
   test_solo?: boolean;
   game: string;
+  input_delay_mode: LatencyMode;
 }
 
 export interface ChatMessage {
@@ -79,7 +80,7 @@ export interface ClientSettings {
   serverUrl: string;
   saveReplays: boolean;
   enableDeepLogging: boolean;
-  inputDelayMode: InputDelayMode;
+  latencyMode: LatencyMode;
   brawlIsoPath: string;
   projectPlusSdPath: string;
   otherGamesPath: string;
