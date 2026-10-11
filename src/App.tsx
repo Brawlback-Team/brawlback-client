@@ -162,6 +162,7 @@ function App() {
             ? defaultSettings.serverUrl
             : state.settings.serverUrl.trim(),
           saveReplays: state.settings?.saveReplays ?? defaultSettings.saveReplays,
+          enableDeepLogging: state.settings?.enableDeepLogging ?? defaultSettings.enableDeepLogging,
           inputDelayMode: isInputDelayMode(state.settings?.inputDelayMode)
             ? state.settings.inputDelayMode
             : defaultSettings.inputDelayMode,
@@ -501,6 +502,7 @@ function App() {
       setError(`${gameName(submission.game, gameOptions)} is not available`);
       return;
     }
+    changeInputDelayMode(submission.inputDelayMode);
     send({
       action: "game_lobby_create",
       name: submission.name,
@@ -530,6 +532,11 @@ function App() {
     }
     send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept });
     setIncomingChallenge(null);
+  }
+
+  function changeInputDelayMode(inputDelayMode: ClientSettings["inputDelayMode"]) {
+    settingsRef.current = { ...settingsRef.current, inputDelayMode };
+    setSettings((current) => ({ ...current, inputDelayMode }));
   }
 
   async function launchDolphin(ticket: MatchFound | null = match) {
@@ -656,7 +663,7 @@ function App() {
   };
 
   const overlays = <>
-    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
+    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} inputDelayMode={settings.inputDelayMode} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
     {user && showSettings && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
@@ -723,8 +730,7 @@ function App() {
       onSendChat={submitChat}
       onQueueGameChange={setQueueGame}
       onPartySizeChange={setPartySize}
-      onInputDelayModeChange={(inputDelayMode) =>
-        setSettings((current) => ({ ...current, inputDelayMode }))}
+      onInputDelayModeChange={changeInputDelayMode}
       onToggleQueue={toggleQueue}
       onOpenSetup={() => setShowSetup(true)}
       onRetryLaunch={() => void retryDolphinLaunch()}

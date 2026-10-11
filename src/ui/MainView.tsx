@@ -12,7 +12,7 @@ import {
   type ReplayEntry,
 } from "../app-model";
 import type { GameLobbyState, GameLobbySummary, IncomingChallenge, InputDelayMode, MatchFound, User } from "../types";
-import { AnimatedDots, ErrorToast, GameSelector, Icon, stockIcon } from "./shared";
+import { AnimatedDots, ErrorToast, GameSelector, Icon, InputDelaySelector, stockIcon } from "./shared";
 
 export interface MainViewProps {
   user: User;
@@ -166,7 +166,7 @@ function MatchPanel(props: MainViewProps) {
       {!props.match ? <>
         <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
         <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
-        <label>Input Delay<div className="native-selector"><select value={props.inputDelayMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onInputDelayModeChange(event.target.value as InputDelayMode)}><option value="safe">Safe</option><option value="normal">Normal</option><option value="aggressive">Aggressive</option></select><Icon name="chevron-down" /></div></label>
+        <label>Input Delay<InputDelaySelector value={props.inputDelayMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={props.onInputDelayModeChange} /></label>
         <button
           className={props.queueState === "searching" ? "danger large" : "primary large"}
           disabled={Boolean(props.gameLobby)}
@@ -184,7 +184,7 @@ function MatchPanel(props: MainViewProps) {
       </>}
     </section>
     <section className="game-lobbies-section">
-      <div className="game-lobbies-heading"><strong>{props.gameLobby ? props.gameLobby.lobby.name : "Open lobbies"}</strong>{!props.gameLobby && <button type="button" disabled={props.queueState === "searching" || unavailableDuringGame} title={props.queueState === "searching" ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"} onClick={props.onOpenCreateLobby}><Icon name="plus" />Create</button>}</div>
+      <div className="game-lobbies-heading">{props.gameLobby ? <div className="game-lobbies-title"><strong>Custom Lobby</strong><small title={props.gameLobby.lobby.name}>{props.gameLobby.lobby.name}</small></div> : <strong>Open lobbies</strong>}{!props.gameLobby && <button type="button" disabled={props.queueState === "searching" || unavailableDuringGame} title={props.queueState === "searching" ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"} onClick={props.onOpenCreateLobby}><Icon name="plus" />Create</button>}</div>
       {props.gameLobby ? <JoinedLobby lobby={props.gameLobby} gameOptions={props.gameOptions} user={props.user} onKick={props.onKickLobbyMember} onStart={props.onStartLobby} onLeave={props.onLeaveLobby} /> : <LobbyDirectory lobbies={props.gameLobbies} gameOptions={props.gameOptions} filter={props.gameLobbyFilter} isGameAvailable={props.isGameAvailable} onFilterChange={props.onGameLobbyFilterChange} onJoin={props.onJoinLobby} />}
     </section>
   </aside>;

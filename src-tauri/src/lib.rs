@@ -60,6 +60,8 @@ struct ClientSettings {
     server_url: String,
     #[serde(default = "default_save_replays")]
     save_replays: bool,
+    #[serde(default = "default_enable_deep_logging")]
+    enable_deep_logging: bool,
     #[serde(default)]
     input_delay_mode: InputDelayMode,
     #[serde(default)]
@@ -73,6 +75,10 @@ struct ClientSettings {
 }
 
 fn default_save_replays() -> bool {
+    true
+}
+
+fn default_enable_deep_logging() -> bool {
     true
 }
 
@@ -90,6 +96,7 @@ impl Default for ClientSettings {
         Self {
             server_url: "ws://15.204.91.26".into(),
             save_replays: default_save_replays(),
+            enable_deep_logging: default_enable_deep_logging(),
             input_delay_mode: InputDelayMode::Safe,
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
@@ -134,6 +141,8 @@ struct MatchTicket {
     game: String,
     #[serde(default)]
     input_delay_mode: InputDelayMode,
+    #[serde(default = "default_enable_deep_logging")]
+    enable_deep_logging: bool,
     #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
@@ -670,6 +679,7 @@ fn launch_dolphin(
     app: tauri::AppHandle,
     process_state: State<'_, DolphinProcessState>,
     save_replays: bool,
+    enable_deep_logging: bool,
     input_delay_mode: InputDelayMode,
     brawl_iso_path: String,
     project_plus_sd_path: String,
@@ -684,6 +694,7 @@ fn launch_dolphin(
 
     let custom_game = ticket.game.starts_with("dolphin:");
     ticket.input_delay_mode = input_delay_mode;
+    ticket.enable_deep_logging = enable_deep_logging;
     if custom_game {
         if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {
             return Err("The selected custom game is missing from Dolphin's game list".into());

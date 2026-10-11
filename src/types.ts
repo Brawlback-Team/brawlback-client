@@ -78,6 +78,7 @@ export type ServerEvent =
 export interface ClientSettings {
   serverUrl: string;
   saveReplays: boolean;
+  enableDeepLogging: boolean;
   inputDelayMode: InputDelayMode;
   brawlIsoPath: string;
   projectPlusSdPath: string;

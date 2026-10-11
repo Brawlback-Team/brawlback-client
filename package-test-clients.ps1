@@ -21,16 +21,35 @@ $packages = @(
     @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p4'); Executable = 'brawlback-client.exe' }
 )
 
-$releaseEntries = Get-ChildItem -LiteralPath $CleanRelease -Force
+function Copy-CleanRelease {
+    param(
+        [string]$Source,
+        [string]$Destination,
+        [string]$RelativePath = ''
+    )
+
+    foreach ($entry in Get-ChildItem -LiteralPath $Source -Force) {
+        $relativeEntry = if ($RelativePath) { Join-Path $RelativePath $entry.Name } else { $entry.Name }
+        if ($relativeEntry -eq 'user\Logs' -or $relativeEntry.StartsWith('user\Logs\')) {
+            continue
+        }
+        $destinationEntry = Join-Path $Destination $entry.Name
+        if ($entry.PSIsContainer) {
+            New-Item -ItemType Directory -Path $destinationEntry -Force | Out-Null
+            Copy-CleanRelease -Source $entry.FullName -Destination $destinationEntry -RelativePath $relativeEntry
+        } else {
+            Copy-Item -LiteralPath $entry.FullName -Destination $destinationEntry -Force
+        }
+    }
+}
+
 foreach ($package in $packages) {
     $destination = $package.Directory
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     Copy-Item -LiteralPath $client -Destination (Join-Path $destination $package.Executable) -Force
     $dolphinDirectory = Join-Path $destination 'Dolphin'
     New-Item -ItemType Directory -Path $dolphinDirectory -Force | Out-Null
-    foreach ($entry in $releaseEntries) {
-        Copy-Item -LiteralPath $entry.FullName -Destination $dolphinDirectory -Recurse -Force
-    }
+    Copy-CleanRelease -Source $CleanRelease -Destination $dolphinDirectory
 }
 
 $expectedClientHash = (Get-FileHash -LiteralPath $client -Algorithm SHA256).Hash

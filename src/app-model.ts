@@ -80,11 +80,13 @@ export interface CreateLobbySubmission {
   game: GameId;
   maxPlayers: 2 | 3 | 4;
   password: string;
+  inputDelayMode: InputDelayMode;
 }
 
 export const defaultSettings: ClientSettings = {
   serverUrl: "ws://15.204.91.26",
   saveReplays: true,
+  enableDeepLogging: true,
   inputDelayMode: "safe",
   brawlIsoPath: "",
   projectPlusSdPath: "",

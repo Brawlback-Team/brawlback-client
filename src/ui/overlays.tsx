@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
 import { setupFileName } from "../app-model";
 import type { ClientSettings, GameLobbySummary } from "../types";
-import { AnimatedDots, GameSelector, Icon } from "./shared";
+import { AnimatedDots, GameSelector, Icon, InputDelaySelector } from "./shared";
 
-export function CreateLobbyDialog({ defaultGame, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
+export function CreateLobbyDialog({ defaultGame, inputDelayMode, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; inputDelayMode: ClientSettings["inputDelayMode"]; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
+  const [delayMode, setDelayMode] = useState(inputDelayMode);
   const [closing, setClosing] = useState(false);
   const closeTimer = useRef<number | null>(null);
 
@@ -27,6 +28,7 @@ export function CreateLobbyDialog({ defaultGame, games, isAvailable, onSubmit, o
       game,
       maxPlayers: Number(data.get("maxPlayers")) as 2 | 3 | 4,
       password: String(data.get("password") ?? ""),
+      inputDelayMode: delayMode,
     };
     finish(() => onSubmit(submission));
   }
@@ -35,6 +37,7 @@ export function CreateLobbyDialog({ defaultGame, games, isAvailable, onSubmit, o
     <label>Lobby name<input name="name" required maxLength={32} autoFocus placeholder="Lobby name" /></label>
     <label>Game<GameSelector value={game} onChange={setGame} isAvailable={isAvailable} options={games} /></label>
     <label>Maximum players<div className="native-selector"><select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select><Icon name="chevron-down" /></div></label>
+    <label>Input Delay<InputDelaySelector value={delayMode} onChange={setDelayMode} /></label>
     <label>Password <small className="optional-label">Optional</small><input name="password" type="password" maxLength={64} autoComplete="new-password" placeholder="Leave empty for public" /></label>
     <button className="primary" type="submit" disabled={!isAvailable(game)}>Create lobby</button>
   </form></div>;
@@ -194,6 +197,7 @@ export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin
           <div><h3>Netplay</h3><p className="settings-page-intro">Configure how Brawlback launches and records Dolphin sessions.</p></div>
           <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong><small>Open Dolphin's controller, graphics, and audio settings</small></span><Icon name="chevron-right" className="settings-action-arrow" /></button>
           <label className="settings-toggle"><span><strong>Save replays</strong><small>Save individual replay files to the local replay library</small></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-toggle"><span><strong>Enable Deep Logging</strong><small>Record detailed rollback, transport, and emulator diagnostics</small></span><input type="checkbox" checked={settings.enableDeepLogging} onChange={(event) => onChange({ ...settings, enableDeepLogging: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
         </> : <>
           <div><h3>Game Files</h3><p className="settings-page-intro">Choose the files Brawlback provides to Dolphin when a session starts.</p></div>
           <SettingsPathRow label="Brawl ISO" path={settings.brawlIsoPath} placeholder="No Brawl ISO selected" busy={selecting === "brawl"} onChange={() => void selectGameFile("brawl")} />
