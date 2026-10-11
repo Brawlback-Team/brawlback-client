@@ -382,6 +382,19 @@ select:focus,
   height: 88px;
 }
 
+.brand-full-logo {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  margin: 0;
+}
+
+.brand-full-logo img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
 .brand-logo-small,
 .compact-brand .brand-logo {
   width: 32px;

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import brawlbackLogo from "../assets/brawlback-logo.png";
+import brawlbackLogo from "../assets/brawlback-logomark.svg";
 import {
   gameName,
   type ActiveView,
