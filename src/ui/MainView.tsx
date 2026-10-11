@@ -11,8 +11,8 @@ import {
   type QueueState,
   type ReplayEntry,
 } from "../app-model";
-import type { GameLobbyState, GameLobbySummary, IncomingChallenge, InputDelayMode, MatchFound, User } from "../types";
-import { AnimatedDots, ErrorToast, GameSelector, Icon, InputDelaySelector, stockIcon } from "./shared";
+import type { GameLobbyState, GameLobbySummary, IncomingChallenge, LatencyMode, MatchFound, User } from "../types";
+import { AnimatedDots, ErrorToast, GameSelector, Icon, LatencySelector, stockIcon } from "./shared";
 
 export interface MainViewProps {
   user: User;
@@ -28,7 +28,7 @@ export interface MainViewProps {
   queueState: QueueState;
   queueGame: GameId;
   partySize: 2 | 4;
-  inputDelayMode: InputDelayMode;
+  latencyMode: LatencyMode;
   match: MatchFound | null;
   launchState: LaunchState;
   gameLobbies: GameLobbySummary[];
@@ -53,7 +53,7 @@ export interface MainViewProps {
   onSendChat: (body: string) => boolean;
   onQueueGameChange: (game: GameId) => void;
   onPartySizeChange: (size: 2 | 4) => void;
-  onInputDelayModeChange: (mode: InputDelayMode) => void;
+  onLatencyModeChange: (mode: LatencyMode) => void;
   onToggleQueue: () => void;
   onOpenSetup: () => void;
   onRetryLaunch: () => void;
@@ -166,7 +166,7 @@ function MatchPanel(props: MainViewProps) {
       {!props.match ? <>
         <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
         <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
-        <label>Input Delay<InputDelaySelector value={props.inputDelayMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={props.onInputDelayModeChange} /></label>
+        <label>Latency<LatencySelector value={props.latencyMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={props.onLatencyModeChange} /></label>
         <button
           className={props.queueState === "searching" ? "danger large" : "primary large"}
           disabled={Boolean(props.gameLobby)}

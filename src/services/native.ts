@@ -42,7 +42,6 @@ export function launchDolphinMatch(
   return invoke("launch_dolphin", {
     saveReplays: settings.saveReplays,
     enableDeepLogging: settings.enableDeepLogging,
-    inputDelayMode: settings.inputDelayMode,
     brawlIsoPath: settings.brawlIsoPath,
     projectPlusSdPath: settings.projectPlusSdPath,
     gamecubeMemoryCardPath,

@@ -63,7 +63,7 @@ struct ClientSettings {
     #[serde(default = "default_enable_deep_logging")]
     enable_deep_logging: bool,
     #[serde(default)]
-    input_delay_mode: InputDelayMode,
+    latency_mode: LatencyMode,
     #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
@@ -84,7 +84,7 @@ fn default_enable_deep_logging() -> bool {
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum InputDelayMode {
+enum LatencyMode {
     #[default]
     Safe,
     Normal,
@@ -97,7 +97,7 @@ impl Default for ClientSettings {
             server_url: "ws://15.204.91.26".into(),
             save_replays: default_save_replays(),
             enable_deep_logging: default_enable_deep_logging(),
-            input_delay_mode: InputDelayMode::Safe,
+            latency_mode: LatencyMode::Safe,
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
             other_games_path: String::new(),
@@ -140,7 +140,7 @@ struct MatchTicket {
     test_solo: bool,
     game: String,
     #[serde(default)]
-    input_delay_mode: InputDelayMode,
+    input_delay_mode: LatencyMode,
     #[serde(default = "default_enable_deep_logging")]
     enable_deep_logging: bool,
     #[serde(default)]
@@ -680,7 +680,6 @@ fn launch_dolphin(
     process_state: State<'_, DolphinProcessState>,
     save_replays: bool,
     enable_deep_logging: bool,
-    input_delay_mode: InputDelayMode,
     brawl_iso_path: String,
     project_plus_sd_path: String,
     gamecube_memory_card_path: String,
@@ -693,7 +692,6 @@ fn launch_dolphin(
     let executable = bundled_dolphin_path()?;
 
     let custom_game = ticket.game.starts_with("dolphin:");
-    ticket.input_delay_mode = input_delay_mode;
     ticket.enable_deep_logging = enable_deep_logging;
     if custom_game {
         if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {

@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
 import { setupFileName } from "../app-model";
 import type { ClientSettings, GameLobbySummary } from "../types";
-import { AnimatedDots, GameSelector, Icon, InputDelaySelector } from "./shared";
+import { AnimatedDots, GameSelector, Icon, LatencySelector } from "./shared";
 
-export function CreateLobbyDialog({ defaultGame, inputDelayMode, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; inputDelayMode: ClientSettings["inputDelayMode"]; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
+export function CreateLobbyDialog({ defaultGame, latencyMode, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; latencyMode: ClientSettings["latencyMode"]; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
-  const [delayMode, setDelayMode] = useState(inputDelayMode);
+  const [selectedLatencyMode, setSelectedLatencyMode] = useState(latencyMode);
   const [closing, setClosing] = useState(false);
   const closeTimer = useRef<number | null>(null);
 
@@ -28,7 +28,7 @@ export function CreateLobbyDialog({ defaultGame, inputDelayMode, games, isAvaila
       game,
       maxPlayers: Number(data.get("maxPlayers")) as 2 | 3 | 4,
       password: String(data.get("password") ?? ""),
-      inputDelayMode: delayMode,
+      latencyMode: selectedLatencyMode,
     };
     finish(() => onSubmit(submission));
   }
@@ -37,7 +37,7 @@ export function CreateLobbyDialog({ defaultGame, inputDelayMode, games, isAvaila
     <label>Lobby name<input name="name" required maxLength={32} autoFocus placeholder="Lobby name" /></label>
     <label>Game<GameSelector value={game} onChange={setGame} isAvailable={isAvailable} options={games} /></label>
     <label>Maximum players<div className="native-selector"><select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select><Icon name="chevron-down" /></div></label>
-    <label>Input Delay<InputDelaySelector value={delayMode} onChange={setDelayMode} /></label>
+    <label>Latency<LatencySelector value={selectedLatencyMode} onChange={setSelectedLatencyMode} /></label>
     <label>Password <small className="optional-label">Optional</small><input name="password" type="password" maxLength={64} autoComplete="new-password" placeholder="Leave empty for public" /></label>
     <button className="primary" type="submit" disabled={!isAvailable(game)}>Create lobby</button>
   </form></div>;
