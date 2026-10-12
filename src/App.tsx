@@ -39,7 +39,7 @@ import {
 } from "./services/native";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
 import { MainView } from "./ui/MainView";
-import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, type SetupCallbacks } from "./ui/overlays";
+import { CreateLobbyDialog, GameSetup, MatchmakingSettingsDialog, PasswordLobbyDialog, SettingsDialog, type SetupCallbacks } from "./ui/overlays";
 
 let nextMessageKey = 0;
 function messageKey(): string {
@@ -73,6 +73,7 @@ function App() {
   const [gameLobbyFilter, setGameLobbyFilter] = useState("");
   const [gameLobby, setGameLobby] = useState<GameLobbyState | null>(null);
   const [showCreateLobby, setShowCreateLobby] = useState(false);
+  const [showMatchmakingSettings, setShowMatchmakingSettings] = useState(false);
   const [passwordLobby, setPasswordLobby] = useState<GameLobbySummary | null>(null);
   const [match, setMatch] = useState<MatchFound | null>(null);
   const [launchState, setLaunchState] = useState<LaunchState>("idle");
@@ -161,6 +162,7 @@ function App() {
           serverUrl: ["", "ws://127.0.0.1:8080", "ws://localhost:8080"].includes(state.settings?.serverUrl?.trim() ?? "")
             ? defaultSettings.serverUrl
             : state.settings.serverUrl.trim(),
+          settingsDefaultsVersion: state.settings?.settingsDefaultsVersion ?? defaultSettings.settingsDefaultsVersion,
           saveReplays: state.settings?.saveReplays ?? defaultSettings.saveReplays,
           enableDeepLogging: state.settings?.enableDeepLogging ?? defaultSettings.enableDeepLogging,
           enableNetplayReplays: state.settings?.enableNetplayReplays ?? defaultSettings.enableNetplayReplays,
@@ -168,6 +170,9 @@ function App() {
           latencyMode: isLatencyMode(state.settings?.latencyMode)
             ? state.settings.latencyMode
             : defaultSettings.latencyMode,
+          latencyOverrideEnabled: state.settings?.latencyOverrideEnabled ?? defaultSettings.latencyOverrideEnabled,
+          latencyOverrideDelay: state.settings?.latencyOverrideDelay ?? defaultSettings.latencyOverrideDelay,
+          latencyOverrideRollback: state.settings?.latencyOverrideRollback ?? defaultSettings.latencyOverrideRollback,
           brawlIsoPath: state.settings?.brawlIsoPath ?? defaultSettings.brawlIsoPath,
           projectPlusSdPath: state.settings?.projectPlusSdPath ?? defaultSettings.projectPlusSdPath,
           otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
@@ -187,7 +192,7 @@ function App() {
   useEffect(() => {
     if (!stateLoaded) return;
     let disposed = false;
-    void refreshDolphinGameList(settings.otherGamesPath)
+    void refreshDolphinGameList(settings.otherGamesPath, settings.brawlIsoPath)
       .then((result) => {
         if (disposed) return;
         customGameMapRef.current = new Map(result.map((game) => [dolphinGameKey(game), game]));
@@ -195,7 +200,7 @@ function App() {
       })
       .catch((reason) => { if (!disposed) setError(`Could not refresh Dolphin game list: ${String(reason)}`); });
     return () => { disposed = true; };
-  }, [stateLoaded, settings.otherGamesPath]);
+  }, [stateLoaded, settings.otherGamesPath, settings.brawlIsoPath]);
 
   useEffect(() => {
     if (!stateLoaded) return;
@@ -631,12 +636,26 @@ function App() {
   }, [dolphinGames]);
   const gameOptions = useMemo<ReadonlyArray<GameOption>>(() => {
     const knownBrawlIds = new Set(["RSBE01", "RSBP01", "RSBJ01", "RSBK01"]);
+    const brawlBanner = dolphinGames.find((game) => knownBrawlIds.has(game.gameId))?.bannerDataUrl;
+    const projectPlusGames = dolphinGames.filter((game) => game.gameId.startsWith("ID-Project+"));
+    const projectPlusBanner =
+      projectPlusGames.find((game) => game.gameId.includes("Netplay"))?.bannerDataUrl ??
+      projectPlusGames[0]?.bannerDataUrl;
     const custom = [...customGameMap.entries()]
       .filter(([, game]) => game.revision <= 255 && !knownBrawlIds.has(game.gameId) && !game.gameId.startsWith("ID-Project+"))
       .map(([id, game]) => ({ id, name: `${game.name} · ${game.gameId} · Rev ${game.revision}` }))
       .sort((left, right) => left.name.localeCompare(right.name));
-    return [...games, ...custom];
-  }, [customGameMap]);
+    return [
+      ...games.map((game) => ({
+        ...game,
+        bannerDataUrl: game.id === "project-plus" ? projectPlusBanner : brawlBanner,
+      })),
+      ...custom.map((game) => ({
+        ...game,
+        bannerDataUrl: customGameMap.get(game.id)?.bannerDataUrl,
+      })),
+    ];
+  }, [customGameMap, dolphinGames]);
   const sortedUsers = useMemo(() => [...online.values()].sort((a, b) => a.display_name.localeCompare(b.display_name)), [online]);
   function isGameAvailable(game: string): boolean {
     if (game.startsWith("dolphin:")) return customGameMap.has(game);
@@ -666,6 +685,7 @@ function App() {
   };
 
   const overlays = <>
+    {showMatchmakingSettings && <MatchmakingSettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowMatchmakingSettings(false)} />}
     {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} latencyMode={settings.latencyMode} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
     {user && showSettings && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
@@ -734,6 +754,7 @@ function App() {
       onQueueGameChange={setQueueGame}
       onPartySizeChange={setPartySize}
       onLatencyModeChange={changeLatencyMode}
+      onOpenMatchmakingSettings={() => setShowMatchmakingSettings(true)}
       onToggleQueue={toggleQueue}
       onOpenSetup={() => setShowSetup(true)}
       onRetryLaunch={() => void retryDolphinLaunch()}

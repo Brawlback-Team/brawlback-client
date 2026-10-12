@@ -52,22 +52,32 @@ struct DolphinGame {
     revision: u16,
     disc_number: u8,
     platform: u8,
+    #[serde(default)]
+    banner_data_url: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ClientSettings {
     server_url: String,
+    #[serde(default)]
+    settings_defaults_version: u8,
     #[serde(default = "default_save_replays")]
     save_replays: bool,
     #[serde(default = "default_enable_deep_logging")]
     enable_deep_logging: bool,
-    #[serde(default, alias = "enableDtmReplays")]
+    #[serde(default = "default_enable_netplay_replays", alias = "enableDtmReplays")]
     enable_netplay_replays: bool,
     #[serde(default)]
     enable_random_inputs: bool,
     #[serde(default)]
     latency_mode: LatencyMode,
+    #[serde(default)]
+    latency_override_enabled: bool,
+    #[serde(default = "default_latency_override_delay")]
+    latency_override_delay: u32,
+    #[serde(default = "default_latency_override_rollback")]
+    latency_override_rollback: u32,
     #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
@@ -83,8 +93,22 @@ fn default_save_replays() -> bool {
 }
 
 fn default_enable_deep_logging() -> bool {
+    false
+}
+
+fn default_enable_netplay_replays() -> bool {
     true
 }
+
+fn default_latency_override_delay() -> u32 {
+    1
+}
+
+fn default_latency_override_rollback() -> u32 {
+    5
+}
+
+const CLIENT_SETTINGS_DEFAULTS_VERSION: u8 = 1;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -99,11 +123,15 @@ impl Default for ClientSettings {
     fn default() -> Self {
         Self {
             server_url: "ws://15.204.91.26".into(),
+            settings_defaults_version: CLIENT_SETTINGS_DEFAULTS_VERSION,
             save_replays: default_save_replays(),
             enable_deep_logging: default_enable_deep_logging(),
-            enable_netplay_replays: false,
+            enable_netplay_replays: default_enable_netplay_replays(),
             enable_random_inputs: false,
             latency_mode: LatencyMode::Safe,
+            latency_override_enabled: false,
+            latency_override_delay: default_latency_override_delay(),
+            latency_override_rollback: default_latency_override_rollback(),
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
             other_games_path: String::new(),
@@ -147,9 +175,13 @@ struct MatchTicket {
     game: String,
     #[serde(default)]
     input_delay_mode: LatencyMode,
+    #[serde(default)]
+    input_delay_override: Option<u32>,
+    #[serde(default)]
+    rollback_window_override: Option<u32>,
     #[serde(default = "default_enable_deep_logging")]
     enable_deep_logging: bool,
-    #[serde(default)]
+    #[serde(default = "default_enable_netplay_replays")]
     enable_netplay_replays: bool,
     #[serde(default)]
     enable_random_inputs: bool,
@@ -357,6 +389,7 @@ fn character_name(id: u8) -> Option<&'static str> {
         0x2F => "Blue Alloy",
         0x30 => "Yellow Alloy",
         0x31 => "Green Alloy",
+        0x32 => "Roy",
         0x48 => "Pokémon Trainer",
         0x3E => return None,
         _ => return None,
@@ -478,6 +511,11 @@ mod replay_tests {
                 player_count: 1,
             }
         );
+    }
+
+    #[test]
+    fn maps_project_plus_roy_character_id() {
+        assert_eq!(character_name(0x32), Some("Roy"));
     }
 
     #[test]
@@ -717,6 +755,11 @@ fn load_client_state() -> Result<ClientState, String> {
     let encoded = fs::read(path).map_err(|error| error.to_string())?;
     let mut state: ClientState = serde_json::from_slice(&encoded)
         .map_err(|error| format!("Could not read client settings: {error}"))?;
+    if state.settings.settings_defaults_version < CLIENT_SETTINGS_DEFAULTS_VERSION {
+        state.settings.enable_deep_logging = false;
+        state.settings.enable_netplay_replays = true;
+        state.settings.settings_defaults_version = CLIENT_SETTINGS_DEFAULTS_VERSION;
+    }
     if !state.settings.brawl_iso_path.is_empty()
         && validate_brawl_iso(Path::new(&state.settings.brawl_iso_path)).is_err()
     {
@@ -763,11 +806,15 @@ fn configure_dolphin() -> Result<(), String> {
 async fn refresh_dolphin_game_list(
     app: tauri::AppHandle,
     other_games_path: String,
+    brawl_iso_path: String,
 ) -> Result<Vec<DolphinGame>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let executable = bundled_dolphin_path()?;
         if !other_games_path.is_empty() && !Path::new(&other_games_path).is_dir() {
             return Err("The selected other-games folder does not exist".into());
+        }
+        if !brawl_iso_path.is_empty() && !Path::new(&brawl_iso_path).is_file() {
+            return Err("The selected Brawl ISO does not exist".into());
         }
         let output_dir = app
             .path()
@@ -781,6 +828,9 @@ async fn refresh_dolphin_game_list(
         command.arg("--brawlback-game-list").arg(&output_path);
         if !other_games_path.is_empty() {
             command.arg("--brawlback-game-path").arg(&other_games_path);
+        }
+        if !brawl_iso_path.is_empty() {
+            command.arg("--brawlback-game-file").arg(&brawl_iso_path);
         }
         let mut child = command
             .spawn()
@@ -908,6 +958,21 @@ fn launch_dolphin(
             "Dolphin is already running for match {}",
             active.id
         ));
+    }
+
+    let dolphin_log = executable
+        .parent()
+        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
+        .join("User")
+        .join("Logs")
+        .join("dolphin.log");
+    if let Err(error) = fs::remove_file(&dolphin_log) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!(
+                "Could not clear Dolphin's previous log at {}: {error}",
+                dolphin_log.display()
+            ));
+        }
     }
 
     let mut command = Command::new(executable);

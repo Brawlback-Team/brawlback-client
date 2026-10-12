@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import brawlbackLogo from "../assets/brawlback-logo.png";
 import {
   gameName,
@@ -54,6 +54,7 @@ export interface MainViewProps {
   onQueueGameChange: (game: GameId) => void;
   onPartySizeChange: (size: 2 | 4) => void;
   onLatencyModeChange: (mode: LatencyMode) => void;
+  onOpenMatchmakingSettings: () => void;
   onToggleQueue: () => void;
   onOpenSetup: () => void;
   onRetryLaunch: () => void;
@@ -133,11 +134,19 @@ function Sidebar(props: MainViewProps) {
 }
 
 function PlayView(props: MainViewProps) {
+  const chatFeedRef = useRef<HTMLDivElement>(null);
+  const latestChatKey = props.chat[props.chat.length - 1]?.key;
+
+  useEffect(() => {
+    const feed = chatFeedRef.current;
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  }, [latestChatKey]);
+
   return <>
     <section className="lobby">
       <header><h2>Global lobby</h2><span className="status-line"><span />{props.onlineCount} online</span></header>
       <ErrorToast message={props.error} onDismiss={props.onDismissError} />
-      <div className="chat-feed">
+      <div className="chat-feed" ref={chatFeedRef}>
         {props.chat.length === 0 && <div className="empty"><strong>No messages yet</strong><span>Say hello while you wait for a match.</span></div>}
         {props.chat.map((line) => <div className={`message ${line.system ? "system" : ""}`} key={line.key}><strong>{line.author}</strong><span>{line.body}</span></div>)}
       </div>
@@ -165,8 +174,11 @@ function MatchPanel(props: MainViewProps) {
       <h2>{props.launchState === "launching" ? <>Starting game<AnimatedDots /></> : props.launchState === "connecting" ? <>Connecting<AnimatedDots /></> : props.launchState === "started" ? "Game started" : props.queueState === "matched" ? "Match ready" : props.queueState === "searching" ? <>Searching<AnimatedDots /></> : "Play"}</h2>
       {!props.match ? <>
         <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
-        <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
-        <label>Latency<LatencySelector value={props.latencyMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={props.onLatencyModeChange} /></label>
+        <div className="matchmaking-options-row">
+          <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
+          <label>Latency<LatencySelector value={props.latencyMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={props.onLatencyModeChange} /></label>
+        </div>
+        <button type="button" className="matchmaking-advanced" disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onClick={props.onOpenMatchmakingSettings}><Icon name="settings" />Advanced settings</button>
         <button
           className={props.queueState === "searching" ? "danger large" : "primary large"}
           disabled={Boolean(props.gameLobby)}

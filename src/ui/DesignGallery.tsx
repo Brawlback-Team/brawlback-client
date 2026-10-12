@@ -22,7 +22,7 @@ const challenge: IncomingChallenge = {
   challenge_id: "preview",
   from: users[1],
   game: "project-plus",
-  expires_at: new Date(Date.now() + 10_000).toISOString(),
+  expires_at: new Date(Date.now() + 25_000).toISOString(),
 };
 const setupFiles: SetupCallbacks = {
   selectFile: async () => null,
@@ -92,6 +92,7 @@ export function DesignGallery() {
     onPartySizeChange: () => undefined,
     onLatencyModeChange: (latencyMode) =>
       setSettings((current) => ({ ...current, latencyMode })),
+    onOpenMatchmakingSettings: () => undefined,
     onToggleQueue: () => undefined,
     onOpenSetup: () => choose("setup-iso"),
     onRetryLaunch: () => undefined,

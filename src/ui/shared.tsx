@@ -94,7 +94,7 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
 
   return <div className="game-selector">
     <button type="button" className="game-selector-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={openPicker}>
-      <span>{selected?.name ?? value}</span><Icon name="chevron-right" />
+      <span className="game-selector-current">{selected?.bannerDataUrl && <img src={selected.bannerDataUrl} alt="" />}<span className="game-selector-title">{selected?.name ?? value}</span></span><Icon name="chevron-right" />
     </button>
     {open && createPortal(<div className="modal-backdrop game-picker-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
       <section className="modal game-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="game-picker-title">
@@ -103,7 +103,7 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
         <div className="game-picker-list" role="listbox" aria-label="Games">
           {filteredOptions.length === 0 && <p className="game-picker-empty">No matching games</p>}
           {filteredOptions.map((game) => <button type="button" role="option" aria-selected={game.id === value} disabled={!isAvailable(game.id)} key={game.id} onClick={() => choose(game.id)}>
-            <span><strong>{gameName(game.id, options)}</strong><small>{game.id}</small></span>
+            <span className="game-picker-entry">{game.bannerDataUrl ? <img src={game.bannerDataUrl} alt="" /> : <span className="game-banner-placeholder" aria-hidden="true" />}<span><strong>{gameName(game.id, options)}</strong><small>{game.id}</small></span></span>
             {!isAvailable(game.id) ? <span className="game-selector-lock">Setup required</span> : game.id === value && <Icon name="check" className="game-selector-check" />}
           </button>)}
         </div>
