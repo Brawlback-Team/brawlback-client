@@ -103,6 +103,7 @@ export const defaultSettings: ClientSettings = {
   serverUrl: "ws://15.204.91.26",
   settingsDefaultsVersion: 1,
   saveReplays: true,
+  disableProjectPlusMusic: false,
   enableDeepLogging: false,
   enableNetplayReplays: true,
   enableRandomInputs: false,

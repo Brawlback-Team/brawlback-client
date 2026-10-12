@@ -169,6 +169,7 @@ function App() {
             : state.settings.serverUrl.trim(),
           settingsDefaultsVersion: state.settings?.settingsDefaultsVersion ?? defaultSettings.settingsDefaultsVersion,
           saveReplays: state.settings?.saveReplays ?? defaultSettings.saveReplays,
+          disableProjectPlusMusic: state.settings?.disableProjectPlusMusic ?? defaultSettings.disableProjectPlusMusic,
           enableDeepLogging: state.settings?.enableDeepLogging ?? defaultSettings.enableDeepLogging,
           enableNetplayReplays: state.settings?.enableNetplayReplays ?? defaultSettings.enableNetplayReplays,
           enableRandomInputs: state.settings?.enableRandomInputs ?? defaultSettings.enableRandomInputs,

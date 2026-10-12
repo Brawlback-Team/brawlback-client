@@ -82,6 +82,7 @@ export interface ClientSettings {
   serverUrl: string;
   settingsDefaultsVersion: number;
   saveReplays: boolean;
+  disableProjectPlusMusic: boolean;
   enableDeepLogging: boolean;
   enableNetplayReplays: boolean;
   enableRandomInputs: boolean;

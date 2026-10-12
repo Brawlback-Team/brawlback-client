@@ -97,6 +97,11 @@ function ChallengeBanner({ challenge, gameOptions, available, onRespond }: { cha
 }
 
 function Sidebar(props: MainViewProps) {
+  const visibleUsers = props.filteredUsers.filter((player) => player.id !== props.user.id);
+  const selfIsListed = props.users.some((player) => player.id === props.user.id);
+  const visibleUserCount = props.users.filter((player) => player.id !== props.user.id).length;
+  const visibleOnlineCount = Math.max(0, props.onlineCount - (selfIsListed ? 1 : 0));
+
   return <aside className="sidebar">
     <div className="compact-brand">
       <img className="compact-brand-logo" src={brawlbackFullLogo} alt="Brawlback" />
@@ -106,21 +111,20 @@ function Sidebar(props: MainViewProps) {
       <button className={props.activeView === "replays" ? "active" : ""} onClick={() => props.onActiveViewChange("replays")}><Icon name="files" />Replays</button>
     </nav>
     {props.activeView === "lobby" ? <section className="player-list" aria-label="Online players">
-      <div className="player-list-heading"><span>PLAYERS</span><strong>{props.playerFilter ? props.filteredUsers.length : `${props.users.length}/${props.onlineCount}`}</strong></div>
+      <div className="player-list-heading"><span>PLAYERS</span><strong>{props.playerFilter ? visibleUsers.length : `${visibleUserCount}/${visibleOnlineCount}`}</strong></div>
       <div className="player-filter">
         <Icon name="search" />
         <input value={props.playerFilter} onChange={(event) => props.onPlayerFilterChange(event.target.value)} placeholder="Find a player..." aria-label="Filter players by name" />
         {props.playerFilter && <button onClick={() => props.onPlayerFilterChange("")} aria-label="Clear player filter"><Icon name="close" /></button>}
       </div>
       <div className="player-list-scroll">
-        {props.filteredUsers.length === 0 && <p className="player-filter-empty">No matching players</p>}
-        {props.filteredUsers.map((player) => <div className={`player-row ${player.id === props.user.id ? "self" : ""}`} key={player.id} onContextMenu={(event) => {
-          if (player.id === props.user.id) return;
+        {visibleUsers.length === 0 && <p className="player-filter-empty">{props.playerFilter ? "No matching players" : "No other players online"}</p>}
+        {visibleUsers.map((player) => <div className="player-row" key={player.id} onContextMenu={(event) => {
           event.preventDefault();
           props.onPlayerMenuOpen(player, event.clientX, event.clientY);
         }}>
           <div className="player-avatar">{player.display_name.slice(0, 1).toUpperCase()}<span className="presence-dot" /></div>
-          <div><strong>{player.display_name}</strong>{player.id === props.user.id && <small>You</small>}</div>
+          <div><strong>{player.display_name}</strong></div>
         </div>)}
       </div>
     </section> : <section className="replay-folders" aria-label="Replay folders">
@@ -136,21 +140,21 @@ function Sidebar(props: MainViewProps) {
           {props.connected ? "Connected" : "Offline"}
         </span>
       </div>
-      <div className="player-row self profile-player">
+      <div className="profile-player">
         <div className="player-avatar">
           {props.user.display_name.slice(0, 1).toUpperCase()}
           <span className={`presence-dot ${props.connected ? "" : "offline"}`} />
         </div>
-        <div>
+        <div className="profile-player-copy">
           <strong>{props.user.display_name}</strong>
           <small>You</small>
         </div>
-      </div>
-      <div className="profile-actions">
-        <button className="profile-exit" onClick={props.onSignOut}>Sign out</button>
         <button className="profile-settings" onClick={props.onOpenSettings} aria-label="Settings" title="Settings">
           <Icon name="settings" />
         </button>
+      </div>
+      <div className="profile-actions">
+        <button className="profile-exit" onClick={props.onSignOut}>Sign out</button>
       </div>
     </div>
   </aside>;

@@ -715,8 +715,20 @@ select:focus,
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2xs);
+  gap: var(--space-3xs);
   padding-block: var(--space-3xs);
+}
+
+.player-list-scroll .player-row {
+  min-height: 44px;
+  padding-block: var(--space-3xs);
+  border: 0;
+  border-radius: var(--radius-input);
+  background: transparent;
+}
+
+.player-list-scroll .player-row:hover {
+  background: var(--color-paper-4);
 }
 
 .replay-folder-list {
@@ -894,13 +906,44 @@ select:focus,
 }
 
 .profile-player {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-3xs);
+  color: var(--color-ink);
   cursor: default;
+}
+
+.profile-player-copy {
+  min-width: 0;
+}
+
+.profile-player-copy strong,
+.profile-player-copy small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-player-copy strong {
+  font-size: var(--text-sm);
+  font-weight: 560;
+  line-height: 1.2;
+}
+
+.profile-player-copy small {
+  margin-top: 1px;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  line-height: 1.1;
 }
 
 .profile-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding-inline: var(--space-3xs);
 }
 
@@ -925,19 +968,42 @@ select:focus,
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 34px;
+  height: 34px;
+  aspect-ratio: 1;
+  flex: 0 0 34px;
   padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-muted);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-4);
+  color: var(--color-ink-2);
+  transition:
+    background-color var(--dur-hover) var(--ease-out),
+    border-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out),
+    transform var(--dur-hover) var(--ease-out);
 }
 
 .profile-settings:hover {
-  color: var(--color-ink);
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.profile-settings:focus-visible {
+  outline: var(--rule-fine) solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.profile-settings:active {
+  transform: scale(0.96);
 }
 
 .profile-settings svg {
-  width: 17px;
-  height: 17px;
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: none;
 }
 
 .online {

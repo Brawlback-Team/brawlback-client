@@ -57,6 +57,7 @@ export function launchDolphinMatch(
     : ticket;
   return invoke("launch_dolphin", {
     saveReplays: settings.saveReplays,
+    disableProjectPlusMusic: settings.disableProjectPlusMusic,
     enableDeepLogging: settings.enableDeepLogging,
     enableNetplayReplays: settings.enableNetplayReplays,
     enableRandomInputs: settings.enableRandomInputs,

@@ -89,6 +89,8 @@ struct ClientSettings {
     settings_defaults_version: u8,
     #[serde(default = "default_save_replays")]
     save_replays: bool,
+    #[serde(default)]
+    disable_project_plus_music: bool,
     #[serde(default = "default_enable_deep_logging")]
     enable_deep_logging: bool,
     #[serde(default = "default_enable_netplay_replays", alias = "enableDtmReplays")]
@@ -150,6 +152,7 @@ impl Default for ClientSettings {
             server_url: "ws://15.204.91.26".into(),
             settings_defaults_version: CLIENT_SETTINGS_DEFAULTS_VERSION,
             save_replays: default_save_replays(),
+            disable_project_plus_music: false,
             enable_deep_logging: default_enable_deep_logging(),
             enable_netplay_replays: default_enable_netplay_replays(),
             enable_random_inputs: false,
@@ -905,6 +908,7 @@ fn launch_dolphin(
     app: tauri::AppHandle,
     process_state: State<'_, DolphinProcessState>,
     save_replays: bool,
+    disable_project_plus_music: bool,
     enable_deep_logging: bool,
     enable_netplay_replays: bool,
     enable_random_inputs: bool,
@@ -1004,6 +1008,14 @@ fn launch_dolphin(
     command.arg("--batch").arg("--config").arg(format!(
         "Main.Core.SaveNetplayReplays={}",
         if save_replays { "True" } else { "False" }
+    ));
+    command.arg("--config").arg(format!(
+        "Main.NetPlay.BrawlMusicOff={}",
+        if disable_project_plus_music {
+            "True"
+        } else {
+            "False"
+        }
     ));
     if !gamecube_memory_card_path.is_empty() {
         command.arg("--config").arg(format!(
