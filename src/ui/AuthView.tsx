@@ -32,6 +32,7 @@ export function AuthView({ mode, error, onModeChange, onSubmit, children }: Auth
     try {
       await onSubmit({
         displayName: mode === "register" ? String(data.get("displayName") ?? "") : undefined,
+        email: mode === "register" ? String(data.get("email") ?? "") : undefined,
         username: String(data.get("username") ?? ""),
         password: String(data.get("password") ?? ""),
         confirmPassword: mode === "register" ? String(data.get("confirmPassword") ?? "") : undefined,
@@ -50,6 +51,7 @@ export function AuthView({ mode, error, onModeChange, onSubmit, children }: Auth
       <form key={mode} className={`auth-card auth-card-${mode}`} onSubmit={submit}>
         <h2>{mode === "login" ? "Sign in" : "Join Brawlback"}</h2>
         {mode === "register" && <label>Display name<input name="displayName" autoComplete="nickname" required maxLength={32} /></label>}
+        {mode === "register" && <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>}
         <label>Username<input name="username" autoComplete="username" required minLength={3} maxLength={24} /></label>
         <label>Password<input name="password" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={10} maxLength={128} /></label>
         {mode === "register" && <label>Confirm password<input name="confirmPassword" type="password" autoComplete="new-password" required minLength={10} maxLength={128} /></label>}

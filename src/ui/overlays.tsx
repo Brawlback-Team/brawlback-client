@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ClientUpdate, CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
 import { setupFileName } from "../app-model";
 import type { ClientSettings, GameLobbySummary } from "../types";
-import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, LatencySelector } from "./shared";
+import type { User } from "../types";
+import { countries } from "../countries";
+import { AnimatedDots, CountryFlag, GameSelector, Icon, LatencyOverrideControls, LatencySelector, UserAvatar } from "./shared";
 
 export function CreateLobbyDialog({ defaultGame, settings, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; settings: ClientSettings; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
@@ -158,8 +160,8 @@ function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: 
   </section></div>;
 }
 
-export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { settings: ClientSettings; onChange: (settings: ClientSettings) => void; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
-  const [section, setSection] = useState<"netplay" | "game-files" | "debug">("netplay");
+export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOpenGravatar, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { user: User; settings: ClientSettings; onChange: (settings: ClientSettings) => void; onUpdateProfile: (changes: { countryCode?: string; email?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
+  const [section, setSection] = useState<"profile" | "netplay" | "game-files" | "debug">("netplay");
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
@@ -217,9 +219,11 @@ export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin
         <li className={section === "netplay" ? "active" : ""}><a href="#settings-netplay" aria-current={section === "netplay" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("netplay"); }}><Icon name="gamepad" className="settings-menu-icon" /><strong>Netplay</strong></a></li>
         <li className={section === "game-files" ? "active" : ""}><a href="#settings-game-files" aria-current={section === "game-files" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("game-files"); }}><Icon name="files" className="settings-menu-icon" /><strong>Game Files</strong></a></li>
         <li className={section === "debug" ? "active" : ""}><a href="#settings-debug" aria-current={section === "debug" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("debug"); }}><Icon name="debug" className="settings-menu-icon" /><strong>Debug</strong></a></li>
+      </ul><ul className="settings-menu-list settings-menu-profile">
+        <li className={section === "profile" ? "active" : ""}><a href="#settings-profile" aria-current={section === "profile" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("profile"); }}><Icon name="user" className="settings-menu-icon" /><strong>Profile</strong></a></li>
       </ul></nav>
       <section className="settings-page" key={section}>
-        {section === "netplay" ? <>
+        {section === "profile" ? <ProfileSettings user={user} onUpdate={onUpdateProfile} onOpenGravatar={onOpenGravatar} onError={setActionError} /> : section === "netplay" ? <>
           <div><h3>Netplay</h3><p className="settings-page-intro">Configure how Brawlback launches and records Dolphin sessions.</p></div>
           <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong><small>Open Dolphin's controller, graphics, and audio settings</small></span><Icon name="chevron-right" className="settings-action-arrow" /></button>
           <label className="settings-toggle"><span><strong>Save replays</strong><small>Save individual replay files to the local replay library</small></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
@@ -240,6 +244,53 @@ export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin
     </div>
     <footer className="settings-footer"><button className="primary" onClick={close}>Done</button></footer>
   </section></div>;
+}
+
+function ProfileSettings({ user, onUpdate, onOpenGravatar, onError }: { user: User; onUpdate: (changes: { countryCode?: string; email?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onError: (error: string) => void }) {
+  const [countryCode, setCountryCode] = useState(user.country_code ?? "");
+  const [email, setEmail] = useState(user.email ?? "");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => setCountryCode(user.country_code ?? ""), [user.country_code]);
+  useEffect(() => setEmail(user.email ?? ""), [user.email]);
+
+  async function save() {
+    setSaving(true);
+    setSaved(false);
+    onError("");
+    try {
+      const changes: { countryCode?: string; email?: string } = {};
+      if (countryCode !== (user.country_code ?? "")) changes.countryCode = countryCode;
+      if (email.trim() !== (user.email ?? "")) changes.email = email.trim();
+      await onUpdate(changes);
+      setSaved(true);
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function openGravatar() {
+    onError("");
+    try {
+      await onOpenGravatar();
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Could not open Gravatar");
+    }
+  }
+
+  return <>
+    <div className="settings-profile-heading"><button type="button" className="settings-profile-avatar-link" aria-label="Open Gravatar profile" title="Manage profile picture on Gravatar" onClick={() => void openGravatar()}><UserAvatar user={user} className="settings-profile-avatar" /></button><div><h3>Profile</h3><p className="settings-page-intro"><CountryFlag code={user.country_code} />{user.display_name}</p></div></div>
+    <div className="settings-profile-fields">
+      <label>Username<input value={user.username} readOnly /></label>
+      <label>Display name<input value={user.display_name} readOnly /></label>
+      <label>Email<input type="email" value={email} placeholder="Enter your account email" onChange={(event) => { setEmail(event.target.value); setSaved(false); }} /></label>
+      <label>Country<div className="native-selector"><select value={countryCode} onChange={(event) => { setCountryCode(event.target.value); setSaved(false); }}><option value="">Not set</option>{countries.map((country) => <option value={country.code} key={country.code}>{country.name}</option>)}</select><Icon name="chevron-down" /></div></label>
+    </div>
+    <div className="settings-profile-save"><button className="primary" disabled={saving || (countryCode === (user.country_code ?? "") && email.trim() === (user.email ?? ""))} onClick={() => void save()}>{saving ? <>Saving<AnimatedDots /></> : saved ? "Saved" : "Save profile"}</button></div>
+  </>;
 }
 
 function SettingsPathRow({ label, path, placeholder, busy, onChange }: { label: string; path: string; placeholder: string; busy: boolean; onChange: () => void }) {

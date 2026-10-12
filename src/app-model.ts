@@ -83,6 +83,7 @@ export interface PlayerMenu {
 
 export interface AuthSubmission {
   displayName?: string;
+  email?: string;
   username: string;
   password: string;
   confirmPassword?: string;

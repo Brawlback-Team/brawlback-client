@@ -2,6 +2,9 @@ export interface User {
   id: string;
   username: string;
   display_name: string;
+  email?: string;
+  country_code?: string;
+  avatar_url?: string;
 }
 
 export type LatencyMode = "safe" | "normal" | "aggressive";
@@ -65,6 +68,7 @@ export type ServerEvent =
   | { type: "presence_summary"; online_count: number }
   | { type: "presence"; event: "join" | "leave"; user: User }
   | { type: "presence_batch"; joined: User[]; left: string[] }
+  | { type: "profile_updated"; user: User }
   | { type: "chat"; lobby: string; user: User; body: string; sent_at: string }
   | { type: "queue"; state: "idle" | "searching" }
   | ({ type: "challenge_received" } & IncomingChallenge)

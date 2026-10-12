@@ -7,7 +7,7 @@ import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, Upda
 
 type Scenario = "play" | "replays" | "settings" | "setup-iso" | "setup-sd" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
 
-const self: User = { id: "designer", username: "designer", display_name: "Designer Preview" };
+const self: User = { id: "designer", username: "designer", display_name: "Designer Preview", email: "designer@example.com", country_code: "JP" };
 const users: User[] = [
   self,
   { id: "2", username: "whitepoison", display_name: "WhiteTPoison" },
@@ -118,7 +118,7 @@ export function DesignGallery() {
   const auth = scenario === "sign-in" || scenario === "register";
   return <>
     {auth ? <AuthView mode={authMode} error="" onModeChange={setAuthMode} onSubmit={async () => undefined} /> : <MainView {...mainProps} />}
-    {scenario === "settings" && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
+    {scenario === "settings" && <SettingsDialog user={self} settings={settings} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-sd" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyMode: submission.latencyMode, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}

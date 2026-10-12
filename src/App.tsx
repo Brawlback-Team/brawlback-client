@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { authenticate, AuthenticationRequiredError, checkForClientUpdate, connectSocket } from "./api";
+import { authenticate, AuthenticationRequiredError, checkForClientUpdate, connectSocket, getProfile, updateProfile } from "./api";
 import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, ServerEvent, User } from "./types";
 import {
   defaultSettings,
@@ -253,6 +253,22 @@ function App() {
   useEffect(() => {
     if (!stateLoaded || !token) return;
     let disposed = false;
+    void getProfile(settings, token)
+      .then((profile) => { if (!disposed) setUser(profile); })
+      .catch((reason) => {
+        if (disposed) return;
+        if (reason instanceof AuthenticationRequiredError) {
+          setToken("");
+          setUser(null);
+          setError("Session expired. Sign in again.");
+        }
+      });
+    return () => { disposed = true; };
+  }, [token, settings.serverUrl, stateLoaded]);
+
+  useEffect(() => {
+    if (!stateLoaded || !token) return;
+    let disposed = false;
     let retryTimer: number | undefined;
 
     const scheduleReconnect = () => {
@@ -347,6 +363,9 @@ function App() {
   function handleEvent(event: ServerEvent) {
     if (event.type === "hello") {
       setConnected(true);
+      setUser((current) => current?.id === event.user.id
+        ? { ...current, ...event.user, email: event.user.email ?? current.email }
+        : event.user);
       setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
       setOnlineCount(event.online_count);
       setChat(event.history.map((message, index) => ({
@@ -414,6 +433,19 @@ function App() {
         for (const playerId of event.left) next.delete(playerId);
         return next;
       });
+      return;
+    }
+    if (event.type === "profile_updated") {
+      setUser((current) => current?.id === event.user.id ? { ...current, ...event.user } : current);
+      setOnline((current) => {
+        if (!current.has(event.user.id)) return current;
+        const next = new Map(current);
+        next.set(event.user.id, event.user);
+        return next;
+      });
+      setGameLobby((current) => current ? { ...current, members: current.members.map((member) => member.id === event.user.id ? event.user : member) } : current);
+      setIncomingChallenge((current) => current?.from.id === event.user.id ? { ...current, from: event.user } : current);
+      setPlayerMenu((current) => current?.player.id === event.user.id ? { ...current, player: event.user } : current);
       return;
     }
     if (event.type === "chat") {
@@ -484,6 +516,7 @@ function App() {
         username: submission.username,
         password: submission.password,
         ...(authMode === "register" ? { display_name: submission.displayName ?? "" } : {}),
+        ...(authMode === "register" ? { email: submission.email ?? "" } : {}),
       });
       setUser(result.user);
       setToken(result.token);
@@ -491,6 +524,12 @@ function App() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Authentication failed");
     }
+  }
+
+  async function updateUserProfile(changes: { countryCode?: string; email?: string }) {
+    if (!user || !token) throw new Error("You must be signed in");
+    const updated = await updateProfile(settings, token, changes);
+    setUser(updated);
   }
 
   function toggleQueue() {
@@ -726,7 +765,7 @@ function App() {
   const overlays = <>
     {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
-    {user && showSettings && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
+    {user && showSettings && <SettingsDialog user={user} settings={settings} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
   </>;
 

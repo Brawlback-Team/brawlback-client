@@ -63,6 +63,35 @@ export async function authenticate(
   return payload;
 }
 
+export async function getProfile(settings: ClientSettings, token: string): Promise<User> {
+  const response = await fetch(`${httpBase(settings.serverUrl)}/v1/account/profile`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  const payload = (await response.json()) as { user?: User; error?: string };
+  if (response.status === 401) throw new AuthenticationRequiredError(payload.error ?? "Session expired");
+  if (!response.ok || !payload.user) throw new Error(payload.error ?? "Could not load profile");
+  return payload.user;
+}
+
+export async function updateProfile(
+  settings: ClientSettings,
+  token: string,
+  changes: { countryCode?: string; email?: string },
+): Promise<User> {
+  const body: { country_code?: string; email?: string } = {};
+  if (changes.countryCode !== undefined) body.country_code = changes.countryCode;
+  if (changes.email !== undefined) body.email = changes.email;
+  const response = await fetch(`${httpBase(settings.serverUrl)}/v1/account/profile`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const payload = (await response.json()) as { user?: User; error?: string };
+  if (response.status === 401) throw new AuthenticationRequiredError(payload.error ?? "Session expired");
+  if (!response.ok || !payload.user) throw new Error(payload.error ?? "Could not update profile");
+  return payload.user;
+}
+
 export async function connectSocket(
   settings: ClientSettings,
   token: string,

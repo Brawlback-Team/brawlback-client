@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::Read,
@@ -173,6 +174,12 @@ struct StoredUser {
     id: String,
     username: String,
     display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    country_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    avatar_url: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -613,7 +620,19 @@ fn validate_brawl_iso(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_project_plus_sd(path: &Path) -> Result<(), String> {
+#[derive(Deserialize)]
+struct ProjectPlusSdManifest {
+    name: String,
+    size_bytes: u64,
+    sha256: String,
+}
+
+fn project_plus_sd_manifest() -> Result<ProjectPlusSdManifest, String> {
+    serde_json::from_str(include_str!("../resources/project-plus-sd.json"))
+        .map_err(|error| format!("The bundled Project+ SD manifest is invalid: {error}"))
+}
+
+fn validate_project_plus_sd_path(path: &Path) -> Result<(), String> {
     if !path.is_file() {
         return Err("The selected Project+ SD card image does not exist".into());
     }
@@ -625,6 +644,38 @@ fn validate_project_plus_sd(path: &Path) -> Result<(), String> {
         });
     if !valid_extension {
         return Err("Select a Project+ .raw or .img SD card image".into());
+    }
+    Ok(())
+}
+
+fn validate_project_plus_sd(path: &Path) -> Result<(), String> {
+    validate_project_plus_sd_path(path)?;
+    let manifest = project_plus_sd_manifest()?;
+    let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
+    if metadata.len() != manifest.size_bytes {
+        return Err(format!(
+            "This SD card does not match {} (unexpected file size)",
+            manifest.name
+        ));
+    }
+
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let actual_hash = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    if !actual_hash.eq_ignore_ascii_case(&manifest.sha256) {
+        return Err(format!("This SD card does not match {}", manifest.name));
     }
     Ok(())
 }
@@ -796,7 +847,7 @@ fn load_client_state() -> Result<ClientState, String> {
         state.settings.brawl_iso_path.clear();
     }
     if !state.settings.project_plus_sd_path.is_empty()
-        && validate_project_plus_sd(Path::new(&state.settings.project_plus_sd_path)).is_err()
+        && validate_project_plus_sd_path(Path::new(&state.settings.project_plus_sd_path)).is_err()
     {
         state.settings.project_plus_sd_path.clear();
     }
@@ -941,7 +992,7 @@ fn launch_dolphin(
         validate_brawl_iso(Path::new(&brawl_iso_path))?;
     }
     if ticket.game == "project-plus" {
-        validate_project_plus_sd(Path::new(&project_plus_sd_path))?;
+        validate_project_plus_sd_path(Path::new(&project_plus_sd_path))?;
     }
     ticket.brawl_iso_path = if custom_game {
         String::new()
@@ -1168,7 +1219,7 @@ fn launch_replay(
         validate_brawl_iso(Path::new(&brawl_iso_path))?;
     }
     if game == "project-plus" {
-        validate_project_plus_sd(Path::new(&project_plus_sd_path))?;
+        validate_project_plus_sd_path(Path::new(&project_plus_sd_path))?;
     } else if game != "brawl" && !custom_game {
         return Err("This replay is not inside a supported game folder".into());
     }
