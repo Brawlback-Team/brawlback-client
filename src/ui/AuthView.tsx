@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import brawlbackLogo from "../assets/brawlback-logo.png";
+import brawlbackLogo from "../assets/brawlback-logomark.svg";
+import brawlbackFullLogo from "../assets/brawlback-full-logo.svg";
 import type { AuthMode, AuthSubmission } from "../app-model";
 import { AnimatedDots } from "./shared";
 
@@ -42,8 +43,8 @@ export function AuthView({ mode, error, onModeChange, onSubmit, children }: Auth
 
   return <main className="auth-shell">
     <section className="brand-panel">
-      <div className="brand-logo brand-logo-large"><img src={brawlbackLogo} alt="Brawlback" /></div>
-      <div><h1>Brawlback</h1><p className="brand-deck">Rollback play for Wii and GameCube.</p></div>
+      <h1 className="brand-full-logo"><img src={brawlbackFullLogo} alt="Brawlback" /></h1>
+      <p className="brand-deck">Rollback play for Wii and GameCube.</p>
     </section>
     <section className="auth-panel">
       <form key={mode} className={`auth-card auth-card-${mode}`} onSubmit={submit}>
