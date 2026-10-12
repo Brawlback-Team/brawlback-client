@@ -943,7 +943,7 @@ select:focus,
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
+  gap: var(--space-2xs);
   padding: var(--space-lg);
 }
 
@@ -1004,6 +1004,8 @@ select:focus,
 /* Matchmaking and custom lobbies */
 
 .match-panel {
+  min-width: 0;
+  overflow: hidden;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   border-left: var(--rule-hair) solid var(--color-rule);
@@ -1011,8 +1013,15 @@ select:focus,
 
 .matchmaking-section,
 .game-lobbies-section {
+  max-width: 100%;
   min-height: 0;
-  padding: var(--space-md);
+  padding: var(--space-sm);
+}
+
+.matchmaking-section > *,
+.game-lobbies-section > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .matchmaking-section {
@@ -1030,11 +1039,65 @@ select:focus,
 }
 
 .matchmaking-section h2 {
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-xs);
+}
+
+.matchmaking-section input,
+.matchmaking-section select,
+.matchmaking-section .game-selector-trigger {
+  min-height: 40px;
+}
+
+.matchmaking-options-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xs);
+}
+
+.matchmaking-advanced {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin-top: var(--space-3xs);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-weight: 600;
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+.matchmaking-advanced:hover:not(:disabled) {
+  color: var(--color-accent);
+}
+
+.matchmaking-advanced:active:not(:disabled) {
+  color: var(--color-ink);
+}
+
+.matchmaking-advanced:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.matchmaking-advanced svg {
+  width: 18px;
+  height: 18px;
 }
 
 .match-panel label {
-  margin-top: var(--space-sm);
+  min-width: 0;
+  margin-top: var(--space-xs);
+}
+
+.matchmaking-options-row label {
+  min-width: 0;
+}
+
+.matchmaking-section .large {
+  min-height: 44px;
+  margin-top: var(--space-xs);
 }
 
 .game-card {
@@ -1188,6 +1251,11 @@ select:focus,
   gap: var(--space-xs);
   padding-block: var(--space-2xs);
   border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+
+.game-lobby-row > div {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .game-lobby-row strong,
@@ -1553,11 +1621,17 @@ select:focus,
 /* Menus and selectors */
 
 .game-selector {
+  width: 100%;
+  min-width: 0;
   position: relative;
 }
 
 .game-selector-trigger {
-  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-xs);
@@ -1571,6 +1645,33 @@ select:focus,
   flex: none;
   color: var(--color-accent);
   transition: transform var(--dur-micro) var(--ease-out);
+}
+
+.game-selector-current {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.game-selector-title {
+  width: 0;
+  min-width: 0;
+  flex: 1 1 0%;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-selector-current img {
+  width: 54px;
+  aspect-ratio: 3 / 1;
+  flex: none;
+  object-fit: cover;
 }
 
 .game-selector-check {
@@ -1658,6 +1759,22 @@ select:focus,
 .game-picker-list small {
   min-width: 0;
   display: block;
+}
+
+.game-picker-entry {
+  min-width: 0;
+  display: grid !important;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.game-picker-entry > img,
+.game-banner-placeholder {
+  width: 96px;
+  aspect-ratio: 3 / 1;
+  object-fit: cover;
+  background: var(--color-paper-2);
 }
 
 .game-picker-list strong,
@@ -1763,6 +1880,58 @@ select:focus,
 .game-lobby-dialog {
   width: min(440px, 92vw);
   animation: settings-fade-in var(--dur-short) var(--ease-out) both;
+}
+
+.matchmaking-settings-dialog {
+  width: min(480px, 92vw);
+  animation: settings-fade-in var(--dur-short) var(--ease-out) both;
+}
+
+.matchmaking-settings-dialog header {
+  align-items: flex-start;
+}
+
+.matchmaking-override-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+  padding-block: var(--space-xs);
+  border-block: var(--rule-hair) solid var(--color-rule);
+}
+
+.matchmaking-override-fields label {
+  margin: 0;
+}
+
+.matchmaking-override-fields label > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.matchmaking-override-fields output {
+  color: var(--color-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.matchmaking-override-fields input[type="range"] {
+  width: 100%;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  outline-offset: 3px;
+  background: transparent;
+  accent-color: var(--color-accent);
+}
+
+.matchmaking-override-fields[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.matchmaking-settings-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-xs);
 }
 
 .lobby-dialog-backdrop {

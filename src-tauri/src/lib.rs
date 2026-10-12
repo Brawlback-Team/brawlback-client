@@ -52,18 +52,32 @@ struct DolphinGame {
     revision: u16,
     disc_number: u8,
     platform: u8,
+    #[serde(default)]
+    banner_data_url: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ClientSettings {
     server_url: String,
+    #[serde(default)]
+    settings_defaults_version: u8,
     #[serde(default = "default_save_replays")]
     save_replays: bool,
     #[serde(default = "default_enable_deep_logging")]
     enable_deep_logging: bool,
+    #[serde(default = "default_enable_netplay_replays", alias = "enableDtmReplays")]
+    enable_netplay_replays: bool,
+    #[serde(default)]
+    enable_random_inputs: bool,
     #[serde(default)]
     latency_mode: LatencyMode,
+    #[serde(default)]
+    latency_override_enabled: bool,
+    #[serde(default = "default_latency_override_delay")]
+    latency_override_delay: u32,
+    #[serde(default = "default_latency_override_rollback")]
+    latency_override_rollback: u32,
     #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
@@ -79,8 +93,22 @@ fn default_save_replays() -> bool {
 }
 
 fn default_enable_deep_logging() -> bool {
+    false
+}
+
+fn default_enable_netplay_replays() -> bool {
     true
 }
+
+fn default_latency_override_delay() -> u32 {
+    1
+}
+
+fn default_latency_override_rollback() -> u32 {
+    5
+}
+
+const CLIENT_SETTINGS_DEFAULTS_VERSION: u8 = 1;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -95,9 +123,15 @@ impl Default for ClientSettings {
     fn default() -> Self {
         Self {
             server_url: "ws://15.204.91.26".into(),
+            settings_defaults_version: CLIENT_SETTINGS_DEFAULTS_VERSION,
             save_replays: default_save_replays(),
             enable_deep_logging: default_enable_deep_logging(),
+            enable_netplay_replays: default_enable_netplay_replays(),
+            enable_random_inputs: false,
             latency_mode: LatencyMode::Safe,
+            latency_override_enabled: false,
+            latency_override_delay: default_latency_override_delay(),
+            latency_override_rollback: default_latency_override_rollback(),
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
             other_games_path: String::new(),
@@ -141,8 +175,16 @@ struct MatchTicket {
     game: String,
     #[serde(default)]
     input_delay_mode: LatencyMode,
+    #[serde(default)]
+    input_delay_override: Option<u32>,
+    #[serde(default)]
+    rollback_window_override: Option<u32>,
     #[serde(default = "default_enable_deep_logging")]
     enable_deep_logging: bool,
+    #[serde(default = "default_enable_netplay_replays")]
+    enable_netplay_replays: bool,
+    #[serde(default)]
+    enable_random_inputs: bool,
     #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
@@ -166,6 +208,7 @@ struct ReplayEntry {
     folder: String,
     file_name: String,
     game: String,
+    game_key: String,
     size: u64,
     modified_ms: u64,
     recorded_at: Option<String>,
@@ -174,7 +217,44 @@ struct ReplayEntry {
 }
 
 const REPLAY_HEADER_SIZE: usize = 32;
+const NETPLAY_REPLAY_HEADER_SIZE: usize = 160;
+const NETPLAY_REPLAY_VERSION: u32 = 2;
+const NETPLAY_REPLAY_MAGIC: &[u8; 8] = b"BBNPR\0\r\n";
 const CHARACTER_OFFSETS: [usize; 4] = [0xB0, 0x10C, 0x168, 0x1C4];
+
+fn netplay_replay_metadata(path: &Path) -> Option<(String, usize)> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut header = [0_u8; NETPLAY_REPLAY_HEADER_SIZE];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..8] != NETPLAY_REPLAY_MAGIC
+        || u32::from_le_bytes(header[8..12].try_into().ok()?) != NETPLAY_REPLAY_VERSION
+    {
+        return None;
+    }
+    let players = u32::from_le_bytes(header[12..16].try_into().ok()?) as usize;
+    if !(1..=4).contains(&players) {
+        return None;
+    }
+    let game_key_end = header[38..62]
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(24);
+    let game_key = std::str::from_utf8(&header[38..38 + game_key_end])
+        .ok()?
+        .to_owned();
+    if game_key.is_empty() {
+        return None;
+    }
+    Some((game_key, players))
+}
+
+fn replay_game_name(game_key: &str) -> String {
+    match game_key {
+        "project-plus" => "Project+".into(),
+        "brawl" => "Brawl".into(),
+        _ => game_key.into(),
+    }
+}
 
 fn decompress_lz11(encoded: &[u8]) -> Option<Vec<u8>> {
     if encoded.len() < 4 || encoded[0] != 0x11 {
@@ -309,6 +389,7 @@ fn character_name(id: u8) -> Option<&'static str> {
         0x2F => "Blue Alloy",
         0x30 => "Yellow Alloy",
         0x31 => "Green Alloy",
+        0x32 => "Roy",
         0x48 => "Pokémon Trainer",
         0x3E => return None,
         _ => return None,
@@ -433,12 +514,36 @@ mod replay_tests {
     }
 
     #[test]
+    fn maps_project_plus_roy_character_id() {
+        assert_eq!(character_name(0x32), Some("Roy"));
+    }
+
+    #[test]
     fn reads_recording_time_from_exported_replay_name() {
         assert_eq!(
             replay_recorded_at("Nyx 2026-10-11 20_45_44 rp_261011_2045_34.bin"),
             Some("2026-10-11T20:45:34".into())
         );
         assert_eq!(replay_recorded_at("replay.bin"), None);
+    }
+
+    #[test]
+    fn reads_netplay_replay_header() {
+        let path = std::env::temp_dir().join(format!(
+            "brawlback-netplay-replay-header-{}.npr",
+            std::process::id()
+        ));
+        let mut header = [0_u8; NETPLAY_REPLAY_HEADER_SIZE];
+        header[0..8].copy_from_slice(NETPLAY_REPLAY_MAGIC);
+        header[8..12].copy_from_slice(&NETPLAY_REPLAY_VERSION.to_le_bytes());
+        header[12..16].copy_from_slice(&4_u32.to_le_bytes());
+        header[38..50].copy_from_slice(b"project-plus");
+        fs::write(&path, header).expect("write test replay header");
+        assert_eq!(
+            netplay_replay_metadata(&path),
+            Some(("project-plus".into(), 4))
+        );
+        fs::remove_file(path).expect("remove test replay header");
     }
 }
 
@@ -449,6 +554,7 @@ struct ReplayLaunchTicket {
     game: String,
     brawl_iso_path: String,
     project_plus_sd_path: String,
+    game_path: String,
     replay_path: String,
     status_path: String,
 }
@@ -570,20 +676,17 @@ fn list_replays() -> Result<Vec<ReplayEntry>, String> {
                 pending.push(path);
                 continue;
             }
-            if !file_type.is_file()
-                || path
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .map(|value| value.eq_ignore_ascii_case("bin"))
-                    != Some(true)
-            {
+            let extension = path.extension().and_then(|value| value.to_str());
+            let is_bin = extension.is_some_and(|value| value.eq_ignore_ascii_case("bin"));
+            let is_npr = extension.is_some_and(|value| value.eq_ignore_ascii_case("npr"));
+            if !file_type.is_file() || (!is_bin && !is_npr) {
                 continue;
             }
             let relative = path
                 .strip_prefix(&root)
                 .map_err(|error| error.to_string())?;
             let components: Vec<_> = relative.components().collect();
-            let game = components
+            let folder_game = components
                 .first()
                 .map(|value| value.as_os_str().to_string_lossy().into_owned())
                 .unwrap_or_else(|| "Unknown".into());
@@ -599,7 +702,26 @@ fn list_replays() -> Result<Vec<ReplayEntry>, String> {
                 .map(|value| value.as_millis() as u64)
                 .unwrap_or(0);
             let file_name = item.file_name().to_string_lossy().into_owned();
-            let replay_metadata = replay_metadata(&path);
+            let (game_key, game, replay_metadata) = if is_npr {
+                let Some((game_key, player_count)) = netplay_replay_metadata(&path) else {
+                    continue;
+                };
+                (
+                    game_key.clone(),
+                    replay_game_name(&game_key),
+                    ReplayMetadata {
+                        characters: Vec::new(),
+                        player_count,
+                    },
+                )
+            } else {
+                let game_key = match folder_game.as_str() {
+                    "Project+" => "project-plus".into(),
+                    "Brawl" => "brawl".into(),
+                    _ => folder_game.to_ascii_lowercase(),
+                };
+                (game_key, folder_game, replay_metadata(&path))
+            };
             entries.push(ReplayEntry {
                 characters: replay_metadata.characters,
                 path: path.to_string_lossy().into_owned(),
@@ -607,6 +729,7 @@ fn list_replays() -> Result<Vec<ReplayEntry>, String> {
                 recorded_at: replay_recorded_at(&file_name),
                 file_name,
                 game,
+                game_key,
                 size: metadata.len(),
                 modified_ms,
                 player_count: replay_metadata.player_count,
@@ -632,6 +755,11 @@ fn load_client_state() -> Result<ClientState, String> {
     let encoded = fs::read(path).map_err(|error| error.to_string())?;
     let mut state: ClientState = serde_json::from_slice(&encoded)
         .map_err(|error| format!("Could not read client settings: {error}"))?;
+    if state.settings.settings_defaults_version < CLIENT_SETTINGS_DEFAULTS_VERSION {
+        state.settings.enable_deep_logging = false;
+        state.settings.enable_netplay_replays = true;
+        state.settings.settings_defaults_version = CLIENT_SETTINGS_DEFAULTS_VERSION;
+    }
     if !state.settings.brawl_iso_path.is_empty()
         && validate_brawl_iso(Path::new(&state.settings.brawl_iso_path)).is_err()
     {
@@ -678,11 +806,15 @@ fn configure_dolphin() -> Result<(), String> {
 async fn refresh_dolphin_game_list(
     app: tauri::AppHandle,
     other_games_path: String,
+    brawl_iso_path: String,
 ) -> Result<Vec<DolphinGame>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let executable = bundled_dolphin_path()?;
         if !other_games_path.is_empty() && !Path::new(&other_games_path).is_dir() {
             return Err("The selected other-games folder does not exist".into());
+        }
+        if !brawl_iso_path.is_empty() && !Path::new(&brawl_iso_path).is_file() {
+            return Err("The selected Brawl ISO does not exist".into());
         }
         let output_dir = app
             .path()
@@ -696,6 +828,9 @@ async fn refresh_dolphin_game_list(
         command.arg("--brawlback-game-list").arg(&output_path);
         if !other_games_path.is_empty() {
             command.arg("--brawlback-game-path").arg(&other_games_path);
+        }
+        if !brawl_iso_path.is_empty() {
+            command.arg("--brawlback-game-file").arg(&brawl_iso_path);
         }
         let mut child = command
             .spawn()
@@ -746,6 +881,8 @@ fn launch_dolphin(
     process_state: State<'_, DolphinProcessState>,
     save_replays: bool,
     enable_deep_logging: bool,
+    enable_netplay_replays: bool,
+    enable_random_inputs: bool,
     brawl_iso_path: String,
     project_plus_sd_path: String,
     gamecube_memory_card_path: String,
@@ -759,6 +896,8 @@ fn launch_dolphin(
 
     let custom_game = ticket.game.starts_with("dolphin:");
     ticket.enable_deep_logging = enable_deep_logging;
+    ticket.enable_netplay_replays = enable_netplay_replays;
+    ticket.enable_random_inputs = enable_random_inputs;
     if custom_game {
         if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {
             return Err("The selected custom game is missing from Dolphin's game list".into());
@@ -819,6 +958,21 @@ fn launch_dolphin(
             "Dolphin is already running for match {}",
             active.id
         ));
+    }
+
+    let dolphin_log = executable
+        .parent()
+        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
+        .join("User")
+        .join("Logs")
+        .join("dolphin.log");
+    if let Err(error) = fs::remove_file(&dolphin_log) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!(
+                "Could not clear Dolphin's previous log at {}: {error}",
+                dolphin_log.display()
+            ));
+        }
     }
 
     let mut command = Command::new(executable);
@@ -974,13 +1128,20 @@ fn launch_replay(
     game: String,
     brawl_iso_path: String,
     project_plus_sd_path: String,
+    custom_game_path: String,
 ) -> Result<(), String> {
     let executable = bundled_dolphin_path()?;
-    validate_brawl_iso(Path::new(&brawl_iso_path))?;
-    if game == "Project+" {
+    let custom_game = game.starts_with("dolphin:");
+    if !custom_game {
+        validate_brawl_iso(Path::new(&brawl_iso_path))?;
+    }
+    if game == "project-plus" {
         validate_project_plus_sd(Path::new(&project_plus_sd_path))?;
-    } else if game != "Brawl" {
+    } else if game != "brawl" && !custom_game {
         return Err("This replay is not inside a supported game folder".into());
+    }
+    if custom_game && !Path::new(&custom_game_path).is_file() {
+        return Err("The selected custom game is missing from Dolphin's game list".into());
     }
 
     let root = replay_root()?
@@ -989,16 +1150,14 @@ fn launch_replay(
     let replay = PathBuf::from(replay_path)
         .canonicalize()
         .map_err(|error| format!("Replay file is missing: {error}"))?;
-    if !replay.starts_with(&root)
-        || replay
-            .extension()
-            .and_then(|value| value.to_str())
-            .map(|value| value.eq_ignore_ascii_case("bin"))
-            != Some(true)
-    {
-        return Err("The replay must be a .bin file inside this client's Replays folder".into());
+    let extension = replay.extension().and_then(|value| value.to_str());
+    let is_bin = extension.is_some_and(|value| value.eq_ignore_ascii_case("bin"));
+    let is_npr = extension.is_some_and(|value| value.eq_ignore_ascii_case("npr"));
+    if !replay.starts_with(&root) || (!is_bin && !is_npr) {
+        return Err(
+            "The replay must be a .bin or .npr file inside this client's Replays folder".into(),
+        );
     }
-
     let launch_id = format!("replay-{}", std::process::id());
     let ticket_dir = app
         .path()
@@ -1010,11 +1169,16 @@ fn launch_replay(
     let status_path = ticket_dir.join(format!("{launch_id}.status.json"));
     let _ = fs::remove_file(&status_path);
     let ticket = ReplayLaunchTicket {
-        mode: "replay",
+        mode: if is_npr { "netplay_replay" } else { "replay" },
         match_id: launch_id.clone(),
-        game,
+        game: if is_bin {
+            replay_game_name(&game)
+        } else {
+            game
+        },
         brawl_iso_path,
         project_plus_sd_path,
+        game_path: custom_game_path,
         replay_path: replay.to_string_lossy().into_owned(),
         status_path: status_path.to_string_lossy().into_owned(),
     };

@@ -24,6 +24,7 @@ export type IconName =
   | "chevron-down"
   | "chevron-right"
   | "close"
+  | "debug"
   | "files"
   | "folder"
   | "gamepad"
@@ -40,6 +41,7 @@ export function Icon({ name, className }: { name: IconName; className?: string }
     "chevron-down": <path d="m6 9 6 6 6-6"/>,
     "chevron-right": <path d="m9 6 6 6-6 6"/>,
     close: <path d="M6 6l12 12M18 6 6 18"/>,
+    debug: <><path d="M9 9h6v8a3 3 0 0 1-6 0V9Z"/><path d="M10 9V7a2 2 0 0 1 4 0v2M6 13h3M15 13h3M7 8l2 2M17 8l-2 2M7 18l2-2M17 18l-2-2"/></>,
     files: <><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v5h5"/><path d="M4 7v14h10"/></>,
     folder: <path d="M3 6h7l2 2h9v11H3z"/>,
     gamepad: <><path d="M7 8h10a4 4 0 0 1 3.8 5.2l-1.1 3.4a2.5 2.5 0 0 1-4.1 1l-1.7-1.6h-3.8l-1.7 1.6a2.5 2.5 0 0 1-4.1-1l-1.1-3.4A4 4 0 0 1 7 8Z"/><path d="M7 12v4M5 14h4M16.5 12.5h.01M18.5 14.5h.01"/></>,
@@ -92,7 +94,7 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
 
   return <div className="game-selector">
     <button type="button" className="game-selector-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={openPicker}>
-      <span>{selected?.name ?? value}</span><Icon name="chevron-right" />
+      <span className="game-selector-current">{selected?.bannerDataUrl && <img src={selected.bannerDataUrl} alt="" />}<span className="game-selector-title">{selected?.name ?? value}</span></span><Icon name="chevron-right" />
     </button>
     {open && createPortal(<div className="modal-backdrop game-picker-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
       <section className="modal game-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="game-picker-title">
@@ -101,7 +103,7 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
         <div className="game-picker-list" role="listbox" aria-label="Games">
           {filteredOptions.length === 0 && <p className="game-picker-empty">No matching games</p>}
           {filteredOptions.map((game) => <button type="button" role="option" aria-selected={game.id === value} disabled={!isAvailable(game.id)} key={game.id} onClick={() => choose(game.id)}>
-            <span><strong>{gameName(game.id, options)}</strong><small>{game.id}</small></span>
+            <span className="game-picker-entry">{game.bannerDataUrl ? <img src={game.bannerDataUrl} alt="" /> : <span className="game-banner-placeholder" aria-hidden="true" />}<span><strong>{gameName(game.id, options)}</strong><small>{game.id}</small></span></span>
             {!isAvailable(game.id) ? <span className="game-selector-lock">Setup required</span> : game.id === value && <Icon name="check" className="game-selector-check" />}
           </button>)}
         </div>

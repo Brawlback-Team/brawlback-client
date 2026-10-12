@@ -39,9 +39,18 @@ export function launchDolphinMatch(
   gamecubeMemoryCardPath = "",
   wiiNandPath = "",
 ): Promise<void> {
+  const launchTicket = settings.latencyOverrideEnabled
+    ? {
+        ...ticket,
+        input_delay_override: settings.latencyOverrideDelay,
+        rollback_window_override: settings.latencyOverrideRollback,
+      }
+    : ticket;
   return invoke("launch_dolphin", {
     saveReplays: settings.saveReplays,
     enableDeepLogging: settings.enableDeepLogging,
+    enableNetplayReplays: settings.enableNetplayReplays,
+    enableRandomInputs: settings.enableRandomInputs,
     brawlIsoPath: settings.brawlIsoPath,
     projectPlusSdPath: settings.projectPlusSdPath,
     gamecubeMemoryCardPath,
@@ -49,7 +58,7 @@ export function launchDolphinMatch(
     customGamePath: customGame?.path ?? "",
     customGameId: customGame?.gameId ?? "",
     customGameRevision: customGame?.revision ?? 0,
-    ticket,
+    ticket: launchTicket,
   });
 }
 
@@ -61,12 +70,13 @@ export function listReplays(): Promise<ReplayEntry[]> {
   return invoke<ReplayEntry[]>("list_replays");
 }
 
-export function launchReplay(replay: ReplayEntry, settings: ClientSettings): Promise<void> {
+export function launchReplay(replay: ReplayEntry, settings: ClientSettings, customGame?: DolphinGame): Promise<void> {
   return invoke("launch_replay", {
     replayPath: replay.path,
-    game: replay.game,
+    game: replay.gameKey,
     brawlIsoPath: settings.brawlIsoPath,
     projectPlusSdPath: settings.projectPlusSdPath,
+    customGamePath: customGame?.path ?? "",
   });
 }
 
@@ -74,8 +84,8 @@ export function configureDolphin(): Promise<void> {
   return invoke("configure_dolphin");
 }
 
-export function refreshDolphinGameList(otherGamesPath: string): Promise<DolphinGame[]> {
-  return invoke<DolphinGame[]>("refresh_dolphin_game_list", { otherGamesPath });
+export function refreshDolphinGameList(otherGamesPath: string, brawlIsoPath: string): Promise<DolphinGame[]> {
+  return invoke<DolphinGame[]>("refresh_dolphin_game_list", { otherGamesPath, brawlIsoPath });
 }
 
 export async function selectOtherGamesFolder(): Promise<string | null> {

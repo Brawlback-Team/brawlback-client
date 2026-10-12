@@ -24,6 +24,8 @@ export interface MatchFound {
   test_solo?: boolean;
   game: string;
   input_delay_mode: LatencyMode;
+  input_delay_override?: number;
+  rollback_window_override?: number;
 }
 
 export interface ChatMessage {
@@ -78,9 +80,15 @@ export type ServerEvent =
 
 export interface ClientSettings {
   serverUrl: string;
+  settingsDefaultsVersion: number;
   saveReplays: boolean;
   enableDeepLogging: boolean;
+  enableNetplayReplays: boolean;
+  enableRandomInputs: boolean;
   latencyMode: LatencyMode;
+  latencyOverrideEnabled: boolean;
+  latencyOverrideDelay: number;
+  latencyOverrideRollback: number;
   brawlIsoPath: string;
   projectPlusSdPath: string;
   otherGamesPath: string;

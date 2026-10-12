@@ -4,6 +4,35 @@ import { setupFileName } from "../app-model";
 import type { ClientSettings, GameLobbySummary } from "../types";
 import { AnimatedDots, GameSelector, Icon, LatencySelector } from "./shared";
 
+export function MatchmakingSettingsDialog({ settings, onChange, onClose }: { settings: ClientSettings; onChange: (settings: ClientSettings) => void; onClose: () => void }) {
+  const [enabled, setEnabled] = useState(settings.latencyOverrideEnabled);
+  const [delay, setDelay] = useState(settings.latencyOverrideDelay);
+  const [rollback, setRollback] = useState(settings.latencyOverrideRollback);
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onChange({
+      ...settings,
+      latencyOverrideEnabled: enabled,
+      latencyOverrideDelay: Math.min(10, Math.max(0, Math.trunc(delay))),
+      latencyOverrideRollback: Math.min(10, Math.max(1, Math.trunc(rollback))),
+    });
+    onClose();
+  }
+
+  return <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <form className="modal matchmaking-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="matchmaking-settings-title" onSubmit={save}>
+      <header><h2 id="matchmaking-settings-title">Advanced matchmaking</h2><button type="button" className="modal-close" onClick={onClose} aria-label="Close advanced matchmaking settings"><Icon name="close" /></button></header>
+      <label className="settings-toggle"><span><strong>Latency override</strong></span><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+      <div className="matchmaking-override-fields" aria-disabled={!enabled}>
+        <label><span>Input delay <output>{delay}f</output></span><input type="range" min="0" max="10" step="1" disabled={!enabled} value={delay} onChange={(event) => setDelay(event.target.valueAsNumber)} /></label>
+        <label><span>Rollback window <output>{rollback}f</output></span><input type="range" min="1" max="10" step="1" disabled={!enabled} value={rollback} onChange={(event) => setRollback(event.target.valueAsNumber)} /></label>
+      </div>
+      <footer><button type="button" className="text-button" onClick={onClose}>Cancel</button><button type="submit" className="primary">Save</button></footer>
+    </form>
+  </div>;
+}
+
 export function CreateLobbyDialog({ defaultGame, latencyMode, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; latencyMode: ClientSettings["latencyMode"]; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
   const [selectedLatencyMode, setSelectedLatencyMode] = useState(latencyMode);
@@ -134,7 +163,7 @@ function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: 
 }
 
 export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { settings: ClientSettings; onChange: (settings: ClientSettings) => void; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
-  const [section, setSection] = useState<"netplay" | "game-files">("netplay");
+  const [section, setSection] = useState<"netplay" | "game-files" | "debug">("netplay");
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
@@ -191,6 +220,7 @@ export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin
       <nav className="settings-menu" aria-label="Settings sections"><p className="settings-menu-heading">SETTINGS</p><ul className="settings-menu-list">
         <li className={section === "netplay" ? "active" : ""}><a href="#settings-netplay" aria-current={section === "netplay" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("netplay"); }}><Icon name="gamepad" className="settings-menu-icon" /><strong>Netplay</strong></a></li>
         <li className={section === "game-files" ? "active" : ""}><a href="#settings-game-files" aria-current={section === "game-files" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("game-files"); }}><Icon name="files" className="settings-menu-icon" /><strong>Game Files</strong></a></li>
+        <li className={section === "debug" ? "active" : ""}><a href="#settings-debug" aria-current={section === "debug" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("debug"); }}><Icon name="debug" className="settings-menu-icon" /><strong>Debug</strong></a></li>
       </ul></nav>
       <section className="settings-page" key={section}>
         {section === "netplay" ? <>
@@ -198,11 +228,15 @@ export function SettingsDialog({ settings, onChange, onClose, onConfigureDolphin
           <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong><small>Open Dolphin's controller, graphics, and audio settings</small></span><Icon name="chevron-right" className="settings-action-arrow" /></button>
           <label className="settings-toggle"><span><strong>Save replays</strong><small>Save individual replay files to the local replay library</small></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Enable Deep Logging</strong><small>Record detailed rollback, transport, and emulator diagnostics</small></span><input type="checkbox" checked={settings.enableDeepLogging} onChange={(event) => onChange({ ...settings, enableDeepLogging: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
-        </> : <>
+        </> : section === "game-files" ? <>
           <div><h3>Game Files</h3><p className="settings-page-intro">Choose the files Brawlback provides to Dolphin when a session starts.</p></div>
           <SettingsPathRow label="Brawl ISO" path={settings.brawlIsoPath} placeholder="No Brawl ISO selected" busy={selecting === "brawl"} onChange={() => void selectGameFile("brawl")} />
           <SettingsPathRow label="Project+ SD card" path={settings.projectPlusSdPath} placeholder="No Project+ SD card selected" busy={selecting === "project-plus"} onChange={() => void selectGameFile("project-plus")} />
           <SettingsPathRow label="Other games folder" path={settings.otherGamesPath} placeholder="No additional games folder selected" busy={selecting === "other-games"} onChange={() => void selectGamesFolder()} />
+        </> : <>
+          <div><h3>Debug</h3><p className="settings-page-intro">Enable launch-only diagnostics for new Dolphin sessions.</p></div>
+          <label className="settings-toggle"><span><strong>Enable Netplay Replays</strong><small>Record Gekko's resolved frame inputs for deterministic playback</small></span><input type="checkbox" checked={settings.enableNetplayReplays} onChange={(event) => onChange({ ...settings, enableNetplayReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-toggle"><span><strong>Enable Random Inputs</strong><small>Inject deterministic C-stick test inputs from this client after frame 500</small></span><input type="checkbox" checked={settings.enableRandomInputs} onChange={(event) => onChange({ ...settings, enableRandomInputs: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
         </>}
         {actionError && <p className="error">{actionError}</p>}
       </section>

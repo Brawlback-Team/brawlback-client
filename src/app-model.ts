@@ -15,6 +15,7 @@ export interface GameLaunchParameters {
 export interface GameOption {
   id: GameId;
   name: string;
+  bannerDataUrl?: string;
   launch?: GameLaunchParameters;
 }
 
@@ -50,6 +51,7 @@ export interface DolphinGame {
   revision: number;
   discNumber: number;
   platform: number;
+  bannerDataUrl: string;
 }
 
 export interface ReplayEntry {
@@ -57,6 +59,7 @@ export interface ReplayEntry {
   folder: string;
   fileName: string;
   game: string;
+  gameKey: string;
   size: number;
   modifiedMs: number;
   recordedAt?: string;
@@ -87,9 +90,15 @@ export interface CreateLobbySubmission {
 
 export const defaultSettings: ClientSettings = {
   serverUrl: "ws://15.204.91.26",
+  settingsDefaultsVersion: 1,
   saveReplays: true,
-  enableDeepLogging: true,
+  enableDeepLogging: false,
+  enableNetplayReplays: true,
+  enableRandomInputs: false,
   latencyMode: "safe",
+  latencyOverrideEnabled: false,
+  latencyOverrideDelay: 1,
+  latencyOverrideRollback: 5,
   brawlIsoPath: "",
   projectPlusSdPath: "",
   otherGamesPath: "",
