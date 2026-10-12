@@ -559,6 +559,7 @@ select:focus,
 .compact-brand {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-xs);
   font-size: var(--text-md);
 }
@@ -567,6 +568,15 @@ select:focus,
   font-family: var(--font-display);
   font-weight: 650;
   letter-spacing: -0.025em;
+}
+
+.compact-brand-logo,
+.compact-brand img {
+  display: block;
+  width: 100%;
+  max-width: 192px;
+  height: auto;
+  margin-inline: auto;
 }
 
 .main-nav {

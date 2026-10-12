@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import brawlbackLogo from "../assets/brawlback-logomark.svg";
+import brawlbackFullLogo from "../assets/brawlback-full-logo.svg";
 import {
   gameName,
   type ActiveView,
@@ -95,7 +95,9 @@ function ChallengeBanner({ challenge, gameOptions, available, onRespond }: { cha
 
 function Sidebar(props: MainViewProps) {
   return <aside className="sidebar">
-    <div className="compact-brand"><span className="brand-logo brand-logo-small"><img src={brawlbackLogo} alt="" /></span><strong>Brawlback</strong></div>
+    <div className="compact-brand">
+      <img className="compact-brand-logo" src={brawlbackFullLogo} alt="Brawlback" />
+    </div>
     <nav className="main-nav" aria-label="Main views">
       <button className={props.activeView === "lobby" ? "active" : ""} onClick={() => props.onActiveViewChange("lobby")}><Icon name="gamepad" />Play</button>
       <button className={props.activeView === "replays" ? "active" : ""} onClick={() => props.onActiveViewChange("replays")}><Icon name="files" />Replays</button>
