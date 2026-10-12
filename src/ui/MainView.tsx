@@ -106,7 +106,7 @@ function Sidebar(props: MainViewProps) {
       <div className="player-list-heading"><span>PLAYERS</span><strong>{props.playerFilter ? props.filteredUsers.length : `${props.users.length}/${props.onlineCount}`}</strong></div>
       <div className="player-filter">
         <Icon name="search" />
-        <input value={props.playerFilter} onChange={(event) => props.onPlayerFilterChange(event.target.value)} placeholder="Filter players" aria-label="Filter players by name" />
+        <input value={props.playerFilter} onChange={(event) => props.onPlayerFilterChange(event.target.value)} placeholder="Find a player..." aria-label="Filter players by name" />
         {props.playerFilter && <button onClick={() => props.onPlayerFilterChange("")} aria-label="Clear player filter"><Icon name="close" /></button>}
       </div>
       <div className="player-list-scroll">
@@ -128,9 +128,27 @@ function Sidebar(props: MainViewProps) {
       </div>
     </section>}
     <div className="profile">
-      <div className="avatar">{props.user.display_name.slice(0, 1).toUpperCase()}</div>
-      <div className="profile-identity"><strong>{props.user.display_name}</strong><small className={props.connected ? "online" : "offline"}>{props.connected ? "Connected" : "Offline"}</small><button className="profile-exit" onClick={props.onSignOut}>Sign out</button></div>
-      <button className="profile-settings" onClick={props.onOpenSettings} aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.09A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.09A1.7 1.7 0 0 0 4.6 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.09A1.7 1.7 0 0 0 15.5 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.13.37.35.7.64.96.3.26.67.4 1.06.4h.09v4h-.09c-.39 0-.76.14-1.06.4-.29.26-.51.59-.64.96V15Z"/></svg></button>
+      <div className="profile-status">
+        <span className={`profile-status-text ${props.connected ? "online" : "offline"}`}>
+          {props.connected ? "Connected" : "Offline"}
+        </span>
+      </div>
+      <div className="player-row self profile-player">
+        <div className="player-avatar">
+          {props.user.display_name.slice(0, 1).toUpperCase()}
+          <span className={`presence-dot ${props.connected ? "" : "offline"}`} />
+        </div>
+        <div>
+          <strong>{props.user.display_name}</strong>
+          <small>You</small>
+        </div>
+      </div>
+      <div className="profile-actions">
+        <button className="profile-exit" onClick={props.onSignOut}>Sign out</button>
+        <button className="profile-settings" onClick={props.onOpenSettings} aria-label="Settings" title="Settings">
+          <Icon name="settings" />
+        </button>
+      </div>
     </div>
   </aside>;
 }
