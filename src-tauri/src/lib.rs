@@ -214,6 +214,8 @@ struct MatchTicket {
     #[serde(default)]
     enable_random_inputs: bool,
     #[serde(default)]
+    disable_project_plus_music: bool,
+    #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
     project_plus_sd_path: String,
@@ -927,6 +929,7 @@ fn launch_dolphin(
     ticket.enable_deep_logging = enable_deep_logging;
     ticket.enable_netplay_replays = enable_netplay_replays;
     ticket.enable_random_inputs = enable_random_inputs;
+    ticket.disable_project_plus_music = disable_project_plus_music;
     if custom_game {
         if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {
             return Err("The selected custom game is missing from Dolphin's game list".into());
@@ -1008,14 +1011,6 @@ fn launch_dolphin(
     command.arg("--batch").arg("--config").arg(format!(
         "Main.Core.SaveNetplayReplays={}",
         if save_replays { "True" } else { "False" }
-    ));
-    command.arg("--config").arg(format!(
-        "Main.NetPlay.BrawlMusicOff={}",
-        if disable_project_plus_music {
-            "True"
-        } else {
-            "False"
-        }
     ));
     if !gamecube_memory_card_path.is_empty() {
         command.arg("--config").arg(format!(
