@@ -3,9 +3,9 @@ import { defaultSettings, games, type ActiveView, type AuthMode } from "../app-m
 import type { GameLobbySummary, IncomingChallenge, User } from "../types";
 import { AuthView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
-import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, type SetupCallbacks } from "./overlays";
+import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SetupCallbacks } from "./overlays";
 
-type Scenario = "play" | "replays" | "settings" | "setup-iso" | "setup-sd" | "create-lobby" | "password-lobby" | "challenge" | "sign-in" | "register";
+type Scenario = "play" | "replays" | "settings" | "setup-iso" | "setup-sd" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
 
 const self: User = { id: "designer", username: "designer", display_name: "Designer Preview" };
 const users: User[] = [
@@ -92,7 +92,10 @@ export function DesignGallery() {
     onPartySizeChange: () => undefined,
     onLatencyModeChange: (latencyMode) =>
       setSettings((current) => ({ ...current, latencyMode })),
-    onOpenMatchmakingSettings: () => undefined,
+    latencyOverrideEnabled: settings.latencyOverrideEnabled,
+    latencyOverrideDelay: settings.latencyOverrideDelay,
+    latencyOverrideRollback: settings.latencyOverrideRollback,
+    onLatencyOverrideChange: ({ enabled, delay, rollback }) => setSettings((current) => ({ ...current, latencyOverrideEnabled: enabled, latencyOverrideDelay: delay, latencyOverrideRollback: rollback })),
     onToggleQueue: () => undefined,
     onOpenSetup: () => choose("setup-iso"),
     onRetryLaunch: () => undefined,
@@ -118,10 +121,11 @@ export function DesignGallery() {
     {scenario === "settings" && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-sd" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" latencyMode={settings.latencyMode} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyMode: submission.latencyMode })); choose("play"); }} onClose={() => choose("play")} />}
+    {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyMode: submission.latencyMode, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
     {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
+    {scenario === "update" && <UpdateDialog update={{ version: "0.2.0", downloadUrl: "https://example.invalid/client.zip", sha256: "preview", size: 1, publishedAt: new Date().toISOString() }} opening={false} onDownload={() => undefined} />}
     <label className="design-gallery-picker">Preview<select value={scenario} onChange={(event) => choose(event.target.value as Scenario)}>
-      <option value="play">Play</option><option value="replays">Replays</option><option value="settings">Settings</option><option value="setup-iso">Setup: ISO</option><option value="setup-sd">Setup: SD</option><option value="create-lobby">Create lobby</option><option value="password-lobby">Private lobby</option><option value="challenge">Incoming challenge</option><option value="sign-in">Sign in</option><option value="register">Register</option>
+      <option value="play">Play</option><option value="replays">Replays</option><option value="settings">Settings</option><option value="setup-iso">Setup: ISO</option><option value="setup-sd">Setup: SD</option><option value="create-lobby">Create lobby</option><option value="password-lobby">Private lobby</option><option value="challenge">Incoming challenge</option><option value="update">Client update</option><option value="sign-in">Sign in</option><option value="register">Register</option>
     </select></label>
   </>;
 }

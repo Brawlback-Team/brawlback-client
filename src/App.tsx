@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { authenticate, AuthenticationRequiredError, connectSocket } from "./api";
+import { authenticate, AuthenticationRequiredError, checkForClientUpdate, connectSocket } from "./api";
 import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, ServerEvent, User } from "./types";
 import {
   defaultSettings,
@@ -12,6 +12,7 @@ import {
   type AuthSubmission,
   type ChatLine,
   type ClientState,
+  type ClientUpdate,
   type CreateLobbySubmission,
   type DolphinGame,
   type GameOption,
@@ -23,10 +24,12 @@ import {
 } from "./app-model";
 import {
   configureDolphin,
+  currentClientVersion,
   launchDolphinMatch,
   launchReplay,
   listReplays,
   loadClientState,
+  openExternalUrl,
   refreshDolphinGameList,
   saveClientState,
   selectOtherGamesFolder,
@@ -39,7 +42,7 @@ import {
 } from "./services/native";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
 import { MainView } from "./ui/MainView";
-import { CreateLobbyDialog, GameSetup, MatchmakingSettingsDialog, PasswordLobbyDialog, SettingsDialog, type SetupCallbacks } from "./ui/overlays";
+import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SetupCallbacks } from "./ui/overlays";
 
 let nextMessageKey = 0;
 function messageKey(): string {
@@ -73,7 +76,6 @@ function App() {
   const [gameLobbyFilter, setGameLobbyFilter] = useState("");
   const [gameLobby, setGameLobby] = useState<GameLobbyState | null>(null);
   const [showCreateLobby, setShowCreateLobby] = useState(false);
-  const [showMatchmakingSettings, setShowMatchmakingSettings] = useState(false);
   const [passwordLobby, setPasswordLobby] = useState<GameLobbySummary | null>(null);
   const [match, setMatch] = useState<MatchFound | null>(null);
   const [launchState, setLaunchState] = useState<LaunchState>("idle");
@@ -84,6 +86,9 @@ function App() {
   const [replayFolder, setReplayFolder] = useState("");
   const [replayFilter, setReplayFilter] = useState("");
   const [replayLoading, setReplayLoading] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<ClientUpdate | null>(null);
+  const [openingUpdate, setOpeningUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState("");
   const socketRef = useRef<WebSocket | null>(null);
   const settingsRef = useRef(settings);
   const playerFilterRef = useRef(playerFilter);
@@ -157,8 +162,8 @@ function App() {
     let disposed = false;
     const minimumBootDisplay = new Promise<void>((resolve) => window.setTimeout(resolve, 800));
     const stateLoad = loadClientState()
-      .then((state) => {
-        setSettings({
+      .then(async (state) => {
+        const loadedSettings = {
           serverUrl: ["", "ws://127.0.0.1:8080", "ws://localhost:8080"].includes(state.settings?.serverUrl?.trim() ?? "")
             ? defaultSettings.serverUrl
             : state.settings.serverUrl.trim(),
@@ -177,10 +182,22 @@ function App() {
           projectPlusSdPath: state.settings?.projectPlusSdPath ?? defaultSettings.projectPlusSdPath,
           otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
           setupComplete: state.settings?.setupComplete ?? defaultSettings.setupComplete,
-        });
+        };
+        setSettings(loadedSettings);
         setToken(state.token ?? "");
         setUser(state.user ?? null);
         localStorage.removeItem("brawlback.settings");
+        const updateTimeout = new AbortController();
+        const timeout = window.setTimeout(() => updateTimeout.abort(), 3000);
+        try {
+          const version = await currentClientVersion();
+          const update = await checkForClientUpdate(loadedSettings.serverUrl, version, updateTimeout.signal);
+          if (!disposed) setAvailableUpdate(update);
+        } catch (reason) {
+          if (!updateTimeout.signal.aborted) console.warn("Could not check for Brawlback updates", reason);
+        } finally {
+          window.clearTimeout(timeout);
+        }
       })
       .catch((reason) => setError(`Could not load local client settings: ${String(reason)}`));
     void Promise.all([stateLoad, minimumBootDisplay]).then(() => {
@@ -509,7 +526,15 @@ function App() {
       setError(`${gameName(submission.game, gameOptions)} is not available`);
       return;
     }
-    changeLatencyMode(submission.latencyMode);
+    const updatedSettings = {
+      ...settingsRef.current,
+      latencyMode: submission.latencyMode,
+      latencyOverrideEnabled: submission.latencyOverrideEnabled,
+      latencyOverrideDelay: submission.latencyOverrideDelay,
+      latencyOverrideRollback: submission.latencyOverrideRollback,
+    };
+    settingsRef.current = updatedSettings;
+    setSettings(updatedSettings);
     send({
       action: "game_lobby_create",
       name: submission.name,
@@ -625,6 +650,19 @@ function App() {
     }
   }
 
+  async function downloadUpdate() {
+    if (!availableUpdate || openingUpdate) return;
+    setUpdateError("");
+    setOpeningUpdate(true);
+    try {
+      await openExternalUrl(availableUpdate.downloadUrl);
+    } catch (reason) {
+      setUpdateError(`Could not open the update download: ${String(reason)}`);
+    } finally {
+      setOpeningUpdate(false);
+    }
+  }
+
   useEffect(() => {
     if (activeView === "replays") void refreshReplays();
   }, [activeView]);
@@ -685,14 +723,20 @@ function App() {
   };
 
   const overlays = <>
-    {showMatchmakingSettings && <MatchmakingSettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowMatchmakingSettings(false)} />}
-    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} latencyMode={settings.latencyMode} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
+    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
     {user && showSettings && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
   </>;
 
   if (!stateLoaded) return <LoadingView />;
+
+  if (availableUpdate) {
+    return <>
+      <LoadingView />
+      <UpdateDialog update={availableUpdate} opening={openingUpdate} error={updateError} onDownload={() => void downloadUpdate()} />
+    </>;
+  }
 
   if (!user) {
     return <AuthView
@@ -754,7 +798,14 @@ function App() {
       onQueueGameChange={setQueueGame}
       onPartySizeChange={setPartySize}
       onLatencyModeChange={changeLatencyMode}
-      onOpenMatchmakingSettings={() => setShowMatchmakingSettings(true)}
+      latencyOverrideEnabled={settings.latencyOverrideEnabled}
+      latencyOverrideDelay={settings.latencyOverrideDelay}
+      latencyOverrideRollback={settings.latencyOverrideRollback}
+      onLatencyOverrideChange={({ enabled, delay, rollback }) => {
+        const updatedSettings = { ...settingsRef.current, latencyOverrideEnabled: enabled, latencyOverrideDelay: delay, latencyOverrideRollback: rollback };
+        settingsRef.current = updatedSettings;
+        setSettings(updatedSettings);
+      }}
       onToggleQueue={toggleQueue}
       onOpenSetup={() => setShowSetup(true)}
       onRetryLaunch={() => void retryDolphinLaunch()}
