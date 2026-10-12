@@ -26,6 +26,31 @@ const STOP_NONE: u8 = 0;
 const STOP_LEAVE: u8 = 1;
 const STOP_RETRY: u8 = 2;
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let url = url.trim();
+    if url.len() > 2048
+        || (!url.starts_with("https://") && !url.starts_with("http://"))
+        || url.chars().any(char::is_control)
+    {
+        return Err("Invalid download URL".into());
+    }
+
+    #[cfg(target_os = "windows")]
+    let result = Command::new("rundll32.exe")
+        .arg("url.dll,FileProtocolHandler")
+        .arg(url)
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let result = Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = Command::new("xdg-open").arg(url).spawn();
+
+    result
+        .map(|_| ())
+        .map_err(|error| format!("Could not open the download link: {error}"))
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DolphinExited {
@@ -1252,7 +1277,8 @@ pub fn run() {
             launch_dolphin,
             stop_dolphin,
             list_replays,
-            launch_replay
+            launch_replay,
+            open_external_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running Brawlback client");

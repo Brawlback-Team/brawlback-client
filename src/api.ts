@@ -1,3 +1,4 @@
+import type { ClientUpdate } from "./app-model";
 import type { ClientSettings, ServerEvent, User } from "./types";
 
 export interface AuthResult {
@@ -13,6 +14,38 @@ function httpBase(serverUrl: string): string {
   url.pathname = "";
   url.search = "";
   return url.toString().replace(/\/$/, "");
+}
+
+function versionParts(version: string): [number, number, number] | null {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function isNewerVersion(candidate: string, current: string): boolean {
+  const candidateParts = versionParts(candidate);
+  const currentParts = versionParts(current);
+  if (!candidateParts || !currentParts) return false;
+  for (let index = 0; index < candidateParts.length; index += 1) {
+    if (candidateParts[index] !== currentParts[index])
+      return candidateParts[index] > currentParts[index];
+  }
+  return false;
+}
+
+export async function checkForClientUpdate(serverUrl: string, currentVersion: string, signal?: AbortSignal): Promise<ClientUpdate | null> {
+  const base = httpBase(serverUrl);
+  const response = await fetch(`${base}/v1/client/latest`, { cache: "no-store", signal });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Update check failed (${response.status})`);
+  const manifest = (await response.json()) as ClientUpdate;
+  if (!isNewerVersion(manifest.version, currentVersion)) return null;
+  if (!manifest.downloadUrl || !manifest.sha256 || manifest.size <= 0)
+    throw new Error("The update manifest is incomplete");
+  return {
+    ...manifest,
+    downloadUrl: new URL(manifest.downloadUrl, `${base}/`).toString(),
+  };
 }
 
 export async function authenticate(

@@ -3,6 +3,14 @@ import type { ClientSettings, LatencyMode, User } from "./types";
 export type GameId = string;
 export type AuthMode = "login" | "register";
 export type ActiveView = "lobby" | "replays";
+
+export interface ClientUpdate {
+  version: string;
+  downloadUrl: string;
+  sha256: string;
+  size: number;
+  publishedAt: string;
+}
 export type QueueState = "idle" | "searching" | "matched";
 export type LaunchState = "idle" | "launching" | "connecting" | "started" | "failed";
 export type SetupKind = "brawl" | "project-plus";
@@ -86,6 +94,9 @@ export interface CreateLobbySubmission {
   maxPlayers: 2 | 3 | 4;
   password: string;
   latencyMode: LatencyMode;
+  latencyOverrideEnabled: boolean;
+  latencyOverrideDelay: number;
+  latencyOverrideRollback: number;
 }
 
 export const defaultSettings: ClientSettings = {

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -14,6 +15,14 @@ import type { ClientSettings, MatchFound } from "../types";
 
 export function loadClientState(): Promise<ClientState> {
   return invoke<ClientState>("load_client_state");
+}
+
+export function currentClientVersion(): Promise<string> {
+  return getVersion();
+}
+
+export function openExternalUrl(url: string): Promise<void> {
+  return invoke("open_external_url", { url });
 }
 
 export function saveClientState(state: ClientState): Promise<void> {

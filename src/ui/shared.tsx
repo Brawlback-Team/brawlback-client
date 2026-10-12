@@ -63,6 +63,14 @@ export function LatencySelector({ value, onChange, disabled = false }: { value: 
   return <div className="native-selector"><select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as LatencyMode)}><option value="safe">Safe</option><option value="normal">Normal</option><option value="aggressive">Aggressive</option></select><Icon name="chevron-down" /></div>;
 }
 
+export function LatencyOverrideControls({ enabled, delay, rollback, disabled = false, onEnabledChange, onDelayChange, onRollbackChange }: { enabled: boolean; delay: number; rollback: number; disabled?: boolean; onEnabledChange: (enabled: boolean) => void; onDelayChange: (delay: number) => void; onRollbackChange: (rollback: number) => void }) {
+  return <div className="latency-override-row" aria-disabled={disabled}>
+    <label className="settings-toggle latency-override-toggle"><span>Override</span><input type="checkbox" checked={enabled} disabled={disabled} onChange={(event) => onEnabledChange(event.target.checked)} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+    <label>Delay<div className="native-selector"><select disabled={disabled || !enabled} value={delay} onChange={(event) => onDelayChange(Number(event.target.value))}>{Array.from({ length: 11 }, (_, frames) => <option value={frames} key={frames}>{frames}f</option>)}</select><Icon name="chevron-down" /></div></label>
+    <label>Rollback<div className="native-selector"><select disabled={disabled || !enabled} value={rollback} onChange={(event) => onRollbackChange(Number(event.target.value))}>{Array.from({ length: 10 }, (_, index) => index + 1).map((frames) => <option value={frames} key={frames}>{frames}f</option>)}</select><Icon name="chevron-down" /></div></label>
+  </div>;
+}
+
 export function GameSelector({ value, onChange, disabled = false, isAvailable = () => true, options = games }: { value: GameId; onChange: (game: GameId) => void; disabled?: boolean; isAvailable?: (game: GameId) => boolean; options?: ReadonlyArray<GameOption> }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");

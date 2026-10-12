@@ -1,41 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
+import type { ClientUpdate, CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
 import { setupFileName } from "../app-model";
 import type { ClientSettings, GameLobbySummary } from "../types";
-import { AnimatedDots, GameSelector, Icon, LatencySelector } from "./shared";
+import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, LatencySelector } from "./shared";
 
-export function MatchmakingSettingsDialog({ settings, onChange, onClose }: { settings: ClientSettings; onChange: (settings: ClientSettings) => void; onClose: () => void }) {
-  const [enabled, setEnabled] = useState(settings.latencyOverrideEnabled);
-  const [delay, setDelay] = useState(settings.latencyOverrideDelay);
-  const [rollback, setRollback] = useState(settings.latencyOverrideRollback);
-
-  function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    onChange({
-      ...settings,
-      latencyOverrideEnabled: enabled,
-      latencyOverrideDelay: Math.min(10, Math.max(0, Math.trunc(delay))),
-      latencyOverrideRollback: Math.min(10, Math.max(1, Math.trunc(rollback))),
-    });
-    onClose();
-  }
-
-  return <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <form className="modal matchmaking-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="matchmaking-settings-title" onSubmit={save}>
-      <header><h2 id="matchmaking-settings-title">Advanced matchmaking</h2><button type="button" className="modal-close" onClick={onClose} aria-label="Close advanced matchmaking settings"><Icon name="close" /></button></header>
-      <label className="settings-toggle"><span><strong>Latency override</strong></span><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
-      <div className="matchmaking-override-fields" aria-disabled={!enabled}>
-        <label><span>Input delay <output>{delay}f</output></span><input type="range" min="0" max="10" step="1" disabled={!enabled} value={delay} onChange={(event) => setDelay(event.target.valueAsNumber)} /></label>
-        <label><span>Rollback window <output>{rollback}f</output></span><input type="range" min="1" max="10" step="1" disabled={!enabled} value={rollback} onChange={(event) => setRollback(event.target.valueAsNumber)} /></label>
-      </div>
-      <footer><button type="button" className="text-button" onClick={onClose}>Cancel</button><button type="submit" className="primary">Save</button></footer>
-    </form>
-  </div>;
-}
-
-export function CreateLobbyDialog({ defaultGame, latencyMode, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; latencyMode: ClientSettings["latencyMode"]; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
+export function CreateLobbyDialog({ defaultGame, settings, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; settings: ClientSettings; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
-  const [selectedLatencyMode, setSelectedLatencyMode] = useState(latencyMode);
+  const [selectedLatencyMode, setSelectedLatencyMode] = useState(settings.latencyMode);
+  const [overrideEnabled, setOverrideEnabled] = useState(settings.latencyOverrideEnabled);
+  const [overrideDelay, setOverrideDelay] = useState(settings.latencyOverrideDelay);
+  const [overrideRollback, setOverrideRollback] = useState(settings.latencyOverrideRollback);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [closing, setClosing] = useState(false);
   const closeTimer = useRef<number | null>(null);
 
@@ -58,6 +33,9 @@ export function CreateLobbyDialog({ defaultGame, latencyMode, games, isAvailable
       maxPlayers: Number(data.get("maxPlayers")) as 2 | 3 | 4,
       password: String(data.get("password") ?? ""),
       latencyMode: selectedLatencyMode,
+      latencyOverrideEnabled: overrideEnabled,
+      latencyOverrideDelay: overrideDelay,
+      latencyOverrideRollback: overrideRollback,
     };
     finish(() => onSubmit(submission));
   }
@@ -65,9 +43,12 @@ export function CreateLobbyDialog({ defaultGame, latencyMode, games, isAvailable
     <header><h2>Create lobby</h2><button type="button" className="modal-close" onClick={() => finish(onClose)} aria-label="Close"><Icon name="close" /></button></header>
     <label>Lobby name<input name="name" required maxLength={32} autoFocus placeholder="Lobby name" /></label>
     <label>Game<GameSelector value={game} onChange={setGame} isAvailable={isAvailable} options={games} /></label>
-    <label>Maximum players<div className="native-selector"><select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select><Icon name="chevron-down" /></div></label>
-    <label>Latency<LatencySelector value={selectedLatencyMode} onChange={setSelectedLatencyMode} /></label>
+    <div className="game-lobby-options-row"><label>Maximum players<div className="native-selector"><select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select><Icon name="chevron-down" /></div></label><label>Latency<LatencySelector value={selectedLatencyMode} onChange={setSelectedLatencyMode} /></label></div>
     <label>Password <small className="optional-label">Optional</small><input name="password" type="password" maxLength={64} autoComplete="new-password" placeholder="Leave empty for public" /></label>
+    <div className="game-lobby-advanced">
+      <button type="button" className="matchmaking-disclosure" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((open) => !open)}><Icon name="chevron-right" />Advanced settings</button>
+      {advancedOpen && <div className="matchmaking-foldout"><LatencyOverrideControls enabled={overrideEnabled} delay={overrideDelay} rollback={overrideRollback} onEnabledChange={setOverrideEnabled} onDelayChange={setOverrideDelay} onRollbackChange={setOverrideRollback} /></div>}
+    </div>
     <button className="primary" type="submit" disabled={!isAvailable(game)}>Create lobby</button>
   </form></div>;
 }
@@ -81,6 +62,21 @@ export function PasswordLobbyDialog({ lobby, onJoin, onClose }: { lobby: GameLob
     <label>Password<input name="password" type="password" required maxLength={64} autoFocus autoComplete="current-password" /></label>
     <button className="primary" type="submit">Join lobby</button>
   </form></div>;
+}
+
+export function UpdateDialog({ update, opening, error, onDownload }: { update: ClientUpdate; opening: boolean; error?: string; onDownload: () => void }) {
+  return <div className="modal-backdrop update-dialog-backdrop">
+    <section className="modal update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
+      <header>
+        <div><span className="update-dialog-kicker">VERSION {update.version}</span><h2 id="update-dialog-title">New version available</h2></div>
+      </header>
+      <p>Update Brawlback to continue using matchmaking.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <footer>
+        <button type="button" className="primary" disabled={opening} onClick={onDownload} autoFocus>{opening ? <>Opening<AnimatedDots /></> : "Download update"}</button>
+      </footer>
+    </section>
+  </div>;
 }
 
 export interface SetupCallbacks {

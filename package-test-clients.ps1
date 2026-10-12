@@ -14,7 +14,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $CleanRelease 'Dolphin.exe') -PathTy
 
 $packages = @(
     @{ Directory = $PSScriptRoot; Executable = 'brawlback-client.exe' }
-    @{ Directory = (Join-Path $PSScriptRoot 'test-clients\Brawlback Client'); Executable = 'Brawlback Client.exe' }
+    @{ Directory = (Join-Path $PSScriptRoot 'test-clients\Brawlback Client'); Executable = 'Brawlback Client.exe'; CleanDolphin = $true }
     @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p1'); Executable = 'brawlback-client.exe' }
     @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p2'); Executable = 'brawlback-client.exe' }
     @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p3'); Executable = 'brawlback-client.exe' }
@@ -48,6 +48,9 @@ foreach ($package in $packages) {
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     Copy-Item -LiteralPath $client -Destination (Join-Path $destination $package.Executable) -Force
     $dolphinDirectory = Join-Path $destination 'Dolphin'
+    if ($package.CleanDolphin -and (Test-Path -LiteralPath $dolphinDirectory)) {
+        Remove-Item -LiteralPath $dolphinDirectory -Recurse -Force
+    }
     New-Item -ItemType Directory -Path $dolphinDirectory -Force | Out-Null
     Copy-CleanRelease -Source $CleanRelease -Destination $dolphinDirectory
 }
