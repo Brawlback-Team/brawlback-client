@@ -107,8 +107,8 @@ function Sidebar(props: MainViewProps) {
       <img className="compact-brand-logo" src={brawlbackFullLogo} alt="Brawlback" />
     </div>
     <nav className="main-nav" aria-label="Main views">
-      <button className={props.activeView === "lobby" ? "active" : ""} onClick={() => props.onActiveViewChange("lobby")}><Icon name="gamepad" />Play</button>
-      <button className={props.activeView === "replays" ? "active" : ""} onClick={() => props.onActiveViewChange("replays")}><Icon name="files" />Replays</button>
+      <button className={props.activeView === "lobby" ? "active" : ""} onClick={() => props.onActiveViewChange("lobby")}><Icon name="sports_esports" />Play</button>
+      <button className={props.activeView === "replays" ? "active" : ""} onClick={() => props.onActiveViewChange("replays")}><Icon name="folder_copy" />Replays</button>
     </nav>
     {props.activeView === "lobby" ? <section className="player-list" aria-label="Online players">
       <div className="player-list-heading"><span>PLAYERS</span><strong>{props.playerFilter ? visibleUsers.length : `${visibleUserCount}/${visibleOnlineCount}`}</strong></div>
@@ -146,12 +146,16 @@ function Sidebar(props: MainViewProps) {
           <strong><CountryFlag code={props.user.country_code} />{props.user.display_name}</strong>
           <small>You</small>
         </div>
-        <button className="profile-settings" onClick={props.onOpenSettings} aria-label="Settings" title="Settings">
-          <Icon name="settings" />
-        </button>
       </div>
       <div className="profile-actions">
-        <button className="profile-exit" onClick={props.onSignOut}>Sign out</button>
+        <button className="profile-action-btn profile-signout" onClick={props.onSignOut} aria-label="Sign out">
+          <Icon name="logout" />
+          <span>Sign out</span>
+        </button>
+        <button className="profile-action-btn profile-settings" onClick={props.onOpenSettings} aria-label="Settings">
+          <Icon name="settings" />
+          <span>Settings</span>
+        </button>
       </div>
     </div>
   </aside>;
@@ -201,10 +205,10 @@ function MatchPanel(props: MainViewProps) {
       {!props.match ? <>
         <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
         <div className="matchmaking-options-row">
-          <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
+          <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="keyboard_arrow_down" /></div></label>
           <label>Latency<LatencySelector value={props.latencyMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={props.onLatencyModeChange} /></label>
         </div>
-        <button type="button" className="matchmaking-disclosure" disabled={latencyDisabled} aria-expanded={latencyOpen} onClick={() => setLatencyOpen((open) => !open)}><Icon name="chevron-right" />Advanced settings</button>
+        <button type="button" className="matchmaking-disclosure" disabled={latencyDisabled} aria-expanded={latencyOpen} onClick={() => setLatencyOpen((open) => !open)}><Icon name="chevron_right" />Advanced settings</button>
         {latencyOpen && <div className="matchmaking-foldout"><LatencyOverrideControls enabled={props.latencyOverrideEnabled} delay={props.latencyOverrideDelay} rollback={props.latencyOverrideRollback} disabled={latencyDisabled} onEnabledChange={(enabled) => props.onLatencyOverrideChange({ enabled, delay: props.latencyOverrideDelay, rollback: props.latencyOverrideRollback })} onDelayChange={(delay) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay, rollback: props.latencyOverrideRollback })} onRollbackChange={(rollback) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay: props.latencyOverrideDelay, rollback })} /></div>}
         <button
           className={props.queueState === "searching" ? "danger large" : "primary large"}
@@ -223,7 +227,7 @@ function MatchPanel(props: MainViewProps) {
       </>}
     </section>
     <section className="game-lobbies-section">
-      <div className="game-lobbies-heading">{props.gameLobby ? <div className="game-lobbies-title"><strong>Custom Lobby</strong><small title={props.gameLobby.lobby.name}>{props.gameLobby.lobby.name}</small></div> : <strong>Open lobbies</strong>}{!props.gameLobby && <button type="button" disabled={props.queueState === "searching" || unavailableDuringGame} title={props.queueState === "searching" ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"} onClick={props.onOpenCreateLobby}><Icon name="plus" />Create</button>}</div>
+      <div className="game-lobbies-heading">{props.gameLobby ? <div className="game-lobbies-title"><strong>Custom Lobby</strong><small title={props.gameLobby.lobby.name}>{props.gameLobby.lobby.name}</small></div> : <strong>Open lobbies</strong>}{!props.gameLobby && <button type="button" disabled={props.queueState === "searching" || unavailableDuringGame} title={props.queueState === "searching" ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"} onClick={props.onOpenCreateLobby}><Icon name="add" />Create</button>}</div>
       {props.gameLobby ? <JoinedLobby lobby={props.gameLobby} gameOptions={props.gameOptions} user={props.user} onKick={props.onKickLobbyMember} onStart={props.onStartLobby} onLeave={props.onLeaveLobby} /> : <LobbyDirectory lobbies={props.gameLobbies} gameOptions={props.gameOptions} filter={props.gameLobbyFilter} isGameAvailable={props.isGameAvailable} onFilterChange={props.onGameLobbyFilterChange} onJoin={props.onJoinLobby} />}
     </section>
   </aside>;
@@ -258,7 +262,7 @@ function ReplayView(props: MainViewProps) {
         <div className="replay-game">{gameName(replay.gameKey, props.gameOptions)}</div>
         <div className="replay-characters" aria-label={replayTitle(replay)}>{replay.characters.map((character, index) => { const icon = stockIcon(character); return icon ? <img src={icon} alt={character} title={character} key={`${character}-${index}`} /> : null; })}</div>
         <div className="replay-details"><strong title={replay.fileName}>{replayTitle(replay)}</strong><span>{new Date(replay.recordedAt ?? replay.modifiedMs).toLocaleString()} · {(replay.size / 1024).toFixed(1)} KB · {replay.fileName}</span></div>
-        <button aria-label={`Play ${replay.fileName}`} disabled={!props.isGameAvailable(replay.gameKey)} onClick={() => props.onPlayReplay(replay)}><Icon name="play" /></button>
+        <button aria-label={`Play ${replay.fileName}`} disabled={!props.isGameAvailable(replay.gameKey)} onClick={() => props.onPlayReplay(replay)}><Icon name="play_arrow" /></button>
       </article>)}
     </div>
     <footer><span>{props.replays.length} replay{props.replays.length === 1 ? "" : "s"}</span><span>Replays are stored beside Brawlback.</span></footer>

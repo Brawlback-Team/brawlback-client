@@ -136,6 +136,34 @@ svg {
   display: block;
 }
 
+.icon.material-symbols-sharp,
+.icon.material-symbols-outlined,
+.icon.material-symbols-rounded {
+  font-family: "Material Symbols Sharp";
+  font-weight: normal;
+  font-style: normal;
+  font-size: 20px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  user-select: none;
+  flex-shrink: 0;
+  vertical-align: middle;
+  font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0, "opsz" 24;
+}
+
+.icon.outline {
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+}
+
 * {
   scrollbar-color: var(--color-rule-2) transparent;
   scrollbar-width: thin;
@@ -301,9 +329,11 @@ select:focus,
   color: var(--color-accent);
 }
 
-.icon-button svg {
+.icon-button svg,
+.icon-button .icon {
   width: 20px;
   height: 20px;
+  font-size: 20px;
 }
 
 .animated-dots {
@@ -351,12 +381,14 @@ select:focus,
   padding-right: var(--space-xl);
 }
 
-.native-selector > svg {
+.native-selector > svg,
+.native-selector > .icon {
   position: absolute;
   top: 50%;
   right: var(--space-xs);
   width: 17px;
   height: 17px;
+  font-size: 17px;
   transform: translateY(-50%);
   color: var(--color-accent);
   pointer-events: none;
@@ -625,9 +657,11 @@ select:focus,
   );
 }
 
-.main-nav svg {
+.main-nav svg,
+.main-nav .icon {
   width: 17px;
   height: 17px;
+  font-size: 17px;
 }
 
 /* Player and replay directory */
@@ -671,7 +705,8 @@ select:focus,
   background: transparent;
 }
 
-.player-filter > svg {
+.player-filter > svg,
+.player-filter > .icon {
   position: absolute;
   z-index: 1;
   top: 50%;
@@ -679,6 +714,7 @@ select:focus,
   left: var(--space-2xs);
   width: 14px;
   height: 14px;
+  font-size: 14px;
   color: var(--color-neutral);
   pointer-events: none;
 }
@@ -704,9 +740,11 @@ select:focus,
   color: var(--color-ink);
 }
 
-.player-filter button svg {
+.player-filter button svg,
+.player-filter button .icon {
   width: 12px;
   height: 12px;
+  font-size: 12px;
 }
 
 .player-list-scroll {
@@ -822,7 +860,6 @@ select:focus,
   position: relative;
   width: 34px;
   height: 34px;
-  overflow: hidden;
   font-size: var(--text-xs);
 }
 
@@ -833,10 +870,12 @@ select:focus,
   height: 100%;
   display: block;
   object-fit: cover;
+  border-radius: var(--radius-pill);
 }
 
 .presence-dot {
   position: absolute;
+  z-index: 1;
   right: -1px;
   bottom: -1px;
   width: 9px;
@@ -845,6 +884,10 @@ select:focus,
   border-radius: var(--radius-pill);
   background: var(--color-success);
   transition: border-color var(--dur-hover) var(--ease-out);
+}
+
+.profile-player .presence-dot {
+  border-color: var(--color-paper-2);
 }
 
 .player-row:hover .presence-dot {
@@ -888,9 +931,11 @@ select:focus,
   box-shadow: inset var(--rule-fine) 0 var(--color-accent);
 }
 
-.replay-folder-list svg {
+.replay-folder-list svg,
+.replay-folder-list .icon {
   width: 16px;
   height: 16px;
+  font-size: 16px;
   color: var(--color-accent);
 }
 
@@ -925,7 +970,7 @@ select:focus,
 .profile-player {
   min-width: 0;
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) 34px;
+  grid-template-columns: 34px minmax(0, 1fr);
   align-items: center;
   gap: var(--space-xs);
   padding: var(--space-3xs);
@@ -959,68 +1004,59 @@ select:focus,
 }
 
 .profile-actions {
-  display: flex;
-  align-items: center;
-  padding-inline: var(--space-3xs);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2xs);
+  margin-top: var(--space-3xs);
 }
 
-.profile-exit {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-muted);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  text-decoration: underline;
-  text-decoration-color: transparent;
-  text-underline-offset: 2px;
-}
-
-.profile-exit:hover {
-  color: var(--color-danger);
-  text-decoration-color: currentColor;
-}
-
-.profile-settings {
-  display: flex;
+.profile-action-btn {
+  min-height: 36px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  aspect-ratio: 1;
-  flex: 0 0 34px;
-  padding: 0;
+  gap: var(--space-2xs);
+  padding: 0 var(--space-xs);
   border: var(--rule-hair) solid var(--color-rule-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-paper-4);
+  border-radius: var(--radius-input);
+  background: transparent;
   color: var(--color-ink-2);
+  font-family: var(--font-body);
+  font-weight: 650;
+  font-size: var(--text-xs);
+  white-space: nowrap;
   transition:
     background-color var(--dur-hover) var(--ease-out),
     border-color var(--dur-hover) var(--ease-out),
     color var(--dur-hover) var(--ease-out),
-    transform var(--dur-hover) var(--ease-out);
+    transform var(--dur-micro) var(--ease-out);
 }
 
-.profile-settings:hover {
+.profile-action-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.profile-action-btn .icon {
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+  flex: none;
+}
+
+.profile-action-btn.profile-settings:hover:not(:disabled) {
   border-color: var(--color-accent);
-  background: var(--color-accent-soft);
   color: var(--color-accent);
 }
 
-.profile-settings:focus-visible {
+.profile-action-btn.profile-signout:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.profile-action-btn:focus-visible {
   outline: var(--rule-fine) solid var(--color-focus);
-  outline-offset: 2px;
-}
-
-.profile-settings:active {
-  transform: scale(0.96);
-}
-
-.profile-settings svg {
-  display: block;
-  width: 18px;
-  height: 18px;
-  flex: none;
+  outline-offset: 1px;
 }
 
 .online {
@@ -1213,13 +1249,16 @@ select:focus,
   opacity: 0.45;
 }
 
-.matchmaking-disclosure svg {
+.matchmaking-disclosure svg,
+.matchmaking-disclosure .icon {
   width: 18px;
   height: 18px;
+  font-size: 18px;
   transition: transform var(--dur-micro) var(--ease-out);
 }
 
-.matchmaking-disclosure[aria-expanded="true"] svg {
+.matchmaking-disclosure[aria-expanded="true"] svg,
+.matchmaking-disclosure[aria-expanded="true"] .icon {
   transform: rotate(90deg);
 }
 
@@ -1355,9 +1394,11 @@ select:focus,
   color: var(--color-accent);
 }
 
-.game-lobbies-heading svg {
+.game-lobbies-heading svg,
+.game-lobbies-heading .icon {
   width: 15px;
   height: 15px;
+  font-size: 15px;
 }
 
 .game-lobby-filter {
@@ -1423,6 +1464,7 @@ select:focus,
 .game-lobby-lock {
   width: 13px;
   height: 13px;
+  font-size: 13px;
   display: inline-block;
   margin-right: var(--space-2xs);
   color: var(--color-accent);
@@ -1640,9 +1682,11 @@ select:focus,
   background: var(--color-accent-soft);
 }
 
-.replay-row > button svg {
+.replay-row > button svg,
+.replay-row > button .icon {
   width: 18px;
   height: 18px;
+  font-size: 18px;
 }
 
 .replay-library > footer {
@@ -1687,9 +1731,12 @@ select:focus,
 }
 
 .app-toast-icon svg,
-.app-toast button svg {
+.app-toast-icon .icon,
+.app-toast button svg,
+.app-toast button .icon {
   width: 19px;
   height: 19px;
+  font-size: 19px;
 }
 
 .app-toast button {
@@ -1802,9 +1849,11 @@ select:focus,
   text-align: left;
 }
 
-.game-selector-trigger svg {
+.game-selector-trigger svg,
+.game-selector-trigger .icon {
   width: 17px;
   height: 17px;
+  font-size: 17px;
   flex: none;
   color: var(--color-accent);
   transition: transform var(--dur-micro) var(--ease-out);
@@ -1840,6 +1889,7 @@ select:focus,
 .game-selector-check {
   width: 17px;
   height: 17px;
+  font-size: 17px;
   color: var(--color-accent);
 }
 
@@ -1873,12 +1923,14 @@ select:focus,
   border-bottom: var(--rule-hair) solid var(--color-rule);
 }
 
-.game-picker-search svg {
+.game-picker-search svg,
+.game-picker-search .icon {
   position: absolute;
   top: 50%;
   left: calc(var(--space-md) + var(--space-xs));
   width: 18px;
   height: 18px;
+  font-size: 18px;
   transform: translateY(-50%);
   color: var(--color-muted);
   pointer-events: none;
@@ -2035,9 +2087,11 @@ select:focus,
   color: var(--color-accent);
 }
 
-.modal-close svg {
+.modal-close svg,
+.modal-close .icon {
   width: 20px;
   height: 20px;
+  font-size: 20px;
 }
 
 .update-dialog-backdrop {
@@ -2253,9 +2307,11 @@ select:focus,
   color: var(--color-accent);
 }
 
-.setup-drop-icon svg {
+.setup-drop-icon svg,
+.setup-drop-icon .icon {
   width: 21px;
   height: 21px;
+  font-size: 21px;
 }
 
 .setup-footer,
@@ -2367,6 +2423,7 @@ select:focus,
 .settings-menu-icon {
   width: 18px;
   height: 18px;
+  font-size: 18px;
   color: var(--color-accent);
 }
 
@@ -2515,6 +2572,7 @@ select:focus,
 .settings-action-arrow {
   width: 20px;
   height: 20px;
+  font-size: 20px;
   color: var(--color-accent);
 }
 
