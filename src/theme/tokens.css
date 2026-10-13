@@ -21,8 +21,8 @@
   --color-success: oklch(78% 0.13 158);
   --color-overlay: oklch(7% 0.012 190 / 82%);
 
-  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, sans-serif;
-  --font-body: "Geist Variable", Geist, ui-sans-serif, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", "Twemoji", ui-sans-serif, sans-serif;
+  --font-body: "Geist Variable", Geist, "Twemoji", ui-sans-serif, sans-serif;
 
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
