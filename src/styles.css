@@ -131,14 +131,7 @@ h3 {
   font-weight: 650;
   letter-spacing: -0.02em;
 }
-
-svg {
-  display: block;
-}
-
-.icon.material-symbols-sharp,
-.icon.material-symbols-outlined,
-.icon.material-symbols-rounded {
+.icon.material-symbols-sharp {
   font-family: "Material Symbols Sharp";
   font-weight: normal;
   font-style: normal;
@@ -329,7 +322,6 @@ select:focus,
   color: var(--color-accent);
 }
 
-.icon-button svg,
 .icon-button .icon {
   width: 20px;
   height: 20px;
@@ -381,7 +373,6 @@ select:focus,
   padding-right: var(--space-xl);
 }
 
-.native-selector > svg,
 .native-selector > .icon {
   position: absolute;
   top: 50%;
@@ -657,7 +648,6 @@ select:focus,
   );
 }
 
-.main-nav svg,
 .main-nav .icon {
   width: 17px;
   height: 17px;
@@ -705,7 +695,6 @@ select:focus,
   background: transparent;
 }
 
-.player-filter > svg,
 .player-filter > .icon {
   position: absolute;
   z-index: 1;
@@ -740,7 +729,6 @@ select:focus,
   color: var(--color-ink);
 }
 
-.player-filter button svg,
 .player-filter button .icon {
   width: 12px;
   height: 12px;
@@ -931,7 +919,6 @@ select:focus,
   box-shadow: inset var(--rule-fine) 0 var(--color-accent);
 }
 
-.replay-folder-list svg,
 .replay-folder-list .icon {
   width: 16px;
   height: 16px;
@@ -1249,7 +1236,6 @@ select:focus,
   opacity: 0.45;
 }
 
-.matchmaking-disclosure svg,
 .matchmaking-disclosure .icon {
   width: 18px;
   height: 18px;
@@ -1257,7 +1243,6 @@ select:focus,
   transition: transform var(--dur-micro) var(--ease-out);
 }
 
-.matchmaking-disclosure[aria-expanded="true"] svg,
 .matchmaking-disclosure[aria-expanded="true"] .icon {
   transform: rotate(90deg);
 }
@@ -1394,7 +1379,6 @@ select:focus,
   color: var(--color-accent);
 }
 
-.game-lobbies-heading svg,
 .game-lobbies-heading .icon {
   width: 15px;
   height: 15px;
@@ -1682,7 +1666,6 @@ select:focus,
   background: var(--color-accent-soft);
 }
 
-.replay-row > button svg,
 .replay-row > button .icon {
   width: 18px;
   height: 18px;
@@ -1730,9 +1713,7 @@ select:focus,
   color: var(--color-danger);
 }
 
-.app-toast-icon svg,
 .app-toast-icon .icon,
-.app-toast button svg,
 .app-toast button .icon {
   width: 19px;
   height: 19px;
@@ -1849,7 +1830,6 @@ select:focus,
   text-align: left;
 }
 
-.game-selector-trigger svg,
 .game-selector-trigger .icon {
   width: 17px;
   height: 17px;
@@ -1923,7 +1903,6 @@ select:focus,
   border-bottom: var(--rule-hair) solid var(--color-rule);
 }
 
-.game-picker-search svg,
 .game-picker-search .icon {
   position: absolute;
   top: 50%;
@@ -2087,7 +2066,6 @@ select:focus,
   color: var(--color-accent);
 }
 
-.modal-close svg,
 .modal-close .icon {
   width: 20px;
   height: 20px;
@@ -2307,7 +2285,6 @@ select:focus,
   color: var(--color-accent);
 }
 
-.setup-drop-icon svg,
 .setup-drop-icon .icon {
   width: 21px;
   height: 21px;
@@ -2552,14 +2529,16 @@ select:focus,
   text-align: left;
 }
 
+.settings-action {
+  grid-template-columns: 28px minmax(0, 1fr) 20px;
+}
+
 .settings-toggle {
+  grid-template-columns: minmax(0, 1fr) auto;
+  cursor: pointer;
   transition:
     border-color var(--dur-hover) var(--ease-out),
     color var(--dur-hover) var(--ease-out);
-}
-
-.settings-action {
-  grid-template-columns: 28px minmax(0, 1fr) 20px;
 }
 
 .settings-action:hover:not(:disabled),
@@ -2629,11 +2608,6 @@ select:focus,
 
 .settings-file-value button:hover:not(:disabled) {
   text-decoration-color: currentColor;
-}
-
-.settings-toggle {
-  grid-template-columns: minmax(0, 1fr) auto;
-  cursor: pointer;
 }
 
 .settings-toggle input {
