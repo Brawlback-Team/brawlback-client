@@ -19,43 +19,30 @@ export function stockIcon(character: string): string | undefined {
   return stockIcons[stockIconAliases[character] ?? character];
 }
 
-export type IconName =
-  | "alert"
-  | "check"
-  | "chevron-down"
-  | "chevron-right"
-  | "close"
-  | "debug"
-  | "files"
-  | "folder"
-  | "gamepad"
-  | "lock"
-  | "play"
-  | "plus"
-  | "search"
-  | "settings"
-  | "user";
+import type { MaterialSymbol } from "material-symbols";
 
-export function Icon({ name, className }: { name: IconName; className?: string }) {
-  const paths: Record<IconName, React.ReactNode> = {
-    alert: <><path d="M12 3 2.8 19h18.4L12 3Z"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></>,
-    check: <path d="m5 12 4 4L19 6"/>,
-    "chevron-down": <path d="m6 9 6 6 6-6"/>,
-    "chevron-right": <path d="m9 6 6 6-6 6"/>,
-    close: <path d="M6 6l12 12M18 6 6 18"/>,
-    debug: <><path d="M9 9h6v8a3 3 0 0 1-6 0V9Z"/><path d="M10 9V7a2 2 0 0 1 4 0v2M6 13h3M15 13h3M7 8l2 2M17 8l-2 2M7 18l2-2M17 18l-2-2"/></>,
-    files: <><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v5h5"/><path d="M4 7v14h10"/></>,
-    folder: <path d="M3 6h7l2 2h9v11H3z"/>,
-    gamepad: <><path d="M7 8h10a4 4 0 0 1 3.8 5.2l-1.1 3.4a2.5 2.5 0 0 1-4.1 1l-1.7-1.6h-3.8l-1.7 1.6a2.5 2.5 0 0 1-4.1-1l-1.1-3.4A4 4 0 0 1 7 8Z"/><path d="M7 12v4M5 14h4M16.5 12.5h.01M18.5 14.5h.01"/></>,
-    lock: <><rect x="5" y="10" width="14" height="10"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>,
-    play: <path d="m9 6 9 6-9 6V6Z"/>,
-    plus: <path d="M12 5v14M5 12h14"/>,
-    search: <><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></>,
-    settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 .6 1.65 1.65 0 0 0-.4 1.08V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.5 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.5-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06A2 2 0 1 1 7.03 4.3l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.5 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.25.61.84 1 1.5 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.39-1.5 1Z"/></>,
-    user: <><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></>,
-  };
+export type IconName = MaterialSymbol | (string & {});
 
-  return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+export function Icon({
+  name,
+  className,
+  fill = true,
+  style,
+}: {
+  name: IconName;
+  className?: string;
+  fill?: boolean;
+  style?: React.CSSProperties;
+}) {
+  return (
+    <span
+      className={`icon material-symbols-sharp${fill ? " filled" : " outline"}${className ? ` ${className}` : ""}`}
+      style={style}
+      aria-hidden="true"
+    >
+      {name}
+    </span>
+  );
 }
 
 export function AnimatedDots() {
@@ -80,14 +67,14 @@ export function CountryFlag({ code }: { code?: string }) {
 }
 
 export function LatencySelector({ value, onChange, disabled = false }: { value: LatencyMode; onChange: (mode: LatencyMode) => void; disabled?: boolean }) {
-  return <div className="native-selector"><select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as LatencyMode)}><option value="safe">Safe</option><option value="normal">Normal</option><option value="aggressive">Aggressive</option></select><Icon name="chevron-down" /></div>;
+  return <div className="native-selector"><select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as LatencyMode)}><option value="safe">Safe</option><option value="normal">Normal</option><option value="aggressive">Aggressive</option></select><Icon name="keyboard_arrow_down" /></div>;
 }
 
 export function LatencyOverrideControls({ enabled, delay, rollback, disabled = false, onEnabledChange, onDelayChange, onRollbackChange }: { enabled: boolean; delay: number; rollback: number; disabled?: boolean; onEnabledChange: (enabled: boolean) => void; onDelayChange: (delay: number) => void; onRollbackChange: (rollback: number) => void }) {
   return <div className="latency-override-row" aria-disabled={disabled}>
     <label className="settings-toggle latency-override-toggle"><span>Override</span><input type="checkbox" checked={enabled} disabled={disabled} onChange={(event) => onEnabledChange(event.target.checked)} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
-    <label>Delay<div className="native-selector"><select disabled={disabled || !enabled} value={delay} onChange={(event) => onDelayChange(Number(event.target.value))}>{Array.from({ length: 11 }, (_, frames) => <option value={frames} key={frames}>{frames}f</option>)}</select><Icon name="chevron-down" /></div></label>
-    <label>Rollback<div className="native-selector"><select disabled={disabled || !enabled} value={rollback} onChange={(event) => onRollbackChange(Number(event.target.value))}>{Array.from({ length: 10 }, (_, index) => index + 1).map((frames) => <option value={frames} key={frames}>{frames}f</option>)}</select><Icon name="chevron-down" /></div></label>
+    <label>Delay<div className="native-selector"><select disabled={disabled || !enabled} value={delay} onChange={(event) => onDelayChange(Number(event.target.value))}>{Array.from({ length: 11 }, (_, frames) => <option value={frames} key={frames}>{frames}f</option>)}</select><Icon name="keyboard_arrow_down" /></div></label>
+    <label>Rollback<div className="native-selector"><select disabled={disabled || !enabled} value={rollback} onChange={(event) => onRollbackChange(Number(event.target.value))}>{Array.from({ length: 10 }, (_, index) => index + 1).map((frames) => <option value={frames} key={frames}>{frames}f</option>)}</select><Icon name="keyboard_arrow_down" /></div></label>
   </div>;
 }
 
@@ -122,7 +109,7 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
 
   return <div className="game-selector">
     <button type="button" className="game-selector-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={openPicker}>
-      <span className="game-selector-current">{selected?.bannerDataUrl && <img src={selected.bannerDataUrl} alt="" />}<span className="game-selector-title">{selected?.name ?? value}</span></span><Icon name="chevron-right" />
+      <span className="game-selector-current">{selected?.bannerDataUrl && <img src={selected.bannerDataUrl} alt="" />}<span className="game-selector-title">{selected?.name ?? value}</span></span><Icon name="chevron_right" />
     </button>
     {open && createPortal(<div className="modal-backdrop game-picker-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
       <section className="modal game-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="game-picker-title">
@@ -143,7 +130,7 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
 export function ErrorToast({ message, onDismiss }: { message: string; onDismiss: () => void }) {
   if (!message) return null;
   return <div className="app-toast" role="alert">
-    <span className="app-toast-icon"><Icon name="alert" /></span>
+    <span className="app-toast-icon"><Icon name="warning" /></span>
     <span>{message}</span>
     <button type="button" onClick={onDismiss} aria-label="Dismiss message"><Icon name="close" /></button>
   </div>;

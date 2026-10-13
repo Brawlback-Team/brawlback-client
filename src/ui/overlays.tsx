@@ -45,10 +45,10 @@ export function CreateLobbyDialog({ defaultGame, settings, games, isAvailable, o
     <header><h2>Create lobby</h2><button type="button" className="modal-close" onClick={() => finish(onClose)} aria-label="Close"><Icon name="close" /></button></header>
     <label>Lobby name<input name="name" required maxLength={32} autoFocus placeholder="Lobby name" /></label>
     <label>Game<GameSelector value={game} onChange={setGame} isAvailable={isAvailable} options={games} /></label>
-    <div className="game-lobby-options-row"><label>Maximum players<div className="native-selector"><select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select><Icon name="chevron-down" /></div></label><label>Latency<LatencySelector value={selectedLatencyMode} onChange={setSelectedLatencyMode} /></label></div>
+    <div className="game-lobby-options-row"><label>Maximum players<div className="native-selector"><select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select><Icon name="keyboard_arrow_down" /></div></label><label>Latency<LatencySelector value={selectedLatencyMode} onChange={setSelectedLatencyMode} /></label></div>
     <label>Password <small className="optional-label">Optional</small><input name="password" type="password" maxLength={64} autoComplete="new-password" placeholder="Leave empty for public" /></label>
     <div className="game-lobby-advanced">
-      <button type="button" className="matchmaking-disclosure" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((open) => !open)}><Icon name="chevron-right" />Advanced settings</button>
+      <button type="button" className="matchmaking-disclosure" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((open) => !open)}><Icon name="chevron_right" />Advanced settings</button>
       {advancedOpen && <div className="matchmaking-foldout"><LatencyOverrideControls enabled={overrideEnabled} delay={overrideDelay} rollback={overrideRollback} onEnabledChange={setOverrideEnabled} onDelayChange={setOverrideDelay} onRollbackChange={setOverrideRollback} /></div>}
     </div>
     <button className="primary" type="submit" disabled={!isAvailable(game)}>Create lobby</button>
@@ -146,7 +146,7 @@ function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: 
     <div className="setup-body">
       <p>{step === 1 ? "Select your Super Smash Bros. Brawl ISO." : "Select your Project+ SD card image."}</p>
       <button type="button" className={`setup-dropzone ${selectedPath ? "selected" : ""}`} disabled={selecting} onClick={() => void browse()}>
-        <span className="setup-drop-icon"><Icon name={selectedPath ? "check" : "plus"} /></span>
+        <span className="setup-drop-icon"><Icon name={selectedPath ? "check" : "add"} /></span>
         <strong>{selectedPath ? setupFileName(selectedPath) : selecting ? <>Checking<AnimatedDots /></> : "Drop a file here"}</strong>
         <small>{selectedPath || (step === 1 ? "or click to select an ISO" : "or click to select an SD image")}</small>
       </button>
@@ -216,16 +216,16 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
     <header><h2>Settings</h2><button className="modal-close" aria-label="Close settings" onClick={close}><Icon name="close" /></button></header>
     <div className="settings-layout">
       <nav className="settings-menu" aria-label="Settings sections"><p className="settings-menu-heading">SETTINGS</p><ul className="settings-menu-list">
-        <li className={section === "netplay" ? "active" : ""}><a href="#settings-netplay" aria-current={section === "netplay" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("netplay"); }}><Icon name="gamepad" className="settings-menu-icon" /><strong>Netplay</strong></a></li>
-        <li className={section === "game-files" ? "active" : ""}><a href="#settings-game-files" aria-current={section === "game-files" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("game-files"); }}><Icon name="files" className="settings-menu-icon" /><strong>Game Files</strong></a></li>
-        <li className={section === "debug" ? "active" : ""}><a href="#settings-debug" aria-current={section === "debug" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("debug"); }}><Icon name="debug" className="settings-menu-icon" /><strong>Debug</strong></a></li>
+        <li className={section === "netplay" ? "active" : ""}><a href="#settings-netplay" aria-current={section === "netplay" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("netplay"); }}><Icon name="sports_esports" className="settings-menu-icon" /><strong>Netplay</strong></a></li>
+        <li className={section === "game-files" ? "active" : ""}><a href="#settings-game-files" aria-current={section === "game-files" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("game-files"); }}><Icon name="folder_copy" className="settings-menu-icon" /><strong>Game Files</strong></a></li>
+        <li className={section === "debug" ? "active" : ""}><a href="#settings-debug" aria-current={section === "debug" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("debug"); }}><Icon name="bug_report" className="settings-menu-icon" /><strong>Debug</strong></a></li>
       </ul><ul className="settings-menu-list settings-menu-profile">
-        <li className={section === "profile" ? "active" : ""}><a href="#settings-profile" aria-current={section === "profile" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("profile"); }}><Icon name="user" className="settings-menu-icon" /><strong>Profile</strong></a></li>
+        <li className={section === "profile" ? "active" : ""}><a href="#settings-profile" aria-current={section === "profile" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("profile"); }}><Icon name="person" className="settings-menu-icon" /><strong>Profile</strong></a></li>
       </ul></nav>
       <section className="settings-page" key={section}>
         {section === "profile" ? <ProfileSettings user={user} onUpdate={onUpdateProfile} onOpenGravatar={onOpenGravatar} onError={setActionError} /> : section === "netplay" ? <>
           <div><h3>Netplay</h3><p className="settings-page-intro">Configure how Brawlback launches and records Dolphin sessions.</p></div>
-          <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong><small>Open Dolphin's controller, graphics, and audio settings</small></span><Icon name="chevron-right" className="settings-action-arrow" /></button>
+          <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong><small>Open Dolphin's controller, graphics, and audio settings</small></span><Icon name="chevron_right" className="settings-action-arrow" /></button>
           <label className="settings-toggle"><span><strong>Save replays</strong><small>Save individual replay files to the local replay library</small></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>[P+] Disable Music</strong><small>Disable Project+ music for this client</small></span><input type="checkbox" checked={settings.disableProjectPlusMusic} onChange={(event) => onChange({ ...settings, disableProjectPlusMusic: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Enable Deep Logging</strong><small>Record detailed rollback, transport, and emulator diagnostics</small></span><input type="checkbox" checked={settings.enableDeepLogging} onChange={(event) => onChange({ ...settings, enableDeepLogging: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
@@ -287,7 +287,7 @@ function ProfileSettings({ user, onUpdate, onOpenGravatar, onError }: { user: Us
       <label>Username<input value={user.username} readOnly /></label>
       <label>Display name<input value={user.display_name} readOnly /></label>
       <label>Email<input type="email" value={email} placeholder="Enter your account email" onChange={(event) => { setEmail(event.target.value); setSaved(false); }} /></label>
-      <label>Country<div className="native-selector"><select value={countryCode} onChange={(event) => { setCountryCode(event.target.value); setSaved(false); }}><option value="">Not set</option>{countries.map((country) => <option value={country.code} key={country.code}>{country.name}</option>)}</select><Icon name="chevron-down" /></div></label>
+      <label>Country<div className="native-selector"><select value={countryCode} onChange={(event) => { setCountryCode(event.target.value); setSaved(false); }}><option value="">Not set</option>{countries.map((country) => <option value={country.code} key={country.code}>{country.name}</option>)}</select><Icon name="keyboard_arrow_down" /></div></label>
     </div>
     <div className="settings-profile-save"><button className="primary" disabled={saving || (countryCode === (user.country_code ?? "") && email.trim() === (user.email ?? ""))} onClick={() => void save()}>{saving ? <>Saving<AnimatedDots /></> : saved ? "Saved" : "Save profile"}</button></div>
   </>;
