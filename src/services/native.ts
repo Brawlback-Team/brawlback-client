@@ -48,13 +48,16 @@ export function launchDolphinMatch(
   gamecubeMemoryCardPath = "",
   wiiNandPath = "",
 ): Promise<void> {
-  const launchTicket = settings.latencyOverrideEnabled
-    ? {
-        ...ticket,
+  const launchTicket = {
+    ...ticket,
+    frame_boundary: settings.frameBoundary,
+    ...(settings.latencyOverrideEnabled
+      ? {
         input_delay_override: settings.latencyOverrideDelay,
         rollback_window_override: settings.latencyOverrideRollback,
       }
-    : ticket;
+      : {}),
+  };
   return invoke("launch_dolphin", {
     saveReplays: settings.saveReplays,
     disableProjectPlusMusic: settings.disableProjectPlusMusic,

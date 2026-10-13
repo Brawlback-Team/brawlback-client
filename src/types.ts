@@ -8,6 +8,7 @@ export interface User {
 }
 
 export type LatencyMode = "safe" | "normal" | "aggressive";
+export type FrameBoundary = 1 | 2 | 3;
 
 export interface RosterPlayer {
   player_id: string;
@@ -90,6 +91,7 @@ export interface ClientSettings {
   enableDeepLogging: boolean;
   enableNetplayReplays: boolean;
   enableRandomInputs: boolean;
+  frameBoundary: FrameBoundary;
   latencyMode: LatencyMode;
   latencyOverrideEnabled: boolean;
   latencyOverrideDelay: number;

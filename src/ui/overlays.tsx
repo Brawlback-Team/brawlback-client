@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ClientUpdate, CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
 import { setupFileName } from "../app-model";
-import type { ClientSettings, GameLobbySummary } from "../types";
+import type { ClientSettings, FrameBoundary, GameLobbySummary } from "../types";
 import type { User } from "../types";
 import { countries } from "../countries";
 import { AnimatedDots, CountryFlag, GameSelector, Icon, LatencyOverrideControls, LatencySelector, UserAvatar } from "./shared";
@@ -238,6 +238,7 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
           <div><h3>Debug</h3><p className="settings-page-intro">Enable launch-only diagnostics for new Dolphin sessions.</p></div>
           <label className="settings-toggle"><span><strong>Enable Netplay Replays</strong><small>Record Gekko's resolved frame inputs for deterministic playback</small></span><input type="checkbox" checked={settings.enableNetplayReplays} onChange={(event) => onChange({ ...settings, enableNetplayReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Enable Random Inputs</strong><small>Inject deterministic C-stick test inputs from this client after frame 500</small></span><input type="checkbox" checked={settings.enableRandomInputs} onChange={(event) => onChange({ ...settings, enableRandomInputs: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-select"><span><strong>VI Field Boundary</strong><small>Choose the local rollback callback for new sessions</small></span><span className="native-selector"><select value={settings.frameBoundary} onChange={(event) => onChange({ ...settings, frameBoundary: Number(event.target.value) as FrameBoundary })}><option value={1}>Begin Field</option><option value={2}>End Field</option><option value={3}>New Field</option></select><Icon name="chevron-down" /></span></label>
         </>}
         {actionError && <p className="error">{actionError}</p>}
       </section>

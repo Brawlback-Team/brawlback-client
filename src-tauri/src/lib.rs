@@ -98,6 +98,8 @@ struct ClientSettings {
     enable_netplay_replays: bool,
     #[serde(default)]
     enable_random_inputs: bool,
+    #[serde(default = "default_frame_boundary")]
+    frame_boundary: u8,
     #[serde(default)]
     latency_mode: LatencyMode,
     #[serde(default)]
@@ -136,6 +138,10 @@ fn default_latency_override_rollback() -> u32 {
     5
 }
 
+fn default_frame_boundary() -> u8 {
+    3
+}
+
 const CLIENT_SETTINGS_DEFAULTS_VERSION: u8 = 1;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -157,6 +163,7 @@ impl Default for ClientSettings {
             enable_deep_logging: default_enable_deep_logging(),
             enable_netplay_replays: default_enable_netplay_replays(),
             enable_random_inputs: false,
+            frame_boundary: default_frame_boundary(),
             latency_mode: LatencyMode::Safe,
             latency_override_enabled: false,
             latency_override_delay: default_latency_override_delay(),
@@ -220,6 +227,8 @@ struct MatchTicket {
     enable_netplay_replays: bool,
     #[serde(default)]
     enable_random_inputs: bool,
+    #[serde(default = "default_frame_boundary")]
+    frame_boundary: u8,
     #[serde(default)]
     disable_project_plus_music: bool,
     #[serde(default)]

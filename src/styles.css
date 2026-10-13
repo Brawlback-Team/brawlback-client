@@ -2481,7 +2481,8 @@ select:focus,
 }
 
 .settings-action,
-.settings-toggle {
+.settings-toggle,
+.settings-select {
   width: 100%;
   min-height: 68px;
   display: grid;
@@ -2499,6 +2500,26 @@ select:focus,
   transition:
     border-color var(--dur-hover) var(--ease-out),
     color var(--dur-hover) var(--ease-out);
+}
+
+.settings-select {
+  grid-template-columns: minmax(0, 1fr) minmax(148px, 180px);
+}
+
+.settings-select > span:first-child strong,
+.settings-select > span:first-child small {
+  display: block;
+}
+
+.settings-select > span:first-child small {
+  margin-top: var(--space-3xs);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+.settings-select select {
+  width: 100%;
 }
 
 .settings-action {

@@ -6,6 +6,7 @@ import {
   dolphinGameKey,
   gameName,
   games,
+  isFrameBoundary,
   isLatencyMode,
   type ActiveView,
   type AuthMode,
@@ -173,6 +174,9 @@ function App() {
           enableDeepLogging: state.settings?.enableDeepLogging ?? defaultSettings.enableDeepLogging,
           enableNetplayReplays: state.settings?.enableNetplayReplays ?? defaultSettings.enableNetplayReplays,
           enableRandomInputs: state.settings?.enableRandomInputs ?? defaultSettings.enableRandomInputs,
+          frameBoundary: isFrameBoundary(state.settings?.frameBoundary)
+            ? state.settings.frameBoundary
+            : defaultSettings.frameBoundary,
           latencyMode: isLatencyMode(state.settings?.latencyMode)
             ? state.settings.latencyMode
             : defaultSettings.latencyMode,

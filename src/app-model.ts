@@ -1,4 +1,4 @@
-import type { ClientSettings, LatencyMode, User } from "./types";
+import type { ClientSettings, FrameBoundary, LatencyMode, User } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -108,6 +108,7 @@ export const defaultSettings: ClientSettings = {
   enableDeepLogging: false,
   enableNetplayReplays: true,
   enableRandomInputs: false,
+  frameBoundary: 3,
   latencyMode: "safe",
   latencyOverrideEnabled: false,
   latencyOverrideDelay: 1,
@@ -120,6 +121,10 @@ export const defaultSettings: ClientSettings = {
 
 export function isLatencyMode(value: unknown): value is LatencyMode {
   return value === "safe" || value === "normal" || value === "aggressive";
+}
+
+export function isFrameBoundary(value: unknown): value is FrameBoundary {
+  return value === 1 || value === 2 || value === 3;
 }
 
 export const games: ReadonlyArray<GameOption> = [
