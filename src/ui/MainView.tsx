@@ -192,7 +192,12 @@ function ChatComposer({ coolingDown, onSend }: { coolingDown: boolean; onSend: (
     const body = input.value.trim();
     if (body && onSend(body)) input.value = "";
   }
-  return <form className="chat-compose" onSubmit={submit}><input name="message" placeholder="Message the lobby" maxLength={100} autoComplete="off" /><button type="submit" className="primary" disabled={coolingDown}>{coolingDown ? "Wait" : "Send"}</button></form>;
+  return <form className="chat-compose" onSubmit={submit}>
+    <input name="message" placeholder="Message the lobby" maxLength={100} autoComplete="off" />
+    <button type="submit" className="chat-send-btn" disabled={coolingDown} aria-label={coolingDown ? "Cooldown" : "Send message"} title={coolingDown ? "Please wait..." : "Send message"}>
+      <Icon name="send" />
+    </button>
+  </form>;
 }
 
 function MatchPanel(props: MainViewProps) {
