@@ -102,13 +102,13 @@ export interface CreateLobbySubmission {
 
 export const defaultSettings: ClientSettings = {
   serverUrl: "ws://15.204.91.26",
-  settingsDefaultsVersion: 1,
+  settingsDefaultsVersion: 2,
   saveReplays: true,
   disableProjectPlusMusic: false,
   enableDeepLogging: false,
   enableNetplayReplays: true,
   enableRandomInputs: false,
-  frameBoundary: 3,
+  frameBoundary: 1,
   latencyMode: "safe",
   latencyOverrideEnabled: false,
   latencyOverrideDelay: 1,

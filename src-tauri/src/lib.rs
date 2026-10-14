@@ -139,10 +139,10 @@ fn default_latency_override_rollback() -> u32 {
 }
 
 fn default_frame_boundary() -> u8 {
-    3
+    1
 }
 
-const CLIENT_SETTINGS_DEFAULTS_VERSION: u8 = 1;
+const CLIENT_SETTINGS_DEFAULTS_VERSION: u8 = 2;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -848,6 +848,7 @@ fn load_client_state() -> Result<ClientState, String> {
     if state.settings.settings_defaults_version < CLIENT_SETTINGS_DEFAULTS_VERSION {
         state.settings.enable_deep_logging = false;
         state.settings.enable_netplay_replays = true;
+        state.settings.frame_boundary = default_frame_boundary();
         state.settings.settings_defaults_version = CLIENT_SETTINGS_DEFAULTS_VERSION;
     }
     if !state.settings.brawl_iso_path.is_empty()
