@@ -91,6 +91,7 @@ export interface ClientSettings {
   enableDeepLogging: boolean;
   enableNetplayReplays: boolean;
   enableRandomInputs: boolean;
+  remoteRamMatch: boolean;
   frameBoundary: FrameBoundary;
   latencyMode: LatencyMode;
   latencyOverrideEnabled: boolean;

@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
-    io::Read,
+    fs::{self, OpenOptions},
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -10,7 +10,7 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager, State};
 
@@ -18,6 +18,7 @@ use tauri::{Emitter, Manager, State};
 struct ActiveDolphinProcess {
     id: String,
     stop_request: Arc<AtomicU8>,
+    lifecycle_log_path: PathBuf,
 }
 
 #[derive(Default)]
@@ -26,6 +27,19 @@ struct DolphinProcessState(Mutex<Option<ActiveDolphinProcess>>);
 const STOP_NONE: u8 = 0;
 const STOP_LEAVE: u8 = 1;
 const STOP_RETRY: u8 = 2;
+
+fn append_dolphin_lifecycle_log(path: &Path, message: &str) {
+    let timestamp_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis());
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{timestamp_ms} {message}");
+        let _ = file.flush();
+    }
+}
 
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
@@ -98,6 +112,8 @@ struct ClientSettings {
     enable_netplay_replays: bool,
     #[serde(default)]
     enable_random_inputs: bool,
+    #[serde(default)]
+    remote_ram_match: bool,
     #[serde(default = "default_frame_boundary")]
     frame_boundary: u8,
     #[serde(default)]
@@ -139,10 +155,10 @@ fn default_latency_override_rollback() -> u32 {
 }
 
 fn default_frame_boundary() -> u8 {
-    1
+    2
 }
 
-const CLIENT_SETTINGS_DEFAULTS_VERSION: u8 = 2;
+const CLIENT_SETTINGS_DEFAULTS_VERSION: u8 = 3;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -163,6 +179,7 @@ impl Default for ClientSettings {
             enable_deep_logging: default_enable_deep_logging(),
             enable_netplay_replays: default_enable_netplay_replays(),
             enable_random_inputs: false,
+            remote_ram_match: false,
             frame_boundary: default_frame_boundary(),
             latency_mode: LatencyMode::Safe,
             latency_override_enabled: false,
@@ -227,6 +244,8 @@ struct MatchTicket {
     enable_netplay_replays: bool,
     #[serde(default)]
     enable_random_inputs: bool,
+    #[serde(default)]
+    remote_ram_match: bool,
     #[serde(default = "default_frame_boundary")]
     frame_boundary: u8,
     #[serde(default)]
@@ -235,6 +254,8 @@ struct MatchTicket {
     brawl_iso_path: String,
     #[serde(default)]
     project_plus_sd_path: String,
+    #[serde(default)]
+    sd_card_path: String,
     #[serde(default)]
     game_path: String,
     #[serde(default)]
@@ -600,9 +621,317 @@ struct ReplayLaunchTicket {
     game: String,
     brawl_iso_path: String,
     project_plus_sd_path: String,
+    sd_card_path: String,
     game_path: String,
     replay_path: String,
     status_path: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum GameConfigFrameBoundary {
+    BrawlHook,
+    ViBeginField,
+    ViEndField,
+    ViNewField,
+}
+
+impl GameConfigFrameBoundary {
+    fn as_ticket_value(self) -> u8 {
+        match self {
+            Self::BrawlHook => 0,
+            Self::ViBeginField => 1,
+            Self::ViEndField => 2,
+            Self::ViNewField => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum GameConfigSaveType {
+    GamecubeMemoryCard,
+    WiiNand,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GameConfigSave {
+    #[serde(rename = "type")]
+    kind: GameConfigSaveType,
+    path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GameConfigManifest {
+    schema_version: u32,
+    game_id: String,
+    revision: u16,
+    #[serde(default)]
+    frame_boundary: Option<GameConfigFrameBoundary>,
+    #[serde(default)]
+    sd_card: Option<String>,
+    #[serde(default)]
+    save: Option<GameConfigSave>,
+}
+
+#[derive(Debug)]
+struct ResolvedGameConfig {
+    frame_boundary: Option<u8>,
+    sd_card_path: Option<PathBuf>,
+    gamecube_memory_card_path: Option<PathBuf>,
+    wii_nand_path: Option<PathBuf>,
+}
+
+fn validate_game_config_identity(game_id: &str) -> Result<(), String> {
+    if game_id.is_empty()
+        || game_id.len() > 96
+        || !game_id
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+    {
+        return Err("game_id must contain 1-96 printable ASCII characters".into());
+    }
+    Ok(())
+}
+
+fn resolve_game_config_asset(
+    config_directory: &Path,
+    relative_path: &str,
+    description: &str,
+    expect_directory: bool,
+) -> Result<PathBuf, String> {
+    let relative = Path::new(relative_path);
+    if relative_path.trim().is_empty()
+        || relative.is_absolute()
+        || relative.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err(format!(
+            "{description} must be a relative path inside its game-config folder"
+        ));
+    }
+
+    let canonical_directory = config_directory.canonicalize().map_err(|error| {
+        format!(
+            "Could not resolve game-config folder {}: {error}",
+            config_directory.display()
+        )
+    })?;
+    let candidate = config_directory.join(relative);
+    let canonical_candidate = candidate.canonicalize().map_err(|error| {
+        format!(
+            "Could not resolve {description} {}: {error}",
+            candidate.display()
+        )
+    })?;
+    if !canonical_candidate.starts_with(&canonical_directory) {
+        return Err(format!(
+            "{description} must remain inside its game-config folder"
+        ));
+    }
+    if expect_directory && !canonical_candidate.is_dir() {
+        return Err(format!("{description} is not a directory"));
+    }
+    if !expect_directory && !canonical_candidate.is_file() {
+        return Err(format!("{description} is not a file"));
+    }
+    Ok(canonical_candidate)
+}
+
+fn resolve_game_config_from_root(
+    root: &Path,
+    game_id: &str,
+    revision: u16,
+) -> Result<Option<ResolvedGameConfig>, String> {
+    validate_game_config_identity(game_id)?;
+    if !root.exists() {
+        return Ok(None);
+    }
+    if !root.is_dir() {
+        return Err(format!(
+            "GameConfigs is not a directory: {}",
+            root.display()
+        ));
+    }
+
+    let mut manifests = Vec::new();
+    for entry in
+        fs::read_dir(root).map_err(|error| format!("Could not read {}: {error}", root.display()))?
+    {
+        let entry = entry.map_err(|error| {
+            format!("Could not inspect an entry in {}: {error}", root.display())
+        })?;
+        if entry
+            .file_type()
+            .map_err(|error| format!("Could not inspect {}: {error}", entry.path().display()))?
+            .is_dir()
+        {
+            let manifest = entry.path().join("game.json");
+            if manifest.is_file() {
+                manifests.push(manifest);
+            }
+        }
+    }
+    manifests.sort();
+
+    let mut resolved = None;
+    for manifest_path in manifests {
+        let bytes = fs::read(&manifest_path).map_err(|error| {
+            format!(
+                "Could not read game config {}: {error}",
+                manifest_path.display()
+            )
+        })?;
+        let manifest: GameConfigManifest = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Invalid game config {}: {error}", manifest_path.display()))?;
+        if manifest.schema_version != 1 {
+            return Err(format!(
+                "Unsupported schema_version {} in {}",
+                manifest.schema_version,
+                manifest_path.display()
+            ));
+        }
+        validate_game_config_identity(&manifest.game_id)
+            .map_err(|error| format!("Invalid {}: {error}", manifest_path.display()))?;
+        if manifest.game_id != game_id || manifest.revision != revision {
+            continue;
+        }
+        if resolved.is_some() {
+            return Err(format!(
+                "More than one game config matches {game_id} revision {revision}"
+            ));
+        }
+
+        let directory = manifest_path
+            .parent()
+            .ok_or_else(|| format!("Invalid game config path: {}", manifest_path.display()))?;
+        let sd_card_path = manifest
+            .sd_card
+            .as_deref()
+            .map(|path| resolve_game_config_asset(directory, path, "SD card image", false))
+            .transpose()?;
+        if let Some(path) = &sd_card_path {
+            let valid_extension = path
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| {
+                    value.eq_ignore_ascii_case("raw") || value.eq_ignore_ascii_case("img")
+                });
+            if !valid_extension {
+                return Err("A game-config SD card must be a .raw or .img file".into());
+            }
+        }
+
+        let mut gamecube_memory_card_path = None;
+        let mut wii_nand_path = None;
+        if let Some(save) = manifest.save {
+            match save.kind {
+                GameConfigSaveType::GamecubeMemoryCard => {
+                    gamecube_memory_card_path = Some(resolve_game_config_asset(
+                        directory,
+                        &save.path,
+                        "GameCube memory card",
+                        false,
+                    )?);
+                }
+                GameConfigSaveType::WiiNand => {
+                    wii_nand_path = Some(resolve_game_config_asset(
+                        directory,
+                        &save.path,
+                        "Wii NAND folder",
+                        true,
+                    )?);
+                }
+            }
+        }
+
+        resolved = Some(ResolvedGameConfig {
+            frame_boundary: manifest
+                .frame_boundary
+                .map(GameConfigFrameBoundary::as_ticket_value),
+            sd_card_path,
+            gamecube_memory_card_path,
+            wii_nand_path,
+        });
+    }
+    Ok(resolved)
+}
+
+fn resolve_game_config(game_id: &str, revision: u16) -> Result<Option<ResolvedGameConfig>, String> {
+    resolve_game_config_from_root(&client_directory()?.join("GameConfigs"), game_id, revision)
+}
+
+#[cfg(test)]
+mod game_config_tests {
+    use super::*;
+
+    fn test_root(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "brawlback-game-config-{name}-{}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn resolves_matching_config_and_adjacent_assets() {
+        let root = test_root("valid");
+        let game = root.join("test-game");
+        let nand = game.join("nand");
+        fs::create_dir_all(&nand).expect("create test NAND");
+        fs::write(game.join("sd.raw"), b"sd").expect("write test SD");
+        fs::write(
+            game.join("game.json"),
+            r#"{
+                "schema_version": 1,
+                "game_id": "TEST01",
+                "revision": 2,
+                "frame_boundary": "vi_end_field",
+                "sd_card": "sd.raw",
+                "save": { "type": "wii_nand", "path": "nand" }
+            }"#,
+        )
+        .expect("write test manifest");
+
+        let config = resolve_game_config_from_root(&root, "TEST01", 2)
+            .expect("resolve config")
+            .expect("matching config");
+        assert_eq!(config.frame_boundary, Some(2));
+        assert!(config.sd_card_path.is_some_and(|path| path.is_file()));
+        assert!(config.wii_nand_path.is_some_and(|path| path.is_dir()));
+        assert!(config.gamecube_memory_card_path.is_none());
+        fs::remove_dir_all(root).expect("remove test config");
+    }
+
+    #[test]
+    fn rejects_assets_outside_the_config_directory() {
+        let root = test_root("escape");
+        let game = root.join("test-game");
+        fs::create_dir_all(&game).expect("create test config");
+        fs::write(root.join("outside.raw"), b"sd").expect("write outside asset");
+        fs::write(
+            game.join("game.json"),
+            r#"{
+                "schema_version": 1,
+                "game_id": "TEST01",
+                "revision": 0,
+                "sd_card": "../outside.raw"
+            }"#,
+        )
+        .expect("write test manifest");
+
+        let error = resolve_game_config_from_root(&root, "TEST01", 0)
+            .expect_err("parent traversal must be rejected");
+        assert!(error.contains("relative path"));
+        fs::remove_dir_all(root).expect("remove test config");
+    }
 }
 
 fn validate_brawl_iso(path: &Path) -> Result<(), String> {
@@ -851,6 +1180,7 @@ fn load_client_state() -> Result<ClientState, String> {
         state.settings.frame_boundary = default_frame_boundary();
         state.settings.settings_defaults_version = CLIENT_SETTINGS_DEFAULTS_VERSION;
     }
+    state.settings.latency_mode = LatencyMode::Safe;
     if !state.settings.brawl_iso_path.is_empty()
         && validate_brawl_iso(Path::new(&state.settings.brawl_iso_path)).is_err()
     {
@@ -870,7 +1200,8 @@ fn load_client_state() -> Result<ClientState, String> {
 }
 
 #[tauri::command]
-fn save_client_state(state: ClientState) -> Result<(), String> {
+fn save_client_state(mut state: ClientState) -> Result<(), String> {
+    state.settings.latency_mode = LatencyMode::Safe;
     let path = client_state_path()?;
     let temporary_path = path.with_extension("json.tmp");
     let encoded = serde_json::to_vec_pretty(&state).map_err(|error| error.to_string())?;
@@ -975,10 +1306,11 @@ fn launch_dolphin(
     enable_deep_logging: bool,
     enable_netplay_replays: bool,
     enable_random_inputs: bool,
+    remote_ram_match: bool,
     brawl_iso_path: String,
     project_plus_sd_path: String,
-    gamecube_memory_card_path: String,
-    wii_nand_path: String,
+    mut gamecube_memory_card_path: String,
+    mut wii_nand_path: String,
     custom_game_path: String,
     custom_game_id: String,
     custom_game_revision: u16,
@@ -990,7 +1322,9 @@ fn launch_dolphin(
     ticket.enable_deep_logging = enable_deep_logging;
     ticket.enable_netplay_replays = enable_netplay_replays;
     ticket.enable_random_inputs = enable_random_inputs;
+    ticket.remote_ram_match = remote_ram_match;
     ticket.disable_project_plus_music = disable_project_plus_music;
+    ticket.input_delay_mode = LatencyMode::Safe;
     if custom_game {
         if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {
             return Err("The selected custom game is missing from Dolphin's game list".into());
@@ -998,7 +1332,26 @@ fn launch_dolphin(
         ticket.game_path = custom_game_path;
         ticket.game_id = custom_game_id;
         ticket.game_revision = custom_game_revision;
+        if let Some(config) = resolve_game_config(&ticket.game_id, ticket.game_revision)? {
+            if let Some(frame_boundary) = config.frame_boundary {
+                ticket.frame_boundary = frame_boundary;
+            }
+            if let Some(path) = config.sd_card_path {
+                ticket.sd_card_path = path.to_string_lossy().into_owned();
+            }
+            if let Some(path) = config.gamecube_memory_card_path {
+                gamecube_memory_card_path = path.to_string_lossy().into_owned();
+                wii_nand_path.clear();
+            }
+            if let Some(path) = config.wii_nand_path {
+                wii_nand_path = path.to_string_lossy().into_owned();
+                gamecube_memory_card_path.clear();
+            }
+        }
     } else {
+        // Brawl and Project+ use the boundary already validated for their shared Wii execution
+        // path. Other games default to End Field and can override it in their game config.
+        ticket.frame_boundary = GameConfigFrameBoundary::ViBeginField.as_ticket_value();
         validate_brawl_iso(Path::new(&brawl_iso_path))?;
     }
     if ticket.game == "project-plus" {
@@ -1053,12 +1406,13 @@ fn launch_dolphin(
         ));
     }
 
-    let dolphin_log = executable
+    let dolphin_log_dir = executable
         .parent()
         .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
         .join("User")
-        .join("Logs")
-        .join("dolphin.log");
+        .join("Logs");
+    let dolphin_log = dolphin_log_dir.join("dolphin.log");
+    let lifecycle_log = dolphin_log_dir.join("brawlback-process-lifecycle.log");
     if let Err(error) = fs::remove_file(&dolphin_log) {
         if error.kind() != std::io::ErrorKind::NotFound {
             return Err(format!(
@@ -1067,6 +1421,21 @@ fn launch_dolphin(
             ));
         }
     }
+    if let Err(error) = fs::remove_file(&lifecycle_log) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!(
+                "Could not clear Dolphin's previous lifecycle log at {}: {error}",
+                lifecycle_log.display()
+            ));
+        }
+    }
+    append_dolphin_lifecycle_log(
+        &lifecycle_log,
+        &format!(
+            "launch requested match={match_id} executable={}",
+            executable.display()
+        ),
+    );
 
     let mut command = Command::new(executable);
     command.arg("--batch").arg("--config").arg(format!(
@@ -1088,20 +1457,41 @@ fn launch_dolphin(
         .arg(ticket_path)
         .spawn()
         .map_err(|error| format!("Could not launch Dolphin: {error}"))?;
+    append_dolphin_lifecycle_log(
+        &lifecycle_log,
+        &format!("process spawned match={match_id} pid={}", child.id()),
+    );
     let stop_request = Arc::new(AtomicU8::new(STOP_NONE));
     *active_match = Some(ActiveDolphinProcess {
         id: match_id.clone(),
         stop_request: Arc::clone(&stop_request),
+        lifecycle_log_path: lifecycle_log.clone(),
     });
     drop(active_match);
 
     thread::spawn(move || {
+        append_dolphin_lifecycle_log(&lifecycle_log, "process supervisor started");
         let mut last_status = String::new();
         let (mut result, exit_code) = loop {
             let requested_stop = stop_request.load(Ordering::Acquire);
             if requested_stop != STOP_NONE {
-                let _ = child.kill();
+                append_dolphin_lifecycle_log(
+                    &lifecycle_log,
+                    &format!(
+                        "client stop request observed kind={}; issuing OS process kill",
+                        requested_stop
+                    ),
+                );
+                let kill_result = child.kill();
+                append_dolphin_lifecycle_log(
+                    &lifecycle_log,
+                    &format!("OS process kill returned {kill_result:?}; waiting for process"),
+                );
                 let exit = child.wait().ok();
+                append_dolphin_lifecycle_log(
+                    &lifecycle_log,
+                    &format!("process wait after kill completed status={exit:?}"),
+                );
                 let result = if requested_stop == STOP_RETRY {
                     "restart"
                 } else {
@@ -1114,6 +1504,10 @@ fn launch_dolphin(
                 if let Ok(status) = serde_json::from_slice::<DolphinStatus>(&encoded) {
                     if status.match_id == match_id && status.state != last_status {
                         last_status = status.state.clone();
+                        append_dolphin_lifecycle_log(
+                            &lifecycle_log,
+                            &format!("managed Dolphin status changed state={}", status.state),
+                        );
                         let _ = app.emit("dolphin-status", status);
                     }
                 }
@@ -1121,11 +1515,27 @@ fn launch_dolphin(
 
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => {
+                    append_dolphin_lifecycle_log(
+                        &lifecycle_log,
+                        &format!("Dolphin exited normally status={status:?}"),
+                    );
                     break ("normal".to_string(), status.code());
                 }
-                Ok(Some(status)) => break ("error".to_string(), status.code()),
+                Ok(Some(status)) => {
+                    append_dolphin_lifecycle_log(
+                        &lifecycle_log,
+                        &format!("Dolphin exited with error status={status:?}"),
+                    );
+                    break ("error".to_string(), status.code());
+                }
                 Ok(None) => thread::sleep(Duration::from_millis(100)),
-                Err(_) => break ("unknown".to_string(), None),
+                Err(error) => {
+                    append_dolphin_lifecycle_log(
+                        &lifecycle_log,
+                        &format!("Dolphin process monitor failed error={error}"),
+                    );
+                    break ("unknown".to_string(), None);
+                }
             }
         };
 
@@ -1135,6 +1545,10 @@ fn launch_dolphin(
             if let Ok(status) = serde_json::from_slice::<DolphinStatus>(&encoded) {
                 if status.match_id == match_id && status.state != last_status {
                     last_status = status.state.clone();
+                    append_dolphin_lifecycle_log(
+                        &lifecycle_log,
+                        &format!("final managed Dolphin status state={}", status.state),
+                    );
                     let _ = app.emit("dolphin-status", status);
                 }
             }
@@ -1162,8 +1576,13 @@ fn launch_dolphin(
                 .is_some_and(|process| process.id == match_id)
             {
                 active.take();
+                append_dolphin_lifecycle_log(&lifecycle_log, "active process state cleared");
             }
         }
+        append_dolphin_lifecycle_log(
+            &lifecycle_log,
+            &format!("emitting dolphin-exited result={result} exit_code={exit_code:?}"),
+        );
         let _ = app.emit(
             "dolphin-exited",
             DolphinExited {
@@ -1182,18 +1601,25 @@ fn stop_dolphin(
     match_id: String,
     retry: bool,
 ) -> Result<(), String> {
-    let stop_request = {
+    let (stop_request, lifecycle_log) = {
         let active = process_state
             .0
             .lock()
             .map_err(|_| "Dolphin process state is unavailable".to_string())?;
         match active.as_ref() {
-            Some(process) if process.id == match_id => Arc::clone(&process.stop_request),
+            Some(process) if process.id == match_id => (
+                Arc::clone(&process.stop_request),
+                process.lifecycle_log_path.clone(),
+            ),
             Some(_) => return Err("A different Dolphin session is running".into()),
             None => return Ok(()),
         }
     };
 
+    append_dolphin_lifecycle_log(
+        &lifecycle_log,
+        &format!("stop_dolphin called retry={retry}; setting supervisor stop request"),
+    );
     stop_request.store(
         if retry { STOP_RETRY } else { STOP_LEAVE },
         Ordering::Release,
@@ -1206,10 +1632,15 @@ fn stop_dolphin(
             .as_ref()
             .is_none_or(|process| process.id != match_id);
         if stopped {
+            append_dolphin_lifecycle_log(&lifecycle_log, "stop_dolphin observed process exit");
             return Ok(());
         }
         thread::sleep(Duration::from_millis(25));
     }
+    append_dolphin_lifecycle_log(
+        &lifecycle_log,
+        "stop_dolphin timed out waiting for process-state cleanup",
+    );
     Err("Dolphin did not close in time".into())
 }
 
@@ -1222,6 +1653,8 @@ fn launch_replay(
     brawl_iso_path: String,
     project_plus_sd_path: String,
     custom_game_path: String,
+    custom_game_id: String,
+    custom_game_revision: u16,
 ) -> Result<(), String> {
     let executable = bundled_dolphin_path()?;
     let custom_game = game.starts_with("dolphin:");
@@ -1235,6 +1668,26 @@ fn launch_replay(
     }
     if custom_game && !Path::new(&custom_game_path).is_file() {
         return Err("The selected custom game is missing from Dolphin's game list".into());
+    }
+
+    let mut sd_card_path = String::new();
+    let mut gamecube_memory_card_path = String::new();
+    let mut wii_nand_path = String::new();
+    if custom_game {
+        if custom_game_id.is_empty() {
+            return Err("The selected custom game has no Dolphin game ID".into());
+        }
+        if let Some(config) = resolve_game_config(&custom_game_id, custom_game_revision)? {
+            if let Some(path) = config.sd_card_path {
+                sd_card_path = path.to_string_lossy().into_owned();
+            }
+            if let Some(path) = config.gamecube_memory_card_path {
+                gamecube_memory_card_path = path.to_string_lossy().into_owned();
+            }
+            if let Some(path) = config.wii_nand_path {
+                wii_nand_path = path.to_string_lossy().into_owned();
+            }
+        }
     }
 
     let root = replay_root()?
@@ -1271,6 +1724,7 @@ fn launch_replay(
         },
         brawl_iso_path,
         project_plus_sd_path,
+        sd_card_path,
         game_path: custom_game_path,
         replay_path: replay.to_string_lossy().into_owned(),
         status_path: status_path.to_string_lossy().into_owned(),
@@ -1288,22 +1742,53 @@ fn launch_replay(
     if active.is_some() {
         return Err("Dolphin is already running".into());
     }
-    let mut child = Command::new(executable)
+    let lifecycle_log = executable
+        .parent()
+        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
+        .join("User")
+        .join("Logs")
+        .join("brawlback-process-lifecycle.log");
+    append_dolphin_lifecycle_log(
+        &lifecycle_log,
+        &format!("replay launch requested id={launch_id}"),
+    );
+    let mut command = Command::new(&executable);
+    command
         .arg("--batch")
         .arg("--config")
-        .arg("Main.Core.SaveNetplayReplays=False")
+        .arg("Main.Core.SaveNetplayReplays=False");
+    if !gamecube_memory_card_path.is_empty() {
+        command.arg("--config").arg(format!(
+            "Main.Core.MemcardAPath={gamecube_memory_card_path}"
+        ));
+    }
+    if !wii_nand_path.is_empty() {
+        command
+            .arg("--config")
+            .arg(format!("Main.General.NANDRootPath={wii_nand_path}"));
+    }
+    let mut child = command
         .arg("--brawlback-ticket")
         .arg(&ticket_path)
         .spawn()
         .map_err(|error| format!("Could not launch Dolphin: {error}"))?;
+    append_dolphin_lifecycle_log(
+        &lifecycle_log,
+        &format!("replay process spawned id={launch_id} pid={}", child.id()),
+    );
     *active = Some(ActiveDolphinProcess {
         id: launch_id.clone(),
         stop_request: Arc::new(AtomicU8::new(STOP_NONE)),
+        lifecycle_log_path: lifecycle_log.clone(),
     });
     drop(active);
 
     thread::spawn(move || {
         let exit = child.wait().ok();
+        append_dolphin_lifecycle_log(
+            &lifecycle_log,
+            &format!("replay process exited id={launch_id} status={exit:?}"),
+        );
         let _ = fs::remove_file(ticket_path);
         let _ = fs::remove_file(status_path);
         if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {

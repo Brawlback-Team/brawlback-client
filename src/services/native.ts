@@ -50,6 +50,7 @@ export function launchDolphinMatch(
 ): Promise<void> {
   const launchTicket = {
     ...ticket,
+    input_delay_mode: "safe",
     frame_boundary: settings.frameBoundary,
     ...(settings.latencyOverrideEnabled
       ? {
@@ -64,6 +65,7 @@ export function launchDolphinMatch(
     enableDeepLogging: settings.enableDeepLogging,
     enableNetplayReplays: settings.enableNetplayReplays,
     enableRandomInputs: settings.enableRandomInputs,
+    remoteRamMatch: settings.remoteRamMatch,
     brawlIsoPath: settings.brawlIsoPath,
     projectPlusSdPath: settings.projectPlusSdPath,
     gamecubeMemoryCardPath,
@@ -90,6 +92,8 @@ export function launchReplay(replay: ReplayEntry, settings: ClientSettings, cust
     brawlIsoPath: settings.brawlIsoPath,
     projectPlusSdPath: settings.projectPlusSdPath,
     customGamePath: customGame?.path ?? "",
+    customGameId: customGame?.gameId ?? "",
+    customGameRevision: customGame?.revision ?? 0,
   });
 }
 

@@ -62,7 +62,6 @@ export function DesignGallery() {
     queueState: "idle",
     queueGame: "project-plus",
     partySize: 2,
-    latencyMode: settings.latencyMode,
     match: null,
     launchState: "idle",
     gameLobbies: lobbies,
@@ -90,8 +89,6 @@ export function DesignGallery() {
     onSendChat: () => true,
     onQueueGameChange: () => undefined,
     onPartySizeChange: () => undefined,
-    onLatencyModeChange: (latencyMode) =>
-      setSettings((current) => ({ ...current, latencyMode })),
     latencyOverrideEnabled: settings.latencyOverrideEnabled,
     latencyOverrideDelay: settings.latencyOverrideDelay,
     latencyOverrideRollback: settings.latencyOverrideRollback,
@@ -121,7 +118,7 @@ export function DesignGallery() {
     {scenario === "settings" && <SettingsDialog user={self} settings={settings} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-sd" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyMode: submission.latencyMode, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
+    {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
     {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
     {scenario === "update" && <UpdateDialog update={{ version: "0.2.0", downloadUrl: "https://example.invalid/client.zip", sha256: "preview", size: 1, publishedAt: new Date().toISOString() }} opening={false} onDownload={() => undefined} />}
     <label className="design-gallery-picker">Preview<select value={scenario} onChange={(event) => choose(event.target.value as Scenario)}>

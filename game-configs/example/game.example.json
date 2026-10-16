@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "game_id": "STKE08",
+  "revision": 0,
+  "frame_boundary": "vi_new_field",
+  "sd_card": "sd.raw",
+  "save": {
+    "type": "wii_nand",
+    "path": "nand"
+  }
+}

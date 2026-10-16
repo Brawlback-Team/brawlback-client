@@ -1180,12 +1180,6 @@ select:focus,
   min-height: 40px;
 }
 
-.matchmaking-options-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-xs);
-}
-
 .matchmaking-disclosure {
   min-height: 32px;
   display: inline-flex;
@@ -1232,10 +1226,6 @@ select:focus,
 .match-panel label {
   min-width: 0;
   margin-top: var(--space-xs);
-}
-
-.matchmaking-options-row label {
-  min-width: 0;
 }
 
 .matchmaking-section .large {
@@ -2097,12 +2087,6 @@ select:focus,
   max-height: calc(100vh - var(--space-lg));
   overflow-y: auto;
   animation: settings-fade-in var(--dur-short) var(--ease-out) both;
-}
-
-.game-lobby-options-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-sm);
 }
 
 .latency-override-row {

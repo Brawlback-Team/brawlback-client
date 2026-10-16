@@ -1,12 +1,17 @@
 param(
-    [string]$CleanRelease = (Join-Path $PSScriptRoot '..\Project-Plus-Dolphin - Copy\Binary\Clean release')
+    [string]$CleanRelease = (Join-Path $PSScriptRoot '..\Project-Plus-Dolphin - Copy\Binary\Clean release'),
+    [string]$PublicServerUrl = 'ws://15.204.91.26'
 )
 
 $ErrorActionPreference = 'Stop'
 
 $client = Join-Path $PSScriptRoot 'src-tauri\target\release\brawlback-client.exe'
+$gameConfigs = Join-Path $PSScriptRoot 'game-configs'
 if (-not (Test-Path -LiteralPath $client -PathType Leaf)) {
     throw "Release client does not exist: $client"
+}
+if (-not (Test-Path -LiteralPath $gameConfigs -PathType Container)) {
+    throw "Game-config source directory does not exist: $gameConfigs"
 }
 if (-not (Test-Path -LiteralPath (Join-Path $CleanRelease 'Dolphin.exe') -PathType Leaf)) {
     throw "Clean Dolphin release does not exist: $CleanRelease"
@@ -47,6 +52,25 @@ foreach ($package in $packages) {
     $destination = $package.Directory
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     Copy-Item -LiteralPath $client -Destination (Join-Path $destination $package.Executable) -Force
+    $clientStatePath = Join-Path $destination 'brawlback-client.json'
+    if (Test-Path -LiteralPath $clientStatePath -PathType Leaf) {
+        $clientState = Get-Content -LiteralPath $clientStatePath -Raw | ConvertFrom-Json
+        if ($null -ne $clientState.settings) {
+            $clientState.settings.serverUrl = $PublicServerUrl
+            $clientState.settings.latencyMode = 'safe'
+            $clientState.settings.settingsDefaultsVersion = 3
+            [System.IO.File]::WriteAllText(
+                $clientStatePath,
+                ($clientState | ConvertTo-Json -Depth 10) + [Environment]::NewLine,
+                [System.Text.UTF8Encoding]::new($false)
+            )
+        }
+    }
+    $packagedGameConfigs = Join-Path $destination 'GameConfigs'
+    if (Test-Path -LiteralPath $packagedGameConfigs) {
+        Remove-Item -LiteralPath $packagedGameConfigs -Recurse -Force
+    }
+    Copy-Item -LiteralPath $gameConfigs -Destination $packagedGameConfigs -Recurse -Force
     $dolphinDirectory = Join-Path $destination 'Dolphin'
     if ($package.CleanDolphin -and (Test-Path -LiteralPath $dolphinDirectory)) {
         Remove-Item -LiteralPath $dolphinDirectory -Recurse -Force
@@ -70,6 +94,17 @@ foreach ($package in $packages) {
     if ((Get-FileHash -LiteralPath $packagedDolphin -Algorithm SHA256).Hash -ne $expectedDolphinHash) {
         throw "Dolphin hash mismatch: $packagedDolphin"
     }
+    if (-not (Test-Path -LiteralPath (Join-Path $destination 'GameConfigs\README.md') -PathType Leaf)) {
+        throw "Packaged game configs are missing: $destination"
+    }
 }
+
+$configureTestCopies = Join-Path (Split-Path -Parent $PSScriptRoot) 'Configure-P1-P2-Dolphin.ps1'
+if (-not (Test-Path -LiteralPath $configureTestCopies -PathType Leaf)) {
+    throw "P1/P2 configuration script is missing: $configureTestCopies"
+}
+& $configureTestCopies `
+    -P1DolphinDirectories @((Join-Path $PSScriptRoot 'test-clients\p1\Dolphin')) `
+    -P2DolphinDirectories @((Join-Path $PSScriptRoot 'test-clients\p2\Dolphin'))
 
 Write-Host "Packaged Brawlback client and clean Dolphin release into $($packages.Count) directories."

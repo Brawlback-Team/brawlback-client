@@ -94,22 +94,24 @@ export interface CreateLobbySubmission {
   game: GameId;
   maxPlayers: 2 | 3 | 4;
   password: string;
-  latencyMode: LatencyMode;
   latencyOverrideEnabled: boolean;
   latencyOverrideDelay: number;
   latencyOverrideRollback: number;
 }
 
+export const SAFE_LATENCY_MODE: LatencyMode = "safe";
+
 export const defaultSettings: ClientSettings = {
   serverUrl: "ws://15.204.91.26",
-  settingsDefaultsVersion: 2,
+  settingsDefaultsVersion: 3,
   saveReplays: true,
   disableProjectPlusMusic: false,
   enableDeepLogging: false,
   enableNetplayReplays: true,
   enableRandomInputs: false,
-  frameBoundary: 1,
-  latencyMode: "safe",
+  remoteRamMatch: false,
+  frameBoundary: 2,
+  latencyMode: SAFE_LATENCY_MODE,
   latencyOverrideEnabled: false,
   latencyOverrideDelay: 1,
   latencyOverrideRollback: 5,
@@ -118,10 +120,6 @@ export const defaultSettings: ClientSettings = {
   otherGamesPath: "",
   setupComplete: false,
 };
-
-export function isLatencyMode(value: unknown): value is LatencyMode {
-  return value === "safe" || value === "normal" || value === "aggressive";
-}
 
 export function isFrameBoundary(value: unknown): value is FrameBoundary {
   return value === 1 || value === 2 || value === 3;

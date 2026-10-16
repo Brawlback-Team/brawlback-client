@@ -7,7 +7,7 @@ import {
   gameName,
   games,
   isFrameBoundary,
-  isLatencyMode,
+  SAFE_LATENCY_MODE,
   type ActiveView,
   type AuthMode,
   type AuthSubmission,
@@ -174,12 +174,11 @@ function App() {
           enableDeepLogging: state.settings?.enableDeepLogging ?? defaultSettings.enableDeepLogging,
           enableNetplayReplays: state.settings?.enableNetplayReplays ?? defaultSettings.enableNetplayReplays,
           enableRandomInputs: state.settings?.enableRandomInputs ?? defaultSettings.enableRandomInputs,
+          remoteRamMatch: state.settings?.remoteRamMatch ?? defaultSettings.remoteRamMatch,
           frameBoundary: isFrameBoundary(state.settings?.frameBoundary)
             ? state.settings.frameBoundary
             : defaultSettings.frameBoundary,
-          latencyMode: isLatencyMode(state.settings?.latencyMode)
-            ? state.settings.latencyMode
-            : defaultSettings.latencyMode,
+          latencyMode: SAFE_LATENCY_MODE,
           latencyOverrideEnabled: state.settings?.latencyOverrideEnabled ?? defaultSettings.latencyOverrideEnabled,
           latencyOverrideDelay: state.settings?.latencyOverrideDelay ?? defaultSettings.latencyOverrideDelay,
           latencyOverrideRollback: state.settings?.latencyOverrideRollback ?? defaultSettings.latencyOverrideRollback,
@@ -549,7 +548,7 @@ function App() {
     }
     setMatch(null);
     setLaunchState("idle");
-    send({ action: "queue_join", game: queueGame, mode: "unranked", players: partySize, input_delay_mode: settingsRef.current.latencyMode });
+    send({ action: "queue_join", game: queueGame, mode: "unranked", players: partySize, input_delay_mode: SAFE_LATENCY_MODE });
     setQueueState("searching");
   }
 
@@ -562,7 +561,7 @@ function App() {
       setPasswordLobby(lobby);
       return;
     }
-    send({ action: "game_lobby_join", lobby_id: lobby.id, password, input_delay_mode: settingsRef.current.latencyMode });
+    send({ action: "game_lobby_join", lobby_id: lobby.id, password, input_delay_mode: SAFE_LATENCY_MODE });
   }
 
   function createGameLobby(submission: CreateLobbySubmission) {
@@ -572,7 +571,7 @@ function App() {
     }
     const updatedSettings = {
       ...settingsRef.current,
-      latencyMode: submission.latencyMode,
+      latencyMode: SAFE_LATENCY_MODE,
       latencyOverrideEnabled: submission.latencyOverrideEnabled,
       latencyOverrideDelay: submission.latencyOverrideDelay,
       latencyOverrideRollback: submission.latencyOverrideRollback,
@@ -586,7 +585,7 @@ function App() {
       game_name: gameName(submission.game, gameOptions),
       max_players: submission.maxPlayers,
       password: submission.password,
-      input_delay_mode: submission.latencyMode,
+      input_delay_mode: SAFE_LATENCY_MODE,
     });
   }
 
@@ -596,7 +595,7 @@ function App() {
       setShowSetup(true);
       return;
     }
-    send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, input_delay_mode: settingsRef.current.latencyMode });
+    send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, input_delay_mode: SAFE_LATENCY_MODE });
     setPlayerMenu(null);
   }
 
@@ -607,13 +606,8 @@ function App() {
       setShowSetup(true);
       return;
     }
-    send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept, input_delay_mode: settingsRef.current.latencyMode });
+    send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept, input_delay_mode: SAFE_LATENCY_MODE });
     setIncomingChallenge(null);
-  }
-
-  function changeLatencyMode(latencyMode: ClientSettings["latencyMode"]) {
-    settingsRef.current = { ...settingsRef.current, latencyMode };
-    setSettings((current) => ({ ...current, latencyMode }));
   }
 
   async function launchDolphin(ticket: MatchFound | null = match) {
@@ -806,7 +800,6 @@ function App() {
       queueState={queueState}
       queueGame={queueGame}
       partySize={partySize}
-      latencyMode={settings.latencyMode}
       match={match}
       launchState={launchState}
       gameLobbies={filteredGameLobbies}
@@ -841,7 +834,6 @@ function App() {
       onSendChat={submitChat}
       onQueueGameChange={setQueueGame}
       onPartySizeChange={setPartySize}
-      onLatencyModeChange={changeLatencyMode}
       latencyOverrideEnabled={settings.latencyOverrideEnabled}
       latencyOverrideDelay={settings.latencyOverrideDelay}
       latencyOverrideRollback={settings.latencyOverrideRollback}

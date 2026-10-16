@@ -11,8 +11,8 @@ import {
   type QueueState,
   type ReplayEntry,
 } from "../app-model";
-import type { GameLobbyState, GameLobbySummary, IncomingChallenge, LatencyMode, MatchFound, User } from "../types";
-import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, LatencySelector, stockIcon, UserAvatar } from "./shared";
+import type { GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, User } from "../types";
+import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar } from "./shared";
 
 export interface MainViewProps {
   user: User;
@@ -28,7 +28,6 @@ export interface MainViewProps {
   queueState: QueueState;
   queueGame: GameId;
   partySize: 2 | 4;
-  latencyMode: LatencyMode;
   latencyOverrideEnabled: boolean;
   latencyOverrideDelay: number;
   latencyOverrideRollback: number;
@@ -56,7 +55,6 @@ export interface MainViewProps {
   onSendChat: (body: string) => boolean;
   onQueueGameChange: (game: GameId) => void;
   onPartySizeChange: (size: 2 | 4) => void;
-  onLatencyModeChange: (mode: LatencyMode) => void;
   onLatencyOverrideChange: (override: { enabled: boolean; delay: number; rollback: number }) => void;
   onToggleQueue: () => void;
   onOpenSetup: () => void;
@@ -200,10 +198,7 @@ function MatchPanel(props: MainViewProps) {
       <h2>{props.launchState === "launching" ? <>Starting game<AnimatedDots /></> : props.launchState === "connecting" ? <>Connecting<AnimatedDots /></> : props.launchState === "started" ? "Game started" : props.queueState === "matched" ? "Match ready" : props.queueState === "searching" ? <>Searching<AnimatedDots /></> : "Play"}</h2>
       {!props.match ? <>
         <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
-        <div className="matchmaking-options-row">
-          <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
-          <label>Latency<LatencySelector value={props.latencyMode} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={props.onLatencyModeChange} /></label>
-        </div>
+        <label>Players<div className="native-selector"><select value={props.partySize} disabled={props.queueState === "searching" || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
         <button type="button" className="matchmaking-disclosure" disabled={latencyDisabled} aria-expanded={latencyOpen} onClick={() => setLatencyOpen((open) => !open)}><Icon name="chevron-right" />Advanced settings</button>
         {latencyOpen && <div className="matchmaking-foldout"><LatencyOverrideControls enabled={props.latencyOverrideEnabled} delay={props.latencyOverrideDelay} rollback={props.latencyOverrideRollback} disabled={latencyDisabled} onEnabledChange={(enabled) => props.onLatencyOverrideChange({ enabled, delay: props.latencyOverrideDelay, rollback: props.latencyOverrideRollback })} onDelayChange={(delay) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay, rollback: props.latencyOverrideRollback })} onRollbackChange={(rollback) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay: props.latencyOverrideDelay, rollback })} /></div>}
         <button

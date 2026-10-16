@@ -4,11 +4,10 @@ import { setupFileName } from "../app-model";
 import type { ClientSettings, FrameBoundary, GameLobbySummary } from "../types";
 import type { User } from "../types";
 import { countries } from "../countries";
-import { AnimatedDots, CountryFlag, GameSelector, Icon, LatencyOverrideControls, LatencySelector, UserAvatar } from "./shared";
+import { AnimatedDots, CountryFlag, GameSelector, Icon, LatencyOverrideControls, UserAvatar } from "./shared";
 
 export function CreateLobbyDialog({ defaultGame, settings, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; settings: ClientSettings; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
-  const [selectedLatencyMode, setSelectedLatencyMode] = useState(settings.latencyMode);
   const [overrideEnabled, setOverrideEnabled] = useState(settings.latencyOverrideEnabled);
   const [overrideDelay, setOverrideDelay] = useState(settings.latencyOverrideDelay);
   const [overrideRollback, setOverrideRollback] = useState(settings.latencyOverrideRollback);
@@ -34,7 +33,6 @@ export function CreateLobbyDialog({ defaultGame, settings, games, isAvailable, o
       game,
       maxPlayers: Number(data.get("maxPlayers")) as 2 | 3 | 4,
       password: String(data.get("password") ?? ""),
-      latencyMode: selectedLatencyMode,
       latencyOverrideEnabled: overrideEnabled,
       latencyOverrideDelay: overrideDelay,
       latencyOverrideRollback: overrideRollback,
@@ -45,7 +43,7 @@ export function CreateLobbyDialog({ defaultGame, settings, games, isAvailable, o
     <header><h2>Create lobby</h2><button type="button" className="modal-close" onClick={() => finish(onClose)} aria-label="Close"><Icon name="close" /></button></header>
     <label>Lobby name<input name="name" required maxLength={32} autoFocus placeholder="Lobby name" /></label>
     <label>Game<GameSelector value={game} onChange={setGame} isAvailable={isAvailable} options={games} /></label>
-    <div className="game-lobby-options-row"><label>Maximum players<div className="native-selector"><select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select><Icon name="chevron-down" /></div></label><label>Latency<LatencySelector value={selectedLatencyMode} onChange={setSelectedLatencyMode} /></label></div>
+    <label>Maximum players<div className="native-selector"><select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select><Icon name="chevron-down" /></div></label>
     <label>Password <small className="optional-label">Optional</small><input name="password" type="password" maxLength={64} autoComplete="new-password" placeholder="Leave empty for public" /></label>
     <div className="game-lobby-advanced">
       <button type="button" className="matchmaking-disclosure" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((open) => !open)}><Icon name="chevron-right" />Advanced settings</button>
@@ -238,6 +236,7 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
           <div><h3>Debug</h3><p className="settings-page-intro">Enable launch-only diagnostics for new Dolphin sessions.</p></div>
           <label className="settings-toggle"><span><strong>Enable Netplay Replays</strong><small>Record Gekko's resolved frame inputs for deterministic playback</small></span><input type="checkbox" checked={settings.enableNetplayReplays} onChange={(event) => onChange({ ...settings, enableNetplayReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Enable Random Inputs</strong><small>Inject deterministic C-stick test inputs from this client after frame 500</small></span><input type="checkbox" checked={settings.enableRandomInputs} onChange={(event) => onChange({ ...settings, enableRandomInputs: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-toggle"><span><strong>Remote RAM Match</strong><small>Compare confirmed RAM every frame and capture both peers at the first mismatch</small></span><input type="checkbox" checked={settings.remoteRamMatch} onChange={(event) => onChange({ ...settings, remoteRamMatch: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-select"><span><strong>VI Field Boundary</strong><small>Choose the local rollback callback for new sessions</small></span><span className="native-selector"><select value={settings.frameBoundary} onChange={(event) => onChange({ ...settings, frameBoundary: Number(event.target.value) as FrameBoundary })}><option value={1}>Begin Field</option><option value={2}>End Field</option><option value={3}>New Field</option></select><Icon name="chevron-down" /></span></label>
         </>}
         {actionError && <p className="error">{actionError}</p>}
