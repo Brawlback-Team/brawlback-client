@@ -59,6 +59,9 @@ export interface DolphinGame {
   revision: number;
   discNumber: number;
   platform: number;
+  region: number;
+  country: number;
+  regionName: string;
   bannerDataUrl: string;
 }
 
@@ -130,8 +133,16 @@ export const games: ReadonlyArray<GameOption> = [
   { id: "brawl", name: "Super Smash Bros. Brawl" },
 ];
 
-export function dolphinGameKey(game: Pick<DolphinGame, "gameId" | "revision">): string {
-  return `dolphin:${encodeURIComponent(game.gameId)}:${game.revision}`;
+export function dolphinGameKey(game: Pick<DolphinGame, "gameId" | "revision" | "discNumber" | "platform" | "region" | "country">): string {
+  return [
+    "dolphin",
+    encodeURIComponent(game.gameId),
+    game.revision,
+    game.discNumber,
+    game.platform,
+    game.region,
+    game.country,
+  ].join(":");
 }
 
 export function gameName(game: string, options: ReadonlyArray<GameOption> = games): string {

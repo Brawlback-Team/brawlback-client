@@ -323,6 +323,12 @@ struct DolphinGame {
     disc_number: u8,
     platform: u8,
     #[serde(default)]
+    region: u8,
+    #[serde(default)]
+    country: u8,
+    #[serde(default)]
+    region_name: String,
+    #[serde(default)]
     banner_data_url: String,
 }
 

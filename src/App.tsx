@@ -758,7 +758,10 @@ function App() {
       projectPlusGames[0]?.bannerDataUrl;
     const custom = [...customGameMap.entries()]
       .filter(([, game]) => game.revision <= 255 && !knownBrawlIds.has(game.gameId) && !game.gameId.startsWith("ID-Project+"))
-      .map(([id, game]) => ({ id, name: `${game.name} · ${game.gameId} · Rev ${game.revision}` }))
+      .map(([id, game]) => ({
+        id,
+        name: `${game.name} · ${game.gameId} · ${game.regionName || "Unknown region"} · Rev ${game.revision}`,
+      }))
       .sort((left, right) => left.name.localeCompare(right.name));
     return [
       ...games.map((game) => ({
