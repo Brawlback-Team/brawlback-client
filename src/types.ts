@@ -44,6 +44,33 @@ export interface IncomingChallenge {
   from: User;
   game: string;
   expires_at: string;
+  ping_probe_id?: string;
+  ping_probe_token?: string;
+  ping_probe_secret?: string;
+  ping_rendezvous_addr?: string;
+  ping_player_id?: string;
+  ping?: PeerPingResult;
+}
+
+export interface OutgoingChallenge {
+  challenge_id: string;
+  to: User;
+  game: string;
+  expires_at: string;
+  ping_probe_id?: string;
+  ping_probe_token?: string;
+  ping_probe_secret?: string;
+  ping_rendezvous_addr?: string;
+  ping_player_id?: string;
+  ping?: PeerPingResult;
+}
+
+export interface PeerPingResult {
+  challengeId: string;
+  state: "measuring" | "complete" | "unavailable";
+  pingMs?: number;
+  jitterMs?: number;
+  lossPercent?: number;
 }
 
 export interface GameLobbySummary {
@@ -73,7 +100,7 @@ export type ServerEvent =
   | { type: "chat"; lobby: string; user: User; body: string; sent_at: string }
   | { type: "queue"; state: "idle" | "searching" }
   | ({ type: "challenge_received" } & IncomingChallenge)
-  | { type: "challenge_sent"; challenge_id: string; to: User; game: string; expires_at: string }
+  | ({ type: "challenge_sent" } & OutgoingChallenge)
   | { type: "challenge_resolved"; challenge_id: string; status: "accepted" | "declined" | "expired"; user: User }
   | { type: "game_lobby_list"; query: string; lobbies: GameLobbySummary[] }
   | ({ type: "game_lobby_snapshot" } & GameLobbyState)

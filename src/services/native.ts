@@ -11,7 +11,7 @@ import type {
   ReplayEntry,
   SetupKind,
 } from "../app-model";
-import type { ClientSettings, MatchFound } from "../types";
+import type { ClientSettings, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult } from "../types";
 
 export function loadClientState(): Promise<ClientState> {
   return invoke<ClientState>("load_client_state");
@@ -39,6 +39,27 @@ export function subscribeDolphinExit(
   onExit: (exit: DolphinExited) => void,
 ): Promise<() => void> {
   return listen<DolphinExited>("dolphin-exited", ({ payload }) => onExit(payload));
+}
+
+export function subscribePeerPingResult(
+  onResult: (result: PeerPingResult) => void,
+): Promise<() => void> {
+  return listen<PeerPingResult>("peer-ping-result", ({ payload }) => onResult(payload));
+}
+
+export function startPeerPing(challenge: IncomingChallenge | OutgoingChallenge): Promise<void> {
+  if (!challenge.ping_probe_id || !challenge.ping_probe_token || !challenge.ping_probe_secret ||
+      !challenge.ping_rendezvous_addr || !challenge.ping_player_id) {
+    return Promise.reject(new Error("Peer ping is unavailable for this challenge"));
+  }
+  return invoke("start_peer_ping", {
+    challengeId: challenge.challenge_id,
+    probeId: challenge.ping_probe_id,
+    playerId: challenge.ping_player_id,
+    token: challenge.ping_probe_token,
+    secret: challenge.ping_probe_secret,
+    rendezvousAddr: challenge.ping_rendezvous_addr,
+  });
 }
 
 export function launchDolphinMatch(

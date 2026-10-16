@@ -11,7 +11,7 @@ import {
   type QueueState,
   type ReplayEntry,
 } from "../app-model";
-import type { GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, User } from "../types";
+import type { GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, User } from "../types";
 import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar } from "./shared";
 
 export interface MainViewProps {
@@ -37,6 +37,7 @@ export interface MainViewProps {
   gameLobbyFilter: string;
   gameLobby: GameLobbyState | null;
   incomingChallenge: IncomingChallenge | null;
+  outgoingChallenge: OutgoingChallenge | null;
   playerMenu: PlayerMenu | null;
   challengeGame: GameId;
   replayFolders: string[];
@@ -76,20 +77,28 @@ export interface MainViewProps {
 }
 
 export function MainView(props: MainViewProps) {
+  const visibleChallenge = props.incomingChallenge ?? props.outgoingChallenge;
   return <main className="app-shell">
-    {props.incomingChallenge && <ChallengeBanner challenge={props.incomingChallenge} gameOptions={props.gameOptions} available={props.isGameAvailable(props.incomingChallenge.game)} onRespond={props.onRespondToChallenge} />}
+    {visibleChallenge && <ChallengeBanner challenge={visibleChallenge} incoming={Boolean(props.incomingChallenge)} gameOptions={props.gameOptions} available={props.isGameAvailable(visibleChallenge.game)} onRespond={props.onRespondToChallenge} />}
     <Sidebar {...props} />
     {props.activeView === "lobby" ? <PlayView {...props} /> : <ReplayView {...props} />}
     {props.playerMenu && <PlayerChallengeMenu menu={props.playerMenu} game={props.challengeGame} gameOptions={props.gameOptions} isGameAvailable={props.isGameAvailable} onGameChange={props.onChallengeGameChange} onChallenge={props.onChallengePlayer} />}
   </main>;
 }
 
-function ChallengeBanner({ challenge, gameOptions, available, onRespond }: { challenge: IncomingChallenge; gameOptions: ReadonlyArray<GameOption>; available: boolean; onRespond: (accept: boolean) => void }) {
-  return <div className="challenge-banner">
-    <UserAvatar user={challenge.from} className="challenge-avatar" />
-    <div><strong><CountryFlag code={challenge.from.country_code} />{challenge.from.display_name} challenged you</strong><span>{gameName(challenge.game, gameOptions)}</span></div>
-    <button className="challenge-decline" onClick={() => onRespond(false)}>Decline</button>
-    <button className="challenge-accept" disabled={!available} onClick={() => onRespond(true)}>Accept</button>
+function ChallengePing({ ping }: { ping?: PeerPingResult }) {
+  if (!ping || ping.state === "measuring") return <span className="challenge-ping">Ping <AnimatedDots /></span>;
+  if (ping.state === "unavailable" || ping.pingMs === undefined) return <span className="challenge-ping unavailable">Ping unavailable</span>;
+  return <span className="challenge-ping">{ping.pingMs} ms{ping.lossPercent ? ` · ${ping.lossPercent}% loss` : ""}</span>;
+}
+
+function ChallengeBanner({ challenge, incoming, gameOptions, available, onRespond }: { challenge: IncomingChallenge | OutgoingChallenge; incoming: boolean; gameOptions: ReadonlyArray<GameOption>; available: boolean; onRespond: (accept: boolean) => void }) {
+  const peer = "from" in challenge ? challenge.from : challenge.to;
+  return <div className={`challenge-banner${incoming ? "" : " outgoing"}`}>
+    <UserAvatar user={peer} className="challenge-avatar" />
+    <div><strong><CountryFlag code={peer.country_code} />{incoming ? `${peer.display_name} challenged you` : `Challenge sent to ${peer.display_name}`}</strong><span className="challenge-details">{gameName(challenge.game, gameOptions)}<ChallengePing ping={challenge.ping} /></span></div>
+    {incoming && <button className="challenge-decline" onClick={() => onRespond(false)}>Decline</button>}
+    {incoming && <button className="challenge-accept" disabled={!available} onClick={() => onRespond(true)}>Accept</button>}
     <div className="challenge-expiry" key={challenge.challenge_id} style={{ animationDuration: `${Math.max(0, Date.parse(challenge.expires_at) - Date.now())}ms` }} />
   </div>;
 }

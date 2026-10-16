@@ -1716,20 +1716,45 @@ select:focus,
   box-shadow: var(--shadow-overlay);
 }
 
+.challenge-banner.outgoing {
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+
+.challenge-banner > div {
+  min-width: 0;
+}
+
 .challenge-banner strong,
-.challenge-banner span {
+.challenge-details {
   display: block;
 }
 
-.challenge-banner span {
+.challenge-details {
   margin-top: var(--space-3xs);
   color: var(--color-muted);
   font-size: var(--text-xs);
 }
 
+.challenge-ping {
+  display: inline-flex;
+  align-items: baseline;
+  margin-left: var(--space-xs);
+  padding-left: var(--space-xs);
+  border-left: var(--rule-hair) solid var(--color-rule-2);
+  color: var(--color-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.challenge-ping.unavailable {
+  color: var(--color-muted);
+}
+
 .challenge-avatar {
+  flex: 0 0 40px;
   width: 40px;
   height: 40px;
+  aspect-ratio: 1;
+  overflow: hidden;
   display: grid;
   place-items: center;
   border: var(--rule-hair) solid var(--color-accent);

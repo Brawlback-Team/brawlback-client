@@ -23,6 +23,7 @@ const challenge: IncomingChallenge = {
   from: users[1],
   game: "project-plus",
   expires_at: new Date(Date.now() + 25_000).toISOString(),
+  ping: { challengeId: "preview", state: "complete", pingMs: 84, jitterMs: 4, lossPercent: 0 },
 };
 const setupFiles: SetupCallbacks = {
   selectFile: async () => null,
@@ -68,6 +69,7 @@ export function DesignGallery() {
     gameLobbyFilter: "",
     gameLobby: null,
     incomingChallenge: scenario === "challenge" ? challenge : null,
+    outgoingChallenge: null,
     playerMenu: null,
     challengeGame: "project-plus",
     replayFolders: ["Project+\\2026-10", "Brawl\\2026-09"],

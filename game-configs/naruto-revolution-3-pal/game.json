@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "game_id": "RNEPDA",
+  "revision": 0,
+  "frame_boundary": "vi_end_field",
+  "gecko_codes": "codes.ini",
+  "save": {
+    "type": "wii_data_bin",
+    "path": "save.bin"
+  }
+}

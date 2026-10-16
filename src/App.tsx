@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { authenticate, AuthenticationRequiredError, checkForClientUpdate, connectSocket, getProfile, updateProfile } from "./api";
-import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, ServerEvent, User } from "./types";
+import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
 import {
   defaultSettings,
   dolphinGameKey,
@@ -35,8 +35,10 @@ import {
   saveClientState,
   selectOtherGamesFolder,
   selectSetupFile,
+  startPeerPing,
   stopDolphinMatch,
   subscribeDolphinExit,
+  subscribePeerPingResult,
   subscribeDolphinStatus,
   subscribeFileDrop,
   validateSetupFile,
@@ -81,6 +83,7 @@ function App() {
   const [match, setMatch] = useState<MatchFound | null>(null);
   const [launchState, setLaunchState] = useState<LaunchState>("idle");
   const [incomingChallenge, setIncomingChallenge] = useState<IncomingChallenge | null>(null);
+  const [outgoingChallenge, setOutgoingChallenge] = useState<OutgoingChallenge | null>(null);
   const [playerMenu, setPlayerMenu] = useState<PlayerMenu | null>(null);
   const [activeView, setActiveView] = useState<ActiveView>("lobby");
   const [replays, setReplays] = useState<ReplayEntry[]>([]);
@@ -107,6 +110,7 @@ function App() {
   useEffect(() => {
     let stopExitListening: (() => void) | undefined;
     let stopStatusListening: (() => void) | undefined;
+    let stopPeerPingListening: (() => void) | undefined;
     void subscribeDolphinStatus((payload) => {
       if (!launchedMatchesRef.current.has(payload.matchId)) return;
       if (payload.state === "connecting") setLaunchState("connecting");
@@ -153,9 +157,18 @@ function App() {
     }).then((unlisten) => {
       stopExitListening = unlisten;
     }).catch((reason) => setError(`Could not monitor Dolphin: ${String(reason)}`));
+    void subscribePeerPingResult((result) => {
+      const applyResult = <T extends IncomingChallenge | OutgoingChallenge>(challenge: T | null): T | null =>
+        challenge?.challenge_id === result.challengeId ? { ...challenge, ping: result } : challenge;
+      setIncomingChallenge(applyResult);
+      setOutgoingChallenge(applyResult);
+    }).then((unlisten) => {
+      stopPeerPingListening = unlisten;
+    }).catch((reason) => setError(`Could not monitor peer ping: ${String(reason)}`));
     return () => {
       stopStatusListening?.();
       stopExitListening?.();
+      stopPeerPingListening?.();
     };
   }, []);
 
@@ -363,6 +376,30 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [incomingChallenge]);
 
+  useEffect(() => {
+    if (!outgoingChallenge) return;
+    const remaining = Math.max(0, Date.parse(outgoingChallenge.expires_at) - Date.now());
+    const timer = window.setTimeout(() => {
+      setOutgoingChallenge((current) => current?.challenge_id === outgoingChallenge.challenge_id ? null : current);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [outgoingChallenge]);
+
+  function measureChallengePing(challenge: IncomingChallenge | OutgoingChallenge): PeerPingResult {
+    const measuring: PeerPingResult = {
+      challengeId: challenge.challenge_id,
+      state: challenge.ping_probe_id ? "measuring" : "unavailable",
+    };
+    if (challenge.ping_probe_id) {
+      void startPeerPing(challenge).catch(() => {
+        const unavailable: PeerPingResult = { challengeId: challenge.challenge_id, state: "unavailable" };
+        setIncomingChallenge((current) => current?.challenge_id === challenge.challenge_id ? { ...current, ping: unavailable } : current);
+        setOutgoingChallenge((current) => current?.challenge_id === challenge.challenge_id ? { ...current, ping: unavailable } : current);
+      });
+    }
+    return measuring;
+  }
+
   function handleEvent(event: ServerEvent) {
     if (event.type === "hello") {
       setConnected(true);
@@ -460,15 +497,17 @@ function App() {
       return;
     }
     if (event.type === "challenge_received") {
-      setIncomingChallenge(event);
+      setIncomingChallenge({ ...event, ping: measureChallengePing(event) });
       return;
     }
     if (event.type === "challenge_sent") {
+      setOutgoingChallenge({ ...event, ping: measureChallengePing(event) });
       setChat((current) => [...current.slice(-199), { key: messageKey(), author: "System", body: `Challenge sent to ${event.to.display_name}`, system: true }]);
       return;
     }
     if (event.type === "challenge_resolved") {
       setIncomingChallenge((current) => current?.challenge_id === event.challenge_id ? null : current);
+      setOutgoingChallenge((current) => current?.challenge_id === event.challenge_id ? null : current);
       setChat((current) => [...current.slice(-199), { key: messageKey(), author: "System", body: `${event.user.display_name} ${event.status} the challenge`, system: true }]);
       return;
     }
@@ -806,6 +845,7 @@ function App() {
       gameLobbyFilter={gameLobbyFilter}
       gameLobby={gameLobby}
       incomingChallenge={incomingChallenge}
+      outgoingChallenge={outgoingChallenge}
       playerMenu={playerMenu}
       challengeGame={challengeGame}
       replayFolders={replayFolders}

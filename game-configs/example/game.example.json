@@ -3,6 +3,7 @@
   "game_id": "STKE08",
   "revision": 0,
   "frame_boundary": "vi_new_field",
+  "gecko_codes": "codes.ini",
   "sd_card": "sd.raw",
   "save": {
     "type": "wii_nand",

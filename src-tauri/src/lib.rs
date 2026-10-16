@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs::{self, OpenOptions},
     io::{Read, Write},
+    net::{SocketAddr, ToSocketAddrs, UdpSocket},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -13,6 +15,234 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager, State};
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PeerPingResult {
+    challenge_id: String,
+    state: String,
+    ping_ms: Option<u32>,
+    jitter_ms: Option<u32>,
+    loss_percent: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct PingManifestPlayer {
+    player_id: String,
+    endpoint: String,
+}
+
+#[derive(Deserialize)]
+struct PingManifest {
+    #[serde(rename = "type")]
+    message_type: String,
+    match_id: String,
+    players: Vec<PingManifestPlayer>,
+}
+
+#[derive(Deserialize)]
+struct PeerPingPacket {
+    #[serde(rename = "type")]
+    message_type: String,
+    probe_id: String,
+    secret: String,
+    nonce: u64,
+}
+
+fn unavailable_peer_ping(challenge_id: String) -> PeerPingResult {
+    PeerPingResult {
+        challenge_id,
+        state: "unavailable".into(),
+        ping_ms: None,
+        jitter_ms: None,
+        loss_percent: None,
+    }
+}
+
+fn run_peer_ping(
+    challenge_id: String,
+    probe_id: String,
+    player_id: String,
+    token: String,
+    secret: String,
+    rendezvous_addr: String,
+) -> PeerPingResult {
+    let unavailable = || unavailable_peer_ping(challenge_id.clone());
+    let Some(rendezvous) = rendezvous_addr
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut addresses| addresses.next())
+    else {
+        return unavailable();
+    };
+
+    let wildcard = if rendezvous.is_ipv6() {
+        "[::]:0"
+    } else {
+        "0.0.0.0:0"
+    };
+    let Ok(route_socket) = UdpSocket::bind(wildcard) else {
+        return unavailable();
+    };
+    if route_socket.connect(rendezvous).is_err() {
+        return unavailable();
+    }
+    let Ok(local_ip) = route_socket.local_addr().map(|address| address.ip()) else {
+        return unavailable();
+    };
+    let Ok(socket) = UdpSocket::bind(SocketAddr::new(local_ip, 0)) else {
+        return unavailable();
+    };
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(40)));
+    let Ok(local_endpoint) = socket.local_addr() else {
+        return unavailable();
+    };
+
+    let registration = serde_json::json!({
+        "type": "register",
+        "match_id": probe_id,
+        "player_id": player_id,
+        "token": token,
+        "local_endpoint": local_endpoint.to_string(),
+    })
+    .to_string();
+    let registration_deadline = Instant::now() + Duration::from_secs(4);
+    let mut next_registration = Instant::now();
+    let mut buffer = [0u8; 2048];
+    let peer_endpoint = loop {
+        let now = Instant::now();
+        if now >= registration_deadline {
+            return unavailable();
+        }
+        if now >= next_registration {
+            let _ = socket.send_to(registration.as_bytes(), rendezvous);
+            next_registration = now + Duration::from_millis(200);
+        }
+        let Ok((size, _)) = socket.recv_from(&mut buffer) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_slice::<PingManifest>(&buffer[..size]) else {
+            continue;
+        };
+        if manifest.message_type != "manifest" || manifest.match_id != probe_id {
+            continue;
+        }
+        let Some(endpoint) = manifest
+            .players
+            .into_iter()
+            .find(|candidate| candidate.player_id != player_id)
+            .and_then(|candidate| candidate.endpoint.parse::<SocketAddr>().ok())
+        else {
+            continue;
+        };
+        break endpoint;
+    };
+
+    let measurement_deadline = Instant::now() + Duration::from_millis(2200);
+    let mut next_probe = Instant::now();
+    let mut nonce = 0u64;
+    let mut sent = HashMap::new();
+    let mut samples = Vec::new();
+    while Instant::now() < measurement_deadline {
+        let now = Instant::now();
+        if nonce < 10 && now >= next_probe {
+            nonce += 1;
+            let payload = serde_json::json!({
+                "type": "ping",
+                "probe_id": probe_id,
+                "secret": secret,
+                "nonce": nonce,
+            })
+            .to_string();
+            if socket.send_to(payload.as_bytes(), peer_endpoint).is_ok() {
+                sent.insert(nonce, Instant::now());
+            }
+            next_probe = now + Duration::from_millis(120);
+        }
+
+        let Ok((size, source)) = socket.recv_from(&mut buffer) else {
+            continue;
+        };
+        let Ok(packet) = serde_json::from_slice::<PeerPingPacket>(&buffer[..size]) else {
+            continue;
+        };
+        if packet.probe_id != probe_id || packet.secret != secret {
+            continue;
+        }
+        if packet.message_type == "ping" {
+            let response = serde_json::json!({
+                "type": "pong",
+                "probe_id": probe_id,
+                "secret": secret,
+                "nonce": packet.nonce,
+            })
+            .to_string();
+            let _ = socket.send_to(response.as_bytes(), source);
+        } else if packet.message_type == "pong" {
+            if let Some(started) = sent.remove(&packet.nonce) {
+                samples.push((packet.nonce, started.elapsed().as_micros() as u64));
+            }
+        }
+    }
+
+    if samples.is_empty() {
+        return unavailable();
+    }
+    samples.sort_by_key(|sample| sample.0);
+    let mut sorted_rtts: Vec<u64> = samples.iter().map(|sample| sample.1).collect();
+    sorted_rtts.sort_unstable();
+    let median_us = sorted_rtts[sorted_rtts.len() / 2];
+    let jitter_us = if samples.len() > 1 {
+        samples
+            .windows(2)
+            .map(|pair| pair[1].1.abs_diff(pair[0].1))
+            .sum::<u64>()
+            / (samples.len() as u64 - 1)
+    } else {
+        0
+    };
+    let received = samples.len() as u32;
+    let sent_count = nonce.max(1) as u32;
+    PeerPingResult {
+        challenge_id,
+        state: "complete".into(),
+        ping_ms: Some(((median_us + 500) / 1000) as u32),
+        jitter_ms: Some(((jitter_us + 500) / 1000) as u32),
+        loss_percent: Some(((sent_count - received) * 100 + sent_count / 2) / sent_count),
+    }
+}
+
+#[tauri::command]
+fn start_peer_ping(
+    app: tauri::AppHandle,
+    challenge_id: String,
+    probe_id: String,
+    player_id: String,
+    token: String,
+    secret: String,
+    rendezvous_addr: String,
+) -> Result<(), String> {
+    if [&challenge_id, &probe_id, &player_id, &token, &secret]
+        .iter()
+        .any(|value| value.is_empty() || value.len() > 256)
+        || rendezvous_addr.is_empty()
+        || rendezvous_addr.len() > 512
+    {
+        return Err("Invalid peer-ping request".into());
+    }
+    thread::spawn(move || {
+        let result = run_peer_ping(
+            challenge_id,
+            probe_id,
+            player_id,
+            token,
+            secret,
+            rendezvous_addr,
+        );
+        let _ = app.emit("peer-ping-result", result);
+    });
+    Ok(())
+}
 
 #[derive(Clone)]
 struct ActiveDolphinProcess {
@@ -248,6 +478,10 @@ struct MatchTicket {
     remote_ram_match: bool,
     #[serde(default = "default_frame_boundary")]
     frame_boundary: u8,
+    #[serde(default)]
+    gecko_codes_path: String,
+    #[serde(default)]
+    wii_save_data_bin_path: String,
     #[serde(default)]
     disable_project_plus_music: bool,
     #[serde(default)]
@@ -647,11 +881,16 @@ impl GameConfigFrameBoundary {
     }
 }
 
+fn effective_frame_boundary(selected: u8, game_override: Option<u8>) -> u8 {
+    game_override.unwrap_or(selected)
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum GameConfigSaveType {
     GamecubeMemoryCard,
     WiiNand,
+    WiiDataBin,
 }
 
 #[derive(Debug, Deserialize)]
@@ -671,6 +910,8 @@ struct GameConfigManifest {
     #[serde(default)]
     frame_boundary: Option<GameConfigFrameBoundary>,
     #[serde(default)]
+    gecko_codes: Option<String>,
+    #[serde(default)]
     sd_card: Option<String>,
     #[serde(default)]
     save: Option<GameConfigSave>,
@@ -679,9 +920,30 @@ struct GameConfigManifest {
 #[derive(Debug)]
 struct ResolvedGameConfig {
     frame_boundary: Option<u8>,
+    gecko_codes_path: Option<PathBuf>,
     sd_card_path: Option<PathBuf>,
     gamecube_memory_card_path: Option<PathBuf>,
     wii_nand_path: Option<PathBuf>,
+    wii_save_data_bin_path: Option<PathBuf>,
+}
+
+fn game_data_nand_path(game_id: &str, revision: u16) -> Result<PathBuf, String> {
+    let encoded_id = game_id
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<String>();
+    let path = client_directory()?
+        .join("GameData")
+        .join(format!("{encoded_id}-r{revision}"))
+        .join("NAND");
+    fs::create_dir_all(&path).map_err(|error| {
+        format!(
+            "Could not create the isolated game NAND {}: {error}",
+            path.display()
+        )
+    })?;
+    Ok(path)
 }
 
 fn validate_game_config_identity(game_id: &str) -> Result<(), String> {
@@ -818,6 +1080,11 @@ fn resolve_game_config_from_root(
             .as_deref()
             .map(|path| resolve_game_config_asset(directory, path, "SD card image", false))
             .transpose()?;
+        let gecko_codes_path = manifest
+            .gecko_codes
+            .as_deref()
+            .map(|path| resolve_game_config_asset(directory, path, "Gecko code file", false))
+            .transpose()?;
         if let Some(path) = &sd_card_path {
             let valid_extension = path
                 .extension()
@@ -832,6 +1099,7 @@ fn resolve_game_config_from_root(
 
         let mut gamecube_memory_card_path = None;
         let mut wii_nand_path = None;
+        let mut wii_save_data_bin_path = None;
         if let Some(save) = manifest.save {
             match save.kind {
                 GameConfigSaveType::GamecubeMemoryCard => {
@@ -850,6 +1118,22 @@ fn resolve_game_config_from_root(
                         true,
                     )?);
                 }
+                GameConfigSaveType::WiiDataBin => {
+                    let path = resolve_game_config_asset(
+                        directory,
+                        &save.path,
+                        "Wii data.bin save",
+                        false,
+                    )?;
+                    if !path
+                        .extension()
+                        .and_then(|value| value.to_str())
+                        .is_some_and(|value| value.eq_ignore_ascii_case("bin"))
+                    {
+                        return Err("A game-config Wii data.bin save must be a .bin file".into());
+                    }
+                    wii_save_data_bin_path = Some(path);
+                }
             }
         }
 
@@ -857,9 +1141,11 @@ fn resolve_game_config_from_root(
             frame_boundary: manifest
                 .frame_boundary
                 .map(GameConfigFrameBoundary::as_ticket_value),
+            gecko_codes_path,
             sd_card_path,
             gamecube_memory_card_path,
             wii_nand_path,
+            wii_save_data_bin_path,
         });
     }
     Ok(resolved)
@@ -872,6 +1158,13 @@ fn resolve_game_config(game_id: &str, revision: u16) -> Result<Option<ResolvedGa
 #[cfg(test)]
 mod game_config_tests {
     use super::*;
+
+    #[test]
+    fn game_boundary_override_wins_over_debug_selection() {
+        assert_eq!(effective_frame_boundary(3, Some(1)), 1);
+        assert_eq!(effective_frame_boundary(1, Some(2)), 2);
+        assert_eq!(effective_frame_boundary(3, None), 3);
+    }
 
     fn test_root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
@@ -894,16 +1187,23 @@ mod game_config_tests {
                 "game_id": "TEST01",
                 "revision": 2,
                 "frame_boundary": "vi_end_field",
+                "gecko_codes": "codes.ini",
                 "sd_card": "sd.raw",
                 "save": { "type": "wii_nand", "path": "nand" }
             }"#,
         )
         .expect("write test manifest");
+        fs::write(
+            game.join("codes.ini"),
+            "[Gecko]\n$Test Code\n04000000 60000000\n",
+        )
+        .expect("write test Gecko codes");
 
         let config = resolve_game_config_from_root(&root, "TEST01", 2)
             .expect("resolve config")
             .expect("matching config");
         assert_eq!(config.frame_boundary, Some(2));
+        assert!(config.gecko_codes_path.is_some_and(|path| path.is_file()));
         assert!(config.sd_card_path.is_some_and(|path| path.is_file()));
         assert!(config.wii_nand_path.is_some_and(|path| path.is_dir()));
         assert!(config.gamecube_memory_card_path.is_none());
@@ -1333,9 +1633,12 @@ fn launch_dolphin(
         ticket.game_id = custom_game_id;
         ticket.game_revision = custom_game_revision;
         if let Some(config) = resolve_game_config(&ticket.game_id, ticket.game_revision)? {
-            if let Some(frame_boundary) = config.frame_boundary {
-                ticket.frame_boundary = frame_boundary;
-            }
+            ticket.frame_boundary =
+                effective_frame_boundary(ticket.frame_boundary, config.frame_boundary);
+            ticket.gecko_codes_path = config
+                .gecko_codes_path
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default();
             if let Some(path) = config.sd_card_path {
                 ticket.sd_card_path = path.to_string_lossy().into_owned();
             }
@@ -1347,11 +1650,21 @@ fn launch_dolphin(
                 wii_nand_path = path.to_string_lossy().into_owned();
                 gamecube_memory_card_path.clear();
             }
+            if let Some(path) = config.wii_save_data_bin_path {
+                ticket.wii_save_data_bin_path = path.to_string_lossy().into_owned();
+                wii_nand_path = game_data_nand_path(&ticket.game_id, ticket.game_revision)?
+                    .to_string_lossy()
+                    .into_owned();
+                gamecube_memory_card_path.clear();
+            }
         }
     } else {
         // Brawl and Project+ use the boundary already validated for their shared Wii execution
         // path. Other games default to End Field and can override it in their game config.
-        ticket.frame_boundary = GameConfigFrameBoundary::ViBeginField.as_ticket_value();
+        ticket.frame_boundary = effective_frame_boundary(
+            ticket.frame_boundary,
+            Some(GameConfigFrameBoundary::ViBeginField.as_ticket_value()),
+        );
         validate_brawl_iso(Path::new(&brawl_iso_path))?;
     }
     if ticket.game == "project-plus" {
@@ -1831,7 +2144,8 @@ pub fn run() {
             stop_dolphin,
             list_replays,
             launch_replay,
-            open_external_url
+            open_external_url,
+            start_peer_ping
         ])
         .run(tauri::generate_context!())
         .expect("error while running Brawlback client");
