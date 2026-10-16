@@ -1673,6 +1673,25 @@ fn launch_dolphin(
         );
         validate_brawl_iso(Path::new(&brawl_iso_path))?;
     }
+    if ticket.game == "brawl" {
+        let config = resolve_game_config("ID-vBrawl Netplay Launcher", 0)?
+            .ok_or_else(|| "The bundled vBrawl Netplay Launcher config is missing".to_string())?;
+        ticket.frame_boundary =
+            effective_frame_boundary(ticket.frame_boundary, config.frame_boundary);
+        ticket.gecko_codes_path = config
+            .gecko_codes_path
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        ticket.sd_card_path = config
+            .sd_card_path
+            .ok_or_else(|| "The bundled vBrawl SD card is missing".to_string())?
+            .to_string_lossy()
+            .into_owned();
+        if let Some(path) = config.wii_nand_path {
+            wii_nand_path = path.to_string_lossy().into_owned();
+            gamecube_memory_card_path.clear();
+        }
+    }
     if ticket.game == "project-plus" {
         validate_project_plus_sd_path(Path::new(&project_plus_sd_path))?;
     }

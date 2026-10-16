@@ -751,13 +751,20 @@ function App() {
   }, [dolphinGames]);
   const gameOptions = useMemo<ReadonlyArray<GameOption>>(() => {
     const knownBrawlIds = new Set(["RSBE01", "RSBP01", "RSBJ01", "RSBK01"]);
-    const brawlBanner = dolphinGames.find((game) => knownBrawlIds.has(game.gameId))?.bannerDataUrl;
+    const vbrawlGames = dolphinGames.filter((game) => game.gameId.startsWith("ID-vBrawl"));
+    const brawlBanner =
+      vbrawlGames.find((game) => game.gameId.includes("Netplay"))?.bannerDataUrl ??
+      dolphinGames.find((game) => knownBrawlIds.has(game.gameId))?.bannerDataUrl;
     const projectPlusGames = dolphinGames.filter((game) => game.gameId.startsWith("ID-Project+"));
     const projectPlusBanner =
       projectPlusGames.find((game) => game.gameId.includes("Netplay"))?.bannerDataUrl ??
       projectPlusGames[0]?.bannerDataUrl;
     const custom = [...customGameMap.entries()]
-      .filter(([, game]) => game.revision <= 255 && !knownBrawlIds.has(game.gameId) && !game.gameId.startsWith("ID-Project+"))
+      .filter(([, game]) =>
+        game.revision <= 255 &&
+        !knownBrawlIds.has(game.gameId) &&
+        !game.gameId.startsWith("ID-Project+") &&
+        !game.gameId.startsWith("ID-vBrawl"))
       .map(([id, game]) => ({
         id,
         name: `${game.name} · ${game.gameId} · ${game.regionName || "Unknown region"} · Rev ${game.revision}`,
