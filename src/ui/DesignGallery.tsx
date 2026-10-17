@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { defaultSettings, games, type ActiveView, type AuthMode } from "../app-model";
 import type { GameLobbySummary, IncomingChallenge, User } from "../types";
-import { AuthView } from "./AuthView";
+import { AuthView, LoadingView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
 import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SetupCallbacks } from "./overlays";
 
-type Scenario = "play" | "replays" | "settings" | "setup-iso" | "setup-sd" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
+type Scenario = "play" | "replays" | "settings" | "setup-iso" | "setup-sd" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register" | "loading";
 
 const self: User = { id: "designer", username: "designer", display_name: "Designer Preview", email: "designer@example.com", country_code: "JP" };
 const users: User[] = [
@@ -124,8 +124,9 @@ export function DesignGallery() {
     {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyMode: submission.latencyMode, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
     {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
     {scenario === "update" && <UpdateDialog update={{ version: "0.2.0", downloadUrl: "https://example.invalid/client.zip", sha256: "preview", size: 1, publishedAt: new Date().toISOString() }} opening={false} onDownload={() => undefined} />}
+    {scenario === "loading" && <LoadingView />}
     <label className="design-gallery-picker">Preview<select value={scenario} onChange={(event) => choose(event.target.value as Scenario)}>
-      <option value="play">Play</option><option value="replays">Replays</option><option value="settings">Settings</option><option value="setup-iso">Setup: ISO</option><option value="setup-sd">Setup: SD</option><option value="create-lobby">Create lobby</option><option value="password-lobby">Private lobby</option><option value="challenge">Incoming challenge</option><option value="update">Client update</option><option value="sign-in">Sign in</option><option value="register">Register</option>
+      <option value="play">Play</option><option value="replays">Replays</option><option value="settings">Settings</option><option value="setup-iso">Setup: ISO</option><option value="setup-sd">Setup: SD</option><option value="create-lobby">Create lobby</option><option value="password-lobby">Private lobby</option><option value="challenge">Incoming challenge</option><option value="update">Client update</option><option value="sign-in">Sign in</option><option value="register">Register</option><option value="loading">Loading / Transition</option>
     </select></label>
   </>;
 }

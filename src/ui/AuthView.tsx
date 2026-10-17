@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import brawlbackLogo from "../assets/brawlback-logomark.svg";
+import brawlbackLogoAnimated from "../assets/brawlback-logomark-animated.svg";
 import brawlbackFullLogo from "../assets/brawlback-full-logo.svg";
 import type { AuthMode, AuthSubmission } from "../app-model";
 import { AnimatedDots } from "./shared";
@@ -10,7 +10,7 @@ export function LoadingView() {
 
 export function LoginTransition({ fading }: { fading: boolean }) {
   return <div className={`login-transition${fading ? " fading" : ""}`} role="status" aria-label="Loading" aria-live="polite">
-    <div className="login-transition-logo"><img src={brawlbackLogo} alt="" /></div>
+    <div className="login-transition-logo"><img src={brawlbackLogoAnimated} alt="Connecting..." /></div>
   </div>;
 }
 

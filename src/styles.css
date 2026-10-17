@@ -446,9 +446,7 @@ select:focus,
 .login-transition-logo {
   width: 88px;
   height: 88px;
-  animation:
-    login-logo-enter var(--dur-hover) var(--ease-out),
-    login-logo-hover 1.2s var(--ease-sine) -300ms infinite;
+  animation: login-logo-enter var(--dur-hover) var(--ease-out);
 }
 
 .login-transition-logo img {
@@ -456,16 +454,6 @@ select:focus,
   height: 100%;
   display: block;
   object-fit: contain;
-}
-
-@keyframes login-logo-hover {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(calc(var(--space-2xs) * -1));
-  }
 }
 
 @keyframes login-logo-enter {

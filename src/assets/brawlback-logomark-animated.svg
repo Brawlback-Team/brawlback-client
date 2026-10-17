@@ -1,0 +1,63 @@
+<svg id="brawlback-animated-logo" xmlns="http://www.w3.org/2000/svg" width="662.04" height="624.51" viewBox="0 0 662.04 624.51">
+  <defs>
+    <style>
+      .hex-core {
+        fill: #4eeeb7;
+      }
+
+      .wifi-band {
+        fill: #4eeeb7;
+        opacity: 0;
+      }
+
+      .band-inner {
+        animation: wifi-connect-inner 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+      }
+
+      .band-outer {
+        animation: wifi-connect-outer 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+      }
+
+      @keyframes wifi-connect-inner {
+        0%, 16% {
+          opacity: 0;
+        }
+        28%, 74% {
+          opacity: 1;
+        }
+        88%, 100% {
+          opacity: 0;
+        }
+      }
+
+      @keyframes wifi-connect-outer {
+        0%, 40% {
+          opacity: 0;
+        }
+        52%, 74% {
+          opacity: 1;
+        }
+        88%, 100% {
+          opacity: 0;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .wifi-band {
+          animation: none;
+          opacity: 1;
+        }
+      }
+    </style>
+  </defs>
+
+  <!-- Hexagon Core -->
+  <path class="hex-core" d="M205.68,269.48l101.79,58.77v117.54l-101.79,58.77-101.79-58.77v-117.54l101.79-58.77M205.68,149.51L0,268.26v237.5l205.68,118.75,205.68-118.75v-237.5l-205.68-118.75h0Z"/>
+
+  <!-- Inner Wifi Band -->
+  <polygon class="wifi-band band-inner" points="540.07 191.66 540.07 191.64 540.05 191.65 333.68 72.5 332.79 192.19 436.07 251.82 436.07 370.72 540.07 429.73 540.07 191.66 540.07 191.66 540.07 191.66"/>
+
+  <!-- Outer Wifi Band -->
+  <polygon class="wifi-band band-outer" points="662.04 119.16 662.04 119.14 662.02 119.15 455.65 0 454.76 119.69 558.04 179.32 558.04 298.22 662.04 357.23 662.04 119.16 662.04 119.16 662.04 119.16"/>
+</svg>
+
