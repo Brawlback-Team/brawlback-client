@@ -5,6 +5,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   ClientState,
+  ClientUpdateProgress,
   DolphinExited,
   DolphinGame,
   DolphinStatus,
@@ -23,6 +24,20 @@ export function currentClientVersion(): Promise<string> {
 
 export function openExternalUrl(url: string): Promise<void> {
   return invoke("open_external_url", { url });
+}
+
+export function subscribeClientUpdateProgress(
+  onProgress: (progress: ClientUpdateProgress) => void,
+): Promise<() => void> {
+  return listen<ClientUpdateProgress>("client-update-progress", ({ payload }) => onProgress(payload));
+}
+
+export function downloadClientUpdate(downloadUrl: string, sha256: string, size: number): Promise<void> {
+  return invoke("download_client_update", { downloadUrl, sha256, size });
+}
+
+export function installClientUpdate(): Promise<void> {
+  return invoke("install_client_update");
 }
 
 export function saveClientState(state: ClientState): Promise<void> {
@@ -71,7 +86,6 @@ export function launchDolphinMatch(
 ): Promise<void> {
   const launchTicket = {
     ...ticket,
-    input_delay_mode: "safe",
     frame_boundary: settings.frameBoundary,
     ...(settings.latencyOverrideEnabled
       ? {
@@ -98,6 +112,7 @@ export function launchDolphinMatch(
     customGamePath: customGame?.path ?? "",
     customGameId: customGame?.gameId ?? "",
     customGameRevision: customGame?.revision ?? 0,
+    customGamePlatform: customGame?.platform ?? 2,
     ticket: launchTicket,
   });
 }

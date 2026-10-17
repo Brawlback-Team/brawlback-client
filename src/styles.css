@@ -2096,6 +2096,52 @@ select:focus,
   min-height: 44px;
 }
 
+.update-download {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.update-download > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  color: var(--color-ink-2);
+  font-size: var(--text-sm);
+}
+
+.update-download strong {
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-download progress {
+  width: 100%;
+  height: 8px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-4);
+}
+
+.update-download progress::-webkit-progress-bar {
+  background: var(--color-paper-4);
+}
+
+.update-download progress::-webkit-progress-value {
+  background: var(--color-accent);
+}
+
+.update-download progress::-moz-progress-bar {
+  background: var(--color-accent);
+}
+
+.update-installing {
+  color: var(--color-ink-2);
+  font-size: var(--text-sm);
+}
+
 @keyframes update-backdrop-in {
   from { opacity: 0; }
 }
@@ -2516,6 +2562,56 @@ select:focus,
   width: 100%;
 }
 
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V4 */
+.controller-tag-settings {
+  display: grid;
+}
+
+.controller-tag-editor {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+
+.controller-tag-name {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(148px, 180px);
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--color-ink-2);
+  font-weight: 650;
+}
+
+.controller-tag-name input {
+  width: 100%;
+  min-height: 40px;
+}
+
+.controller-mapping-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-lg);
+}
+
+.controller-mapping-row {
+  min-width: 0;
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(104px, 132px);
+  align-items: center;
+  gap: var(--space-xs);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.controller-mapping-row select {
+  width: 100%;
+  min-height: 36px;
+}
+
 .settings-action {
   grid-template-columns: 28px minmax(0, 1fr) 20px;
 }
@@ -2589,6 +2685,7 @@ select:focus,
   height: 1px;
   opacity: 0;
   pointer-events: none;
+  outline: none;
 }
 
 .settings-toggle-track {
@@ -2619,7 +2716,7 @@ select:focus,
   background: var(--color-accent);
 }
 
-.settings-toggle:focus-within {
+.settings-toggle input:focus-visible + .settings-toggle-track {
   outline: var(--rule-fine) solid var(--color-focus);
   outline-offset: 2px;
 }
@@ -2703,6 +2800,15 @@ select:focus,
 
   .settings-profile-fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .controller-mapping-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .controller-tag-name,
+  .controller-mapping-row {
+    grid-template-columns: minmax(0, 1fr) minmax(112px, 144px);
   }
 }
 

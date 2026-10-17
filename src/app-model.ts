@@ -1,4 +1,4 @@
-import type { AspectRatio, ClientSettings, FrameBoundary, LatencyMode, User, VideoBackend } from "./types";
+import type { AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, FrameBoundary, LatencyMode, User, VideoBackend } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -11,6 +11,11 @@ export interface ClientUpdate {
   size: number;
   publishedAt: string;
 }
+export interface ClientUpdateProgress {
+  downloaded: number;
+  total: number;
+}
+export type ClientUpdatePhase = "prompt" | "downloading" | "installing";
 export type QueueState = "idle" | "searching" | "matched";
 export type LaunchState = "idle" | "launching" | "connecting" | "started" | "failed";
 export type SetupKind = "brawl" | "project-plus";
@@ -104,6 +109,96 @@ export interface CreateLobbySubmission {
 
 export const SAFE_LATENCY_MODE: LatencyMode = "safe";
 
+export const defaultControllerTagProfile: BrawlControllerTagProfile = {
+  enabled: false,
+  tag: "",
+  rumble: true,
+  l: 3,
+  r: 3,
+  z: 4,
+  tauntUp: 10,
+  tauntSide: 11,
+  tauntDown: 12,
+  a: 0,
+  b: 1,
+  cStick: 5,
+  y: 2,
+  x: 2,
+  tapJump: true,
+};
+
+const BRAWL_BUTTON_ACTIONS = new Set([0, 1, 2, 3, 4, 10, 11, 12, 14]);
+const BRAWL_C_STICK_ACTIONS = new Set([0, 1, 2, 3, 4, 5, 10, 11, 12, 14]);
+
+export function normalizeControllerTagProfile(profile?: Partial<BrawlControllerTagProfile>): BrawlControllerTagProfile {
+  const merged = { ...defaultControllerTagProfile, ...(profile ?? {}) };
+  const button = (value: number, fallback: BrawlControllerAction) =>
+    (BRAWL_BUTTON_ACTIONS.has(value) ? value : fallback) as BrawlControllerAction;
+  // Older clients exposed 0x09 as C-stick Taunt. Project+'s stored value is 0x0A.
+  const storedCStick = Number(merged.cStick);
+  const legacyCStick = storedCStick === 9 ? 10 : storedCStick;
+  const cStick = (BRAWL_C_STICK_ACTIONS.has(legacyCStick) ? legacyCStick : defaultControllerTagProfile.cStick) as BrawlControllerAction;
+
+  return {
+    enabled: Boolean(merged.enabled),
+    tag: normalizeBrawlTag(merged.tag),
+    rumble: Boolean(merged.rumble),
+    l: button(merged.l, defaultControllerTagProfile.l),
+    r: button(merged.r, defaultControllerTagProfile.r),
+    z: button(merged.z, defaultControllerTagProfile.z),
+    tauntUp: button(merged.tauntUp, defaultControllerTagProfile.tauntUp),
+    tauntSide: button(merged.tauntSide, defaultControllerTagProfile.tauntSide),
+    tauntDown: button(merged.tauntDown, defaultControllerTagProfile.tauntDown),
+    a: button(merged.a, defaultControllerTagProfile.a),
+    b: button(merged.b, defaultControllerTagProfile.b),
+    cStick,
+    y: button(merged.y, defaultControllerTagProfile.y),
+    x: button(merged.x, defaultControllerTagProfile.x),
+    tapJump: Boolean(merged.tapJump),
+  };
+}
+
+const BRAWL_DEFAULT_LAYOUT: number[] = [
+  0x03, 0x03, 0x04, 0x0a, 0x0b, 0x0c, 0x00, 0x01, 0x05, 0x02, 0x02, 0x80,
+  0x01, 0x00, 0x05, 0x09, 0x03, 0x04, 0x02, 0x04, 0x0a, 0x0c, 0x0b, 0x00,
+  0x01, 0x04, 0x03, 0x02, 0x02, 0x04, 0x03, 0x40, 0x03, 0x03, 0x04, 0x04,
+  0x0a, 0x0b, 0x0c, 0x00, 0x01, 0x05, 0x02, 0x02, 0x80,
+];
+
+export function normalizeBrawlTag(value: string): string {
+  return value.replace(/[^A-Za-z0-9.!?-]/g, "").slice(0, 5);
+}
+
+export function controllerTagSessionFields(settings: ClientSettings, game: string): { controller_tag: string; controller_profile: string } {
+  const profile = settings.controllerTagProfile;
+  if (!profile.enabled || (game !== "brawl" && game !== "project-plus")) {
+    return { controller_tag: "", controller_profile: "" };
+  }
+
+  const tag = normalizeBrawlTag(profile.tag);
+  if (!tag) return { controller_tag: "", controller_profile: "" };
+
+  const layout = [...BRAWL_DEFAULT_LAYOUT];
+  layout[0] = profile.l;
+  layout[1] = profile.r;
+  layout[2] = profile.z;
+  layout[3] = profile.tauntUp;
+  layout[4] = profile.tauntSide;
+  layout[5] = profile.tauntDown;
+  layout[6] = profile.a;
+  layout[7] = profile.b;
+  layout[8] = profile.cStick;
+  layout[9] = profile.y;
+  layout[10] = profile.x;
+  // Project+ uses bits 4-6 to mark the tag's controller mappings as complete.
+  layout[11] = 0x70 | (profile.tapJump ? 0x80 : 0x00);
+  const bytes = [profile.rumble ? 1 : 0, ...layout];
+  return {
+    controller_tag: tag,
+    controller_profile: bytes.map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+  };
+}
+
 export const defaultSettings: ClientSettings = {
   serverUrl: "ws://15.204.91.26",
   settingsDefaultsVersion: 3,
@@ -118,6 +213,8 @@ export const defaultSettings: ClientSettings = {
   aspectRatio: 5,
   videoBackend: "D3D",
   internalResolution: 1,
+  controllerType: "gamecube",
+  controllerTagProfile: defaultControllerTagProfile,
   latencyMode: SAFE_LATENCY_MODE,
   latencyOverrideEnabled: false,
   latencyOverrideDelay: 1,

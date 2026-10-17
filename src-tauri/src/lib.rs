@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{Read, Write},
     net::{SocketAddr, ToSocketAddrs, UdpSocket},
     path::{Path, PathBuf},
@@ -254,6 +254,33 @@ struct ActiveDolphinProcess {
 #[derive(Default)]
 struct DolphinProcessState(Mutex<Option<ActiveDolphinProcess>>);
 
+#[derive(Clone)]
+struct PreparedClientUpdate {
+    archive_path: PathBuf,
+    work_directory: PathBuf,
+}
+
+#[derive(Default)]
+struct ClientUpdateState(Mutex<Option<PreparedClientUpdate>>);
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientUpdateProgress {
+    downloaded: u64,
+    total: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientUpdaterConfig {
+    parent_pid: u32,
+    install_directory: String,
+    archive_path: String,
+    work_directory: String,
+    executable_name: String,
+    transaction_id: String,
+}
+
 const STOP_NONE: u8 = 0;
 const STOP_LEAVE: u8 = 1;
 const STOP_RETRY: u8 = 2;
@@ -294,6 +321,381 @@ fn open_external_url(url: String) -> Result<(), String> {
     result
         .map(|_| ())
         .map_err(|error| format!("Could not open the download link: {error}"))
+}
+
+#[tauri::command]
+async fn download_client_update(
+    app: tauri::AppHandle,
+    update_state: State<'_, ClientUpdateState>,
+    download_url: String,
+    sha256: String,
+    size: u64,
+) -> Result<(), String> {
+    const MAX_UPDATE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
+    if size == 0 || size > MAX_UPDATE_SIZE {
+        return Err("The update has an invalid size".into());
+    }
+
+    let expected_hash = sha256.trim().to_ascii_lowercase();
+    if expected_hash.len() != 64 || !expected_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("The update has an invalid SHA-256 value".into());
+    }
+
+    let parsed_url = reqwest::Url::parse(download_url.trim())
+        .map_err(|error| format!("The update URL is invalid: {error}"))?;
+    if !matches!(parsed_url.scheme(), "http" | "https") {
+        return Err("The update URL must use HTTP or HTTPS".into());
+    }
+
+    if let Some(previous) = update_state
+        .0
+        .lock()
+        .map_err(|_| "The update state is unavailable".to_string())?
+        .take()
+    {
+        let _ = fs::remove_dir_all(previous.work_directory);
+    }
+
+    let transaction_id = format!(
+        "{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis())
+    );
+    let work_directory = std::env::temp_dir().join(format!("brawlback-update-{transaction_id}"));
+    let archive_path = work_directory.join("update.zip");
+    let partial_path = work_directory.join("update.zip.part");
+    fs::create_dir_all(&work_directory)
+        .map_err(|error| format!("Could not prepare the update directory: {error}"))?;
+
+    let app_for_download = app.clone();
+    let work_for_download = work_directory.clone();
+    let archive_for_download = archive_path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let download_result = (|| {
+            let client = reqwest::blocking::Client::builder()
+                .connect_timeout(Duration::from_secs(15))
+                .timeout(Duration::from_secs(15 * 60))
+                .build()
+                .map_err(|error| format!("Could not initialize the update download: {error}"))?;
+            let mut response = client
+                .get(parsed_url)
+                .send()
+                .and_then(reqwest::blocking::Response::error_for_status)
+                .map_err(|error| format!("Could not download the update: {error}"))?;
+            if let Some(content_length) = response.content_length() {
+                if content_length != size {
+                    return Err(format!(
+                        "The update server returned {content_length} bytes, but the manifest expects {size}"
+                    ));
+                }
+            }
+
+            let mut output = File::create(&partial_path)
+                .map_err(|error| format!("Could not create the update file: {error}"))?;
+            let mut hasher = Sha256::new();
+            let mut downloaded = 0u64;
+            let mut buffer = [0u8; 64 * 1024];
+            let mut last_progress = Instant::now() - Duration::from_secs(1);
+            loop {
+                let read = response
+                    .read(&mut buffer)
+                    .map_err(|error| format!("The update download was interrupted: {error}"))?;
+                if read == 0 {
+                    break;
+                }
+                downloaded = downloaded.saturating_add(read as u64);
+                if downloaded > size {
+                    return Err("The downloaded update is larger than the manifest declares".into());
+                }
+                output
+                    .write_all(&buffer[..read])
+                    .map_err(|error| format!("Could not save the update: {error}"))?;
+                hasher.update(&buffer[..read]);
+                if last_progress.elapsed() >= Duration::from_millis(50) || downloaded == size {
+                    let _ = app_for_download.emit(
+                        "client-update-progress",
+                        ClientUpdateProgress {
+                            downloaded,
+                            total: size,
+                        },
+                    );
+                    last_progress = Instant::now();
+                }
+            }
+            output
+                .sync_all()
+                .map_err(|error| format!("Could not finish saving the update: {error}"))?;
+            if downloaded != size {
+                return Err(format!(
+                    "The update download is incomplete ({downloaded} of {size} bytes)"
+                ));
+            }
+            let actual_hash = format!("{:x}", hasher.finalize());
+            if actual_hash != expected_hash {
+                return Err("The update failed its SHA-256 verification".into());
+            }
+            fs::rename(&partial_path, &archive_for_download)
+                .map_err(|error| format!("Could not finalize the update download: {error}"))?;
+            Ok(())
+        })();
+        if download_result.is_err() {
+            let _ = fs::remove_dir_all(&work_for_download);
+        }
+        download_result
+    })
+    .await
+    .map_err(|error| format!("The update download task failed: {error}"))?;
+    result?;
+
+    *update_state
+        .0
+        .lock()
+        .map_err(|_| "The update state is unavailable".to_string())? = Some(PreparedClientUpdate {
+        archive_path,
+        work_directory,
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+const WINDOWS_CLIENT_UPDATER: &str = r#"
+param([switch]$Elevated)
+$ErrorActionPreference = 'Stop'
+$configPath = Join-Path $PSScriptRoot 'update.json'
+$config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+$install = [System.IO.Path]::GetFullPath([string]$config.installDirectory)
+$work = [System.IO.Path]::GetFullPath([string]$config.workDirectory)
+$archive = [System.IO.Path]::GetFullPath([string]$config.archivePath)
+$executableName = [string]$config.executableName
+$transaction = [string]$config.transactionId
+$targetExecutable = Join-Path $install $executableName
+$backup = Join-Path $install ('.brawlback-update-backup-' + $transaction)
+$preservedUser = Join-Path $install ('.brawlback-update-user-' + $transaction)
+$expanded = Join-Path $work 'expanded'
+$errorFile = Join-Path $install '.brawlback-update-error.txt'
+$handedOff = $false
+
+function Test-InstallWriteAccess {
+  $probe = Join-Path $install ('.brawlback-update-probe-' + $PID)
+  try {
+    [System.IO.File]::WriteAllText($probe, 'probe')
+    Remove-Item -LiteralPath $probe -Force
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Start-InstalledClient {
+  if (Test-Path -LiteralPath $targetExecutable -PathType Leaf) {
+    Start-Process -FilePath $targetExecutable -WorkingDirectory $install
+  }
+}
+
+function Remove-UpdateFiles {
+  Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $expanded -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+try {
+  if (-not $Elevated -and -not (Test-InstallWriteAccess)) {
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Elevated'
+    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $arguments
+    $handedOff = $true
+    exit 0
+  }
+
+  Wait-Process -Id ([int]$config.parentPid) -Timeout 30 -ErrorAction SilentlyContinue
+
+  Get-CimInstance Win32_Process -Filter "Name = 'Dolphin.exe'" -ErrorAction SilentlyContinue |
+    Where-Object {
+      $_.ExecutablePath -and
+      [System.IO.Path]::GetFullPath($_.ExecutablePath).StartsWith($install + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)
+    } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
+  if ((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath $preservedUser)) {
+    throw 'A previous update transaction is still present in the installation directory'
+  }
+
+  Expand-Archive -LiteralPath $archive -DestinationPath $expanded -Force
+  $payload = Join-Path $expanded 'Brawlback Client'
+  if (-not (Test-Path -LiteralPath $payload -PathType Container)) {
+    $payload = $expanded
+  }
+  $payloadExecutable = Join-Path $payload 'Brawlback Client.exe'
+  if (-not (Test-Path -LiteralPath $payloadExecutable -PathType Leaf) -or
+      -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\Dolphin.exe') -PathType Leaf) -or
+      -not (Test-Path -LiteralPath (Join-Path $payload 'GameConfigs') -PathType Container)) {
+    throw 'The downloaded archive does not contain a complete Brawlback release'
+  }
+
+  New-Item -ItemType Directory -Path $backup | Out-Null
+  $currentDolphin = Join-Path $install 'Dolphin'
+  $currentGameConfigs = Join-Path $install 'GameConfigs'
+  $currentUser = Join-Path $currentDolphin 'user'
+  try {
+    if (Test-Path -LiteralPath $currentUser -PathType Container) {
+      Move-Item -LiteralPath $currentUser -Destination $preservedUser
+    }
+    if (Test-Path -LiteralPath $targetExecutable -PathType Leaf) {
+      Move-Item -LiteralPath $targetExecutable -Destination (Join-Path $backup $executableName)
+    }
+    if (Test-Path -LiteralPath $currentDolphin) {
+      Move-Item -LiteralPath $currentDolphin -Destination (Join-Path $backup 'Dolphin')
+    }
+    if (Test-Path -LiteralPath $currentGameConfigs) {
+      Move-Item -LiteralPath $currentGameConfigs -Destination (Join-Path $backup 'GameConfigs')
+    }
+
+    Move-Item -LiteralPath (Join-Path $payload 'Dolphin') -Destination $currentDolphin
+    Move-Item -LiteralPath (Join-Path $payload 'GameConfigs') -Destination $currentGameConfigs
+    Move-Item -LiteralPath $payloadExecutable -Destination $targetExecutable
+    if (Test-Path -LiteralPath $preservedUser -PathType Container) {
+      $packagedUser = Join-Path $currentDolphin 'user'
+      Remove-Item -LiteralPath $packagedUser -Recurse -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath $preservedUser -Destination $packagedUser
+    }
+  } catch {
+    if (Test-Path -LiteralPath (Join-Path $backup 'Dolphin')) {
+      Remove-Item -LiteralPath $currentDolphin -Recurse -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath (Join-Path $backup 'Dolphin') -Destination $currentDolphin
+    }
+    if (Test-Path -LiteralPath $preservedUser -PathType Container) {
+      New-Item -ItemType Directory -Path $currentDolphin -Force | Out-Null
+      Remove-Item -LiteralPath (Join-Path $currentDolphin 'user') -Recurse -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath $preservedUser -Destination (Join-Path $currentDolphin 'user')
+    }
+    if (Test-Path -LiteralPath (Join-Path $backup 'GameConfigs')) {
+      Remove-Item -LiteralPath $currentGameConfigs -Recurse -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath (Join-Path $backup 'GameConfigs') -Destination $currentGameConfigs
+    }
+    if (Test-Path -LiteralPath (Join-Path $backup $executableName)) {
+      Remove-Item -LiteralPath $targetExecutable -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath (Join-Path $backup $executableName) -Destination $targetExecutable
+    }
+    throw
+  }
+
+  Remove-Item -LiteralPath $backup -Recurse -Force
+  Remove-Item -LiteralPath $errorFile -Force -ErrorAction SilentlyContinue
+  Remove-UpdateFiles
+  Start-InstalledClient
+} catch {
+  try { [System.IO.File]::WriteAllText($errorFile, $_.Exception.ToString()) } catch {}
+  Remove-UpdateFiles
+  Start-InstalledClient
+} finally {
+  if (-not $handedOff) {
+    Remove-Item -LiteralPath $configPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+"#;
+
+#[tauri::command]
+fn install_client_update(
+    app: tauri::AppHandle,
+    update_state: State<'_, ClientUpdateState>,
+    process_state: State<'_, DolphinProcessState>,
+) -> Result<(), String> {
+    let prepared = update_state
+        .0
+        .lock()
+        .map_err(|_| "The update state is unavailable".to_string())?
+        .take()
+        .ok_or_else(|| "The update has not been downloaded".to_string())?;
+
+    if let Some(active) = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?
+        .as_ref()
+        .cloned()
+    {
+        active.stop_request.store(STOP_LEAVE, Ordering::Release);
+        for _ in 0..160 {
+            let stopped = process_state
+                .0
+                .lock()
+                .map_err(|_| "Dolphin process state is unavailable".to_string())?
+                .is_none();
+            if stopped {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = fs::remove_dir_all(prepared.work_directory);
+        return Err("Automatic ZIP updates are currently available only on Windows".into());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let executable = std::env::current_exe()
+            .map_err(|error| format!("Could not locate the running client: {error}"))?;
+        let install_directory = executable
+            .parent()
+            .ok_or_else(|| "Could not locate the client installation directory".to_string())?;
+        let executable_name = executable
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| "The client executable name is invalid".to_string())?;
+        let transaction_id = prepared
+            .work_directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("brawlback-update")
+            .trim_start_matches("brawlback-update-")
+            .to_string();
+        let updater_path = prepared.work_directory.join("install-update.ps1");
+        let config_path = prepared.work_directory.join("update.json");
+        fs::write(&updater_path, WINDOWS_CLIENT_UPDATER)
+            .map_err(|error| format!("Could not create the update helper: {error}"))?;
+        let config = ClientUpdaterConfig {
+            parent_pid: std::process::id(),
+            install_directory: install_directory.to_string_lossy().into_owned(),
+            archive_path: prepared.archive_path.to_string_lossy().into_owned(),
+            work_directory: prepared.work_directory.to_string_lossy().into_owned(),
+            executable_name: executable_name.to_string(),
+            transaction_id,
+        };
+        fs::write(
+            &config_path,
+            serde_json::to_vec(&config)
+                .map_err(|error| format!("Could not serialize the update instructions: {error}"))?,
+        )
+        .map_err(|error| format!("Could not save the update instructions: {error}"))?;
+
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                updater_path
+                    .to_str()
+                    .ok_or_else(|| "The update helper path is invalid".to_string())?,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|error| format!("Could not start the update helper: {error}"))?;
+
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            app.exit(0);
+        });
+        Ok(())
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -361,6 +763,10 @@ struct ClientSettings {
     #[serde(default = "default_internal_resolution")]
     internal_resolution: u8,
     #[serde(default)]
+    controller_type: ControllerType,
+    #[serde(default)]
+    controller_tag_profile: ControllerTagProfile,
+    #[serde(default)]
     latency_mode: LatencyMode,
     #[serde(default)]
     latency_override_enabled: bool,
@@ -414,6 +820,10 @@ fn default_internal_resolution() -> u8 {
     1
 }
 
+fn default_rumble() -> bool {
+    true
+}
+
 const CLIENT_SETTINGS_DEFAULTS_VERSION: u8 = 3;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -423,6 +833,57 @@ enum LatencyMode {
     Safe,
     Normal,
     Aggressive,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ControllerType {
+    #[default]
+    Gamecube,
+    Wiimote,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ControllerTagProfile {
+    enabled: bool,
+    tag: String,
+    #[serde(default = "default_rumble")]
+    rumble: bool,
+    l: u8,
+    r: u8,
+    z: u8,
+    taunt_up: u8,
+    taunt_side: u8,
+    taunt_down: u8,
+    a: u8,
+    b: u8,
+    c_stick: u8,
+    y: u8,
+    x: u8,
+    tap_jump: bool,
+}
+
+impl Default for ControllerTagProfile {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            tag: String::new(),
+            rumble: default_rumble(),
+            l: 3,
+            r: 3,
+            z: 4,
+            taunt_up: 10,
+            taunt_side: 11,
+            taunt_down: 12,
+            a: 0,
+            b: 1,
+            c_stick: 5,
+            y: 2,
+            x: 2,
+            tap_jump: true,
+        }
+    }
 }
 
 impl Default for ClientSettings {
@@ -441,6 +902,8 @@ impl Default for ClientSettings {
             aspect_ratio: default_aspect_ratio(),
             video_backend: default_video_backend(),
             internal_resolution: default_internal_resolution(),
+            controller_type: ControllerType::Gamecube,
+            controller_tag_profile: ControllerTagProfile::default(),
             latency_mode: LatencyMode::Safe,
             latency_override_enabled: false,
             latency_override_delay: default_latency_override_delay(),
@@ -478,6 +941,12 @@ struct RosterPlayer {
     player_id: String,
     display_name: String,
     seat: u8,
+    #[serde(default)]
+    controller_type: ControllerType,
+    #[serde(default)]
+    controller_tag: String,
+    #[serde(default)]
+    controller_profile: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -526,6 +995,8 @@ struct MatchTicket {
     game_id: String,
     #[serde(default)]
     game_revision: u16,
+    #[serde(default = "default_wii_platform")]
+    game_platform: u8,
     #[serde(default)]
     status_path: String,
     #[serde(default)]
@@ -551,6 +1022,10 @@ const REPLAY_HEADER_SIZE: usize = 32;
 const NETPLAY_REPLAY_HEADER_SIZE: usize = 160;
 const NETPLAY_REPLAY_VERSION: u32 = 2;
 const NETPLAY_REPLAY_MAGIC: &[u8; 8] = b"BBNPR\0\r\n";
+
+fn default_wii_platform() -> u8 {
+    2
+}
 const CHARACTER_OFFSETS: [usize; 4] = [0xB0, 0x10C, 0x168, 0x1C4];
 
 fn netplay_replay_metadata(path: &Path) -> Option<(String, usize)> {
@@ -1627,6 +2102,103 @@ async fn refresh_dolphin_game_list(
     .map_err(|error| format!("Dolphin game-list task failed: {error}"))?
 }
 
+struct DolphinLaunchConfig<'a> {
+    save_replays: bool,
+    start_fullscreen: bool,
+    aspect_ratio: u8,
+    video_backend: &'a str,
+    internal_resolution: u8,
+    gamecube_memory_card_path: &'a str,
+    wii_nand_path: &'a str,
+}
+
+fn dolphin_launch_config_values(config: DolphinLaunchConfig<'_>) -> Vec<String> {
+    let mut values = vec![
+        format!(
+            "Dolphin.Core.SaveNetplayReplays={}",
+            if config.save_replays { "True" } else { "False" }
+        ),
+        format!(
+            "Dolphin.Display.Fullscreen={}",
+            if config.start_fullscreen {
+                "True"
+            } else {
+                "False"
+            }
+        ),
+        format!("Graphics.Settings.AspectRatio={}", config.aspect_ratio),
+        format!("Dolphin.Core.GFXBackend={}", config.video_backend),
+        format!(
+            "Graphics.Settings.InternalResolution={}",
+            config.internal_resolution
+        ),
+    ];
+    if !config.gamecube_memory_card_path.is_empty() {
+        values.push(format!(
+            "Dolphin.Core.MemcardAPath={}",
+            config.gamecube_memory_card_path
+        ));
+    }
+    if !config.wii_nand_path.is_empty() {
+        values.push(format!(
+            "Dolphin.General.NANDRootPath={}",
+            config.wii_nand_path
+        ));
+    }
+    values
+}
+
+fn append_dolphin_launch_config(command: &mut Command, config: DolphinLaunchConfig<'_>) {
+    for value in dolphin_launch_config_values(config) {
+        command.arg("--config").arg(value);
+    }
+}
+
+#[cfg(test)]
+mod dolphin_launch_config_tests {
+    use super::*;
+
+    #[test]
+    fn uses_dolphins_canonical_config_system_names() {
+        let values = dolphin_launch_config_values(DolphinLaunchConfig {
+            save_replays: true,
+            start_fullscreen: true,
+            aspect_ratio: 5,
+            video_backend: "D3D",
+            internal_resolution: 2,
+            gamecube_memory_card_path: r"C:\cards\p1.raw",
+            wii_nand_path: r"C:\nand",
+        });
+
+        assert!(values.contains(&"Dolphin.Display.Fullscreen=True".to_string()));
+        assert!(values.contains(&"Dolphin.Core.GFXBackend=D3D".to_string()));
+        assert!(values.contains(&"Graphics.Settings.AspectRatio=5".to_string()));
+        assert!(values.contains(&"Graphics.Settings.InternalResolution=2".to_string()));
+        assert!(values.contains(&r"Dolphin.Core.MemcardAPath=C:\cards\p1.raw".to_string()));
+        assert!(values.contains(&r"Dolphin.General.NANDRootPath=C:\nand".to_string()));
+        assert!(values
+            .iter()
+            .all(|value| !value.starts_with("Main.") && !value.starts_with("GFX.")));
+    }
+
+    #[test]
+    fn emits_explicit_windowed_and_replay_disabled_values() {
+        let values = dolphin_launch_config_values(DolphinLaunchConfig {
+            save_replays: false,
+            start_fullscreen: false,
+            aspect_ratio: 0,
+            video_backend: "Vulkan",
+            internal_resolution: 1,
+            gamecube_memory_card_path: "",
+            wii_nand_path: "",
+        });
+
+        assert!(values.contains(&"Dolphin.Display.Fullscreen=False".to_string()));
+        assert!(values.contains(&"Dolphin.Core.SaveNetplayReplays=False".to_string()));
+        assert_eq!(values.len(), 5);
+    }
+}
+
 #[tauri::command]
 fn launch_dolphin(
     app: tauri::AppHandle,
@@ -1648,6 +2220,7 @@ fn launch_dolphin(
     custom_game_path: String,
     custom_game_id: String,
     custom_game_revision: u16,
+    custom_game_platform: u8,
     mut ticket: MatchTicket,
 ) -> Result<(), String> {
     let executable = bundled_dolphin_path()?;
@@ -1667,7 +2240,6 @@ fn launch_dolphin(
     ticket.enable_random_inputs = enable_random_inputs;
     ticket.remote_ram_match = remote_ram_match;
     ticket.disable_project_plus_music = disable_project_plus_music;
-    ticket.input_delay_mode = LatencyMode::Safe;
     if custom_game {
         if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {
             return Err("The selected custom game is missing from Dolphin's game list".into());
@@ -1675,6 +2247,7 @@ fn launch_dolphin(
         ticket.game_path = custom_game_path;
         ticket.game_id = custom_game_id;
         ticket.game_revision = custom_game_revision;
+        ticket.game_platform = custom_game_platform;
         if let Some(config) = resolve_game_config(&ticket.game_id, ticket.game_revision)? {
             ticket.frame_boundary =
                 effective_frame_boundary(ticket.frame_boundary, config.frame_boundary);
@@ -1813,34 +2386,19 @@ fn launch_dolphin(
     );
 
     let mut command = Command::new(executable);
-    command.arg("--batch").arg("--config").arg(format!(
-        "Main.Core.SaveNetplayReplays={}",
-        if save_replays { "True" } else { "False" }
-    ));
-    command
-        .arg("--config")
-        .arg(format!(
-            "Main.Display.Fullscreen={}",
-            if start_fullscreen { "True" } else { "False" }
-        ))
-        .arg("--config")
-        .arg(format!("GFX.Settings.AspectRatio={aspect_ratio}"))
-        .arg("--config")
-        .arg(format!("Main.Core.GFXBackend={video_backend}"))
-        .arg("--config")
-        .arg(format!(
-            "GFX.Settings.InternalResolution={internal_resolution}"
-        ));
-    if !gamecube_memory_card_path.is_empty() {
-        command.arg("--config").arg(format!(
-            "Main.Core.MemcardAPath={gamecube_memory_card_path}"
-        ));
-    }
-    if !wii_nand_path.is_empty() {
-        command
-            .arg("--config")
-            .arg(format!("Main.General.NANDRootPath={wii_nand_path}"));
-    }
+    command.arg("--batch");
+    append_dolphin_launch_config(
+        &mut command,
+        DolphinLaunchConfig {
+            save_replays,
+            start_fullscreen,
+            aspect_ratio,
+            video_backend: &video_backend,
+            internal_resolution,
+            gamecube_memory_card_path: &gamecube_memory_card_path,
+            wii_nand_path: &wii_nand_path,
+        },
+    );
     let mut child = command
         .arg("--brawlback-ticket")
         .arg(ticket_path)
@@ -2155,33 +2713,19 @@ fn launch_replay(
         &format!("replay launch requested id={launch_id}"),
     );
     let mut command = Command::new(&executable);
-    command
-        .arg("--batch")
-        .arg("--config")
-        .arg("Main.Core.SaveNetplayReplays=False")
-        .arg("--config")
-        .arg(format!(
-            "Main.Display.Fullscreen={}",
-            if start_fullscreen { "True" } else { "False" }
-        ))
-        .arg("--config")
-        .arg(format!("GFX.Settings.AspectRatio={aspect_ratio}"))
-        .arg("--config")
-        .arg(format!("Main.Core.GFXBackend={video_backend}"))
-        .arg("--config")
-        .arg(format!(
-            "GFX.Settings.InternalResolution={internal_resolution}"
-        ));
-    if !gamecube_memory_card_path.is_empty() {
-        command.arg("--config").arg(format!(
-            "Main.Core.MemcardAPath={gamecube_memory_card_path}"
-        ));
-    }
-    if !wii_nand_path.is_empty() {
-        command
-            .arg("--config")
-            .arg(format!("Main.General.NANDRootPath={wii_nand_path}"));
-    }
+    command.arg("--batch");
+    append_dolphin_launch_config(
+        &mut command,
+        DolphinLaunchConfig {
+            save_replays: false,
+            start_fullscreen,
+            aspect_ratio,
+            video_backend: &video_backend,
+            internal_resolution,
+            gamecube_memory_card_path: &gamecube_memory_card_path,
+            wii_nand_path: &wii_nand_path,
+        },
+    );
     let mut child = command
         .arg("--brawlback-ticket")
         .arg(&ticket_path)
@@ -2235,6 +2779,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(DolphinProcessState::default())
+        .manage(ClientUpdateState::default())
         .invoke_handler(tauri::generate_handler![
             load_client_state,
             save_client_state,
@@ -2247,6 +2792,8 @@ pub fn run() {
             list_replays,
             launch_replay,
             open_external_url,
+            download_client_update,
+            install_client_update,
             start_peer_ping
         ])
         .run(tauri::generate_context!())

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { ClientUpdate, CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
-import { setupFileName } from "../app-model";
-import type { AspectRatio, ClientSettings, FrameBoundary, GameLobbySummary, VideoBackend } from "../types";
+import type { ClientUpdate, ClientUpdatePhase, ClientUpdateProgress, CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
+import { normalizeBrawlTag, setupFileName } from "../app-model";
+import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, FrameBoundary, GameLobbySummary, VideoBackend } from "../types";
 import type { User } from "../types";
 import { countries } from "../countries";
 import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, UserAvatar } from "./shared";
@@ -64,7 +64,8 @@ export function PasswordLobbyDialog({ lobby, onJoin, onClose }: { lobby: GameLob
   </form></div>;
 }
 
-export function UpdateDialog({ update, opening, error, onDownload }: { update: ClientUpdate; opening: boolean; error?: string; onDownload: () => void }) {
+export function UpdateDialog({ update, phase, progress, error, onDownload }: { update: ClientUpdate; phase: ClientUpdatePhase; progress: ClientUpdateProgress; error?: string; onDownload: () => void }) {
+  const percent = progress.total > 0 ? Math.min(100, Math.round(progress.downloaded * 100 / progress.total)) : 0;
   return <div className="modal-backdrop update-dialog-backdrop">
     <section className="modal update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
       <header>
@@ -72,9 +73,14 @@ export function UpdateDialog({ update, opening, error, onDownload }: { update: C
       </header>
       <p>Update Brawlback to continue using matchmaking.</p>
       {error && <p className="error" role="alert">{error}</p>}
-      <footer>
-        <button type="button" className="primary" disabled={opening} onClick={onDownload} autoFocus>{opening ? <>Opening<AnimatedDots /></> : "Download update"}</button>
-      </footer>
+      {phase === "downloading" && <div className="update-download" aria-live="polite">
+        <div><span>Downloading update</span><strong>{percent}%</strong></div>
+        <progress value={progress.downloaded} max={Math.max(progress.total, 1)} aria-label={`Downloading update: ${percent}%`} />
+      </div>}
+      {phase === "installing" && <div className="update-installing" aria-live="polite">Installing update<AnimatedDots /></div>}
+      {phase === "prompt" && <footer>
+        <button type="button" className="primary" onClick={onDownload} autoFocus>{error ? "Try again" : "Download update"}</button>
+      </footer>}
     </section>
   </div>;
 }
@@ -159,7 +165,7 @@ function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: 
 }
 
 export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOpenGravatar, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { user: User; settings: ClientSettings; onChange: (settings: ClientSettings) => void; onUpdateProfile: (changes: { countryCode?: string; email?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
-  const [section, setSection] = useState<"profile" | "netplay" | "graphics" | "game-files" | "debug">("netplay");
+  const [section, setSection] = useState<"profile" | "netplay" | "controllers" | "graphics" | "game-files" | "debug">("netplay");
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
@@ -215,6 +221,7 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
     <div className="settings-layout">
       <nav className="settings-menu" aria-label="Settings sections"><p className="settings-menu-heading">SETTINGS</p><ul className="settings-menu-list">
         <li className={section === "netplay" ? "active" : ""}><a href="#settings-netplay" aria-current={section === "netplay" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("netplay"); }}><Icon name="gamepad" className="settings-menu-icon" /><strong>Netplay</strong></a></li>
+        <li className={section === "controllers" ? "active" : ""}><a href="#settings-controllers" aria-current={section === "controllers" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("controllers"); }}><Icon name="gamepad" className="settings-menu-icon" /><strong>Controllers</strong></a></li>
         <li className={section === "graphics" ? "active" : ""}><a href="#settings-graphics" aria-current={section === "graphics" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("graphics"); }}><Icon name="display" className="settings-menu-icon" /><strong>Graphics</strong></a></li>
         <li className={section === "game-files" ? "active" : ""}><a href="#settings-game-files" aria-current={section === "game-files" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("game-files"); }}><Icon name="files" className="settings-menu-icon" /><strong>Game Files</strong></a></li>
         <li className={section === "debug" ? "active" : ""}><a href="#settings-debug" aria-current={section === "debug" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("debug"); }}><Icon name="debug" className="settings-menu-icon" /><strong>Debug</strong></a></li>
@@ -228,6 +235,10 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
           <label className="settings-toggle"><span><strong>Save replays</strong></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>[P+] Disable Music</strong></span><input type="checkbox" checked={settings.disableProjectPlusMusic} onChange={(event) => onChange({ ...settings, disableProjectPlusMusic: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Enable Deep Logging</strong></span><input type="checkbox" checked={settings.enableDeepLogging} onChange={(event) => onChange({ ...settings, enableDeepLogging: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+        </> : section === "controllers" ? <>
+          <div><h3>Controllers</h3></div>
+          <label className="settings-select"><span><strong>Controller type</strong></span><span className="native-selector"><select value={settings.controllerType} onChange={(event) => onChange({ ...settings, controllerType: event.target.value as ControllerType })}><option value="gamecube">GameCube</option><option value="wiimote">Wii Remote</option></select><Icon name="chevron-down" /></span></label>
+          <ControllerTagSettings user={user} settings={settings} onChange={onChange} />
         </> : section === "graphics" ? <>
           <div><h3>Graphics</h3></div>
           <label className="settings-toggle"><span><strong>Start in full screen</strong></span><input type="checkbox" checked={settings.startFullscreen} onChange={(event) => onChange({ ...settings, startFullscreen: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
@@ -251,6 +262,45 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
     </div>
     <footer className="settings-footer"><button className="primary" onClick={close}>Done</button></footer>
   </section></div>;
+}
+
+const controllerButtonActions: ReadonlyArray<readonly [BrawlControllerAction, string]> = [
+  [0, "Attack"], [1, "Special"], [2, "Jump"], [3, "Shield"], [4, "Grab"],
+  [10, "Up taunt"], [11, "Side taunt"], [12, "Down taunt"], [14, "None"],
+];
+
+const controllerCStickActions: ReadonlyArray<readonly [BrawlControllerAction, string]> = [
+  [0, "Attack"], [1, "Special"], [2, "Jump"], [3, "Shield"], [4, "Grab"],
+  [10, "Taunt"], [11, "Charge"], [12, "Tilt"], [5, "Smash"], [14, "None"],
+];
+
+const controllerBindings: ReadonlyArray<readonly [keyof Pick<ClientSettings["controllerTagProfile"], "l" | "r" | "z" | "tauntUp" | "tauntSide" | "tauntDown" | "a" | "b" | "cStick" | "y" | "x">, string]> = [
+  ["l", "L"], ["r", "R"], ["z", "Z"], ["tauntUp", "Up taunt"],
+  ["tauntSide", "Side taunt"], ["tauntDown", "Down taunt"], ["a", "A"],
+  ["b", "B"], ["cStick", "C-stick"], ["y", "Y"], ["x", "X"],
+];
+
+function ControllerTagSettings({ user, settings, onChange }: { user: User; settings: ClientSettings; onChange: (settings: ClientSettings) => void }) {
+  const profile = settings.controllerTagProfile;
+  const update = (changes: Partial<ClientSettings["controllerTagProfile"]>) => onChange({
+    ...settings,
+    controllerTagProfile: { ...profile, ...changes },
+  });
+
+  return <div className="controller-tag-settings">
+    <label className="settings-toggle"><span><strong>Enable Custom Controller Tag</strong></span><input type="checkbox" checked={profile.enabled} onChange={(event) => update({ enabled: event.target.checked, tag: profile.tag || normalizeBrawlTag(user.display_name || user.username) })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+    {profile.enabled && <div className="controller-tag-editor">
+      <label className="controller-tag-name"><span>Tag</span><input value={profile.tag} maxLength={5} autoCapitalize="none" spellCheck={false} onChange={(event) => update({ tag: normalizeBrawlTag(event.target.value) })} /></label>
+      <div className="controller-mapping-grid">
+        {controllerBindings.map(([key, label]) => {
+          const actions = key === "cStick" ? controllerCStickActions : controllerButtonActions;
+          return <label className="controller-mapping-row" key={key}><span>{label}</span><span className="native-selector"><select value={profile[key]} onChange={(event) => update({ [key]: Number(event.target.value) as BrawlControllerAction })}>{actions.map(([value, name]) => <option value={value} key={value}>{name}</option>)}</select><Icon name="chevron-down" /></span></label>;
+        })}
+        <label className="controller-mapping-row"><span>Rumble</span><span className="native-selector"><select value={profile.rumble ? "enabled" : "disabled"} onChange={(event) => update({ rumble: event.target.value === "enabled" })}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><Icon name="chevron-down" /></span></label>
+        <label className="controller-mapping-row"><span>Tap jump</span><span className="native-selector"><select value={profile.tapJump ? "enabled" : "disabled"} onChange={(event) => update({ tapJump: event.target.value === "enabled" })}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><Icon name="chevron-down" /></span></label>
+      </div>
+    </div>}
+  </div>;
 }
 
 function ProfileSettings({ user, onUpdate, onOpenGravatar, onError }: { user: User; onUpdate: (changes: { countryCode?: string; email?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onError: (error: string) => void }) {

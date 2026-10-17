@@ -3,6 +3,8 @@ import { authenticate, AuthenticationRequiredError, checkForClientUpdate, connec
 import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
 import {
   defaultSettings,
+  controllerTagSessionFields,
+  normalizeControllerTagProfile,
   dolphinGameKey,
   gameName,
   games,
@@ -17,6 +19,8 @@ import {
   type ChatLine,
   type ClientState,
   type ClientUpdate,
+  type ClientUpdatePhase,
+  type ClientUpdateProgress,
   type CreateLobbySubmission,
   type DolphinGame,
   type GameOption,
@@ -29,6 +33,8 @@ import {
 import {
   configureDolphin,
   currentClientVersion,
+  downloadClientUpdate,
+  installClientUpdate,
   launchDolphinMatch,
   launchReplay,
   listReplays,
@@ -41,6 +47,7 @@ import {
   startPeerPing,
   stopDolphinMatch,
   subscribeDolphinExit,
+  subscribeClientUpdateProgress,
   subscribePeerPingResult,
   subscribeDolphinStatus,
   subscribeFileDrop,
@@ -94,7 +101,8 @@ function App() {
   const [replayFilter, setReplayFilter] = useState("");
   const [replayLoading, setReplayLoading] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<ClientUpdate | null>(null);
-  const [openingUpdate, setOpeningUpdate] = useState(false);
+  const [updatePhase, setUpdatePhase] = useState<ClientUpdatePhase>("prompt");
+  const [updateProgress, setUpdateProgress] = useState<ClientUpdateProgress>({ downloaded: 0, total: 1 });
   const [updateError, setUpdateError] = useState("");
   const socketRef = useRef<WebSocket | null>(null);
   const settingsRef = useRef(settings);
@@ -180,7 +188,7 @@ function App() {
     const minimumBootDisplay = new Promise<void>((resolve) => window.setTimeout(resolve, 800));
     const stateLoad = loadClientState()
       .then(async (state) => {
-        const loadedSettings = {
+        const loadedSettings: ClientSettings = {
           serverUrl: ["", "ws://127.0.0.1:8080", "ws://localhost:8080"].includes(state.settings?.serverUrl?.trim() ?? "")
             ? defaultSettings.serverUrl
             : state.settings.serverUrl.trim(),
@@ -204,6 +212,8 @@ function App() {
           internalResolution: isInternalResolution(state.settings?.internalResolution)
             ? state.settings.internalResolution
             : defaultSettings.internalResolution,
+          controllerType: state.settings?.controllerType === "wiimote" ? "wiimote" : "gamecube",
+          controllerTagProfile: normalizeControllerTagProfile(state.settings?.controllerTagProfile),
           latencyMode: SAFE_LATENCY_MODE,
           latencyOverrideEnabled: state.settings?.latencyOverrideEnabled ?? defaultSettings.latencyOverrideEnabled,
           latencyOverrideDelay: state.settings?.latencyOverrideDelay ?? defaultSettings.latencyOverrideDelay,
@@ -600,7 +610,7 @@ function App() {
     }
     setMatch(null);
     setLaunchState("idle");
-    send({ action: "queue_join", game: queueGame, mode: "unranked", players: partySize, input_delay_mode: SAFE_LATENCY_MODE });
+    send({ action: "queue_join", game: queueGame, mode: "unranked", players: partySize, input_delay_mode: SAFE_LATENCY_MODE, controller_type: settingsRef.current.controllerType, ...controllerTagSessionFields(settingsRef.current, queueGame) });
     setQueueState("searching");
   }
 
@@ -613,7 +623,7 @@ function App() {
       setPasswordLobby(lobby);
       return;
     }
-    send({ action: "game_lobby_join", lobby_id: lobby.id, password, input_delay_mode: SAFE_LATENCY_MODE });
+    send({ action: "game_lobby_join", lobby_id: lobby.id, password, input_delay_mode: SAFE_LATENCY_MODE, controller_type: settingsRef.current.controllerType, ...controllerTagSessionFields(settingsRef.current, lobby.game) });
   }
 
   function createGameLobby(submission: CreateLobbySubmission) {
@@ -638,6 +648,8 @@ function App() {
       max_players: submission.maxPlayers,
       password: submission.password,
       input_delay_mode: SAFE_LATENCY_MODE,
+      controller_type: settingsRef.current.controllerType,
+      ...controllerTagSessionFields(settingsRef.current, submission.game),
     });
   }
 
@@ -647,7 +659,7 @@ function App() {
       setShowSetup(true);
       return;
     }
-    send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, input_delay_mode: SAFE_LATENCY_MODE });
+    send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, input_delay_mode: SAFE_LATENCY_MODE, controller_type: settingsRef.current.controllerType, ...controllerTagSessionFields(settingsRef.current, challengeGame) });
     setPlayerMenu(null);
   }
 
@@ -658,7 +670,7 @@ function App() {
       setShowSetup(true);
       return;
     }
-    send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept, input_delay_mode: SAFE_LATENCY_MODE });
+    send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept, input_delay_mode: SAFE_LATENCY_MODE, controller_type: settingsRef.current.controllerType, ...controllerTagSessionFields(settingsRef.current, incomingChallenge.game) });
     setIncomingChallenge(null);
   }
 
@@ -741,15 +753,21 @@ function App() {
   }
 
   async function downloadUpdate() {
-    if (!availableUpdate || openingUpdate) return;
+    if (!availableUpdate || updatePhase !== "prompt") return;
     setUpdateError("");
-    setOpeningUpdate(true);
+    setUpdateProgress({ downloaded: 0, total: availableUpdate.size });
+    setUpdatePhase("downloading");
+    let stopProgress: (() => void) | undefined;
     try {
-      await openExternalUrl(availableUpdate.downloadUrl);
+      stopProgress = await subscribeClientUpdateProgress(setUpdateProgress);
+      await downloadClientUpdate(availableUpdate.downloadUrl, availableUpdate.sha256, availableUpdate.size);
+      setUpdatePhase("installing");
+      await installClientUpdate();
     } catch (reason) {
-      setUpdateError(`Could not open the update download: ${String(reason)}`);
+      setUpdateError(`Could not install the update: ${String(reason)}`);
+      setUpdatePhase("prompt");
     } finally {
-      setOpeningUpdate(false);
+      stopProgress?.();
     }
   }
 
@@ -834,7 +852,7 @@ function App() {
   if (availableUpdate) {
     return <>
       <LoadingView />
-      <UpdateDialog update={availableUpdate} opening={openingUpdate} error={updateError} onDownload={() => void downloadUpdate()} />
+      <UpdateDialog update={availableUpdate} phase={updatePhase} progress={updateProgress} error={updateError} onDownload={() => void downloadUpdate()} />
     </>;
   }
 

@@ -5,6 +5,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+try {
+    $serverUri = [Uri]$PublicServerUrl
+} catch {
+    throw "PublicServerUrl is invalid: $PublicServerUrl"
+}
+if ($serverUri.Scheme -notin @('ws', 'wss') -or $serverUri.Host -in @('localhost', '127.0.0.1', '::1')) {
+    throw "Packaged clients must use the public Brawlback server, not localhost: $PublicServerUrl"
+}
+
 $client = Join-Path $PSScriptRoot 'src-tauri\target\release\brawlback-client.exe'
 $gameConfigs = Join-Path $PSScriptRoot 'game-configs'
 if (-not (Test-Path -LiteralPath $client -PathType Leaf)) {
@@ -96,6 +105,13 @@ foreach ($package in $packages) {
     }
     if (-not (Test-Path -LiteralPath (Join-Path $destination 'GameConfigs\README.md') -PathType Leaf)) {
         throw "Packaged game configs are missing: $destination"
+    }
+    $clientStatePath = Join-Path $destination 'brawlback-client.json'
+    if (Test-Path -LiteralPath $clientStatePath -PathType Leaf) {
+        $configuredServer = (Get-Content -LiteralPath $clientStatePath -Raw | ConvertFrom-Json).settings.serverUrl
+        if ($configuredServer -ne $PublicServerUrl) {
+            throw "Packaged client server mismatch in ${clientStatePath}: $configuredServer"
+        }
     }
 }
 

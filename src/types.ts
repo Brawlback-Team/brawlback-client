@@ -11,11 +11,34 @@ export type LatencyMode = "safe" | "normal" | "aggressive";
 export type FrameBoundary = 1 | 2 | 3 | 4 | 5;
 export type AspectRatio = 0 | 1 | 2 | 3 | 4 | 5;
 export type VideoBackend = "D3D" | "D3D12" | "Vulkan" | "OGL";
+export type ControllerType = "gamecube" | "wiimote";
+export type BrawlControllerAction = 0 | 1 | 2 | 3 | 4 | 5 | 10 | 11 | 12 | 14;
+
+export interface BrawlControllerTagProfile {
+  enabled: boolean;
+  tag: string;
+  rumble: boolean;
+  l: BrawlControllerAction;
+  r: BrawlControllerAction;
+  z: BrawlControllerAction;
+  tauntUp: BrawlControllerAction;
+  tauntSide: BrawlControllerAction;
+  tauntDown: BrawlControllerAction;
+  a: BrawlControllerAction;
+  b: BrawlControllerAction;
+  cStick: BrawlControllerAction;
+  y: BrawlControllerAction;
+  x: BrawlControllerAction;
+  tapJump: boolean;
+}
 
 export interface RosterPlayer {
   player_id: string;
   display_name: string;
   seat: number;
+  controller_type: ControllerType;
+  controller_tag?: string;
+  controller_profile?: string;
 }
 
 export interface MatchFound {
@@ -126,6 +149,8 @@ export interface ClientSettings {
   aspectRatio: AspectRatio;
   videoBackend: VideoBackend;
   internalResolution: number;
+  controllerType: ControllerType;
+  controllerTagProfile: BrawlControllerTagProfile;
   latencyMode: LatencyMode;
   latencyOverrideEnabled: boolean;
   latencyOverrideDelay: number;
