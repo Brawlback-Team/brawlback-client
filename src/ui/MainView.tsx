@@ -195,7 +195,7 @@ function ChatComposer({ coolingDown, onSend }: { coolingDown: boolean; onSend: (
   return <form className="chat-compose" onSubmit={submit}>
     <input name="message" placeholder="Message the lobby" maxLength={100} autoComplete="off" />
     <button type="submit" className="chat-send-btn" disabled={coolingDown} aria-label={coolingDown ? "Cooldown" : "Send message"} title={coolingDown ? "Please wait..." : "Send message"}>
-      <Icon name="send" />
+      <Icon name="chat_bubble" />
     </button>
   </form>;
 }
