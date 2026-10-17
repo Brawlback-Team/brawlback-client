@@ -353,6 +353,14 @@ struct ClientSettings {
     #[serde(default = "default_frame_boundary")]
     frame_boundary: u8,
     #[serde(default)]
+    start_fullscreen: bool,
+    #[serde(default = "default_aspect_ratio")]
+    aspect_ratio: u8,
+    #[serde(default = "default_video_backend")]
+    video_backend: String,
+    #[serde(default = "default_internal_resolution")]
+    internal_resolution: u8,
+    #[serde(default)]
     latency_mode: LatencyMode,
     #[serde(default)]
     latency_override_enabled: bool,
@@ -394,6 +402,18 @@ fn default_frame_boundary() -> u8 {
     2
 }
 
+fn default_aspect_ratio() -> u8 {
+    5
+}
+
+fn default_video_backend() -> String {
+    "D3D".into()
+}
+
+fn default_internal_resolution() -> u8 {
+    1
+}
+
 const CLIENT_SETTINGS_DEFAULTS_VERSION: u8 = 3;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -417,6 +437,10 @@ impl Default for ClientSettings {
             enable_random_inputs: false,
             remote_ram_match: false,
             frame_boundary: default_frame_boundary(),
+            start_fullscreen: false,
+            aspect_ratio: default_aspect_ratio(),
+            video_backend: default_video_backend(),
+            internal_resolution: default_internal_resolution(),
             latency_mode: LatencyMode::Safe,
             latency_override_enabled: false,
             latency_override_delay: default_latency_override_delay(),
@@ -1613,6 +1637,10 @@ fn launch_dolphin(
     enable_netplay_replays: bool,
     enable_random_inputs: bool,
     remote_ram_match: bool,
+    start_fullscreen: bool,
+    aspect_ratio: u8,
+    video_backend: String,
+    internal_resolution: u8,
     brawl_iso_path: String,
     project_plus_sd_path: String,
     mut gamecube_memory_card_path: String,
@@ -1623,6 +1651,15 @@ fn launch_dolphin(
     mut ticket: MatchTicket,
 ) -> Result<(), String> {
     let executable = bundled_dolphin_path()?;
+    if aspect_ratio > 5 {
+        return Err("The selected aspect ratio is invalid".into());
+    }
+    if !matches!(video_backend.as_str(), "D3D" | "D3D12" | "Vulkan" | "OGL") {
+        return Err("The selected video backend is invalid".into());
+    }
+    if !(1..=12).contains(&internal_resolution) {
+        return Err("The selected internal resolution is invalid".into());
+    }
 
     let custom_game = ticket.game.starts_with("dolphin:");
     ticket.enable_deep_logging = enable_deep_logging;
@@ -1780,6 +1817,20 @@ fn launch_dolphin(
         "Main.Core.SaveNetplayReplays={}",
         if save_replays { "True" } else { "False" }
     ));
+    command
+        .arg("--config")
+        .arg(format!(
+            "Main.Display.Fullscreen={}",
+            if start_fullscreen { "True" } else { "False" }
+        ))
+        .arg("--config")
+        .arg(format!("GFX.Settings.AspectRatio={aspect_ratio}"))
+        .arg("--config")
+        .arg(format!("Main.Core.GFXBackend={video_backend}"))
+        .arg("--config")
+        .arg(format!(
+            "GFX.Settings.InternalResolution={internal_resolution}"
+        ));
     if !gamecube_memory_card_path.is_empty() {
         command.arg("--config").arg(format!(
             "Main.Core.MemcardAPath={gamecube_memory_card_path}"
@@ -1988,6 +2039,10 @@ fn launch_replay(
     process_state: State<'_, DolphinProcessState>,
     replay_path: String,
     game: String,
+    start_fullscreen: bool,
+    aspect_ratio: u8,
+    video_backend: String,
+    internal_resolution: u8,
     brawl_iso_path: String,
     project_plus_sd_path: String,
     custom_game_path: String,
@@ -1995,6 +2050,15 @@ fn launch_replay(
     custom_game_revision: u16,
 ) -> Result<(), String> {
     let executable = bundled_dolphin_path()?;
+    if aspect_ratio > 5 {
+        return Err("The selected aspect ratio is invalid".into());
+    }
+    if !matches!(video_backend.as_str(), "D3D" | "D3D12" | "Vulkan" | "OGL") {
+        return Err("The selected video backend is invalid".into());
+    }
+    if !(1..=12).contains(&internal_resolution) {
+        return Err("The selected internal resolution is invalid".into());
+    }
     let custom_game = game.starts_with("dolphin:");
     if !custom_game {
         validate_brawl_iso(Path::new(&brawl_iso_path))?;
@@ -2094,7 +2158,20 @@ fn launch_replay(
     command
         .arg("--batch")
         .arg("--config")
-        .arg("Main.Core.SaveNetplayReplays=False");
+        .arg("Main.Core.SaveNetplayReplays=False")
+        .arg("--config")
+        .arg(format!(
+            "Main.Display.Fullscreen={}",
+            if start_fullscreen { "True" } else { "False" }
+        ))
+        .arg("--config")
+        .arg(format!("GFX.Settings.AspectRatio={aspect_ratio}"))
+        .arg("--config")
+        .arg(format!("Main.Core.GFXBackend={video_backend}"))
+        .arg("--config")
+        .arg(format!(
+            "GFX.Settings.InternalResolution={internal_resolution}"
+        ));
     if !gamecube_memory_card_path.is_empty() {
         command.arg("--config").arg(format!(
             "Main.Core.MemcardAPath={gamecube_memory_card_path}"

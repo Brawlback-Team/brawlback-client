@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ClientUpdate, CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
 import { setupFileName } from "../app-model";
-import type { ClientSettings, FrameBoundary, GameLobbySummary } from "../types";
+import type { AspectRatio, ClientSettings, FrameBoundary, GameLobbySummary, VideoBackend } from "../types";
 import type { User } from "../types";
 import { countries } from "../countries";
-import { AnimatedDots, CountryFlag, GameSelector, Icon, LatencyOverrideControls, UserAvatar } from "./shared";
+import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, UserAvatar } from "./shared";
 
 export function CreateLobbyDialog({ defaultGame, settings, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; settings: ClientSettings; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
@@ -159,7 +159,7 @@ function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: 
 }
 
 export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOpenGravatar, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { user: User; settings: ClientSettings; onChange: (settings: ClientSettings) => void; onUpdateProfile: (changes: { countryCode?: string; email?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
-  const [section, setSection] = useState<"profile" | "netplay" | "game-files" | "debug">("netplay");
+  const [section, setSection] = useState<"profile" | "netplay" | "graphics" | "game-files" | "debug">("netplay");
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
@@ -215,6 +215,7 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
     <div className="settings-layout">
       <nav className="settings-menu" aria-label="Settings sections"><p className="settings-menu-heading">SETTINGS</p><ul className="settings-menu-list">
         <li className={section === "netplay" ? "active" : ""}><a href="#settings-netplay" aria-current={section === "netplay" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("netplay"); }}><Icon name="gamepad" className="settings-menu-icon" /><strong>Netplay</strong></a></li>
+        <li className={section === "graphics" ? "active" : ""}><a href="#settings-graphics" aria-current={section === "graphics" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("graphics"); }}><Icon name="display" className="settings-menu-icon" /><strong>Graphics</strong></a></li>
         <li className={section === "game-files" ? "active" : ""}><a href="#settings-game-files" aria-current={section === "game-files" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("game-files"); }}><Icon name="files" className="settings-menu-icon" /><strong>Game Files</strong></a></li>
         <li className={section === "debug" ? "active" : ""}><a href="#settings-debug" aria-current={section === "debug" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("debug"); }}><Icon name="debug" className="settings-menu-icon" /><strong>Debug</strong></a></li>
       </ul><ul className="settings-menu-list settings-menu-profile">
@@ -222,22 +223,28 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
       </ul></nav>
       <section className="settings-page" key={section}>
         {section === "profile" ? <ProfileSettings user={user} onUpdate={onUpdateProfile} onOpenGravatar={onOpenGravatar} onError={setActionError} /> : section === "netplay" ? <>
-          <div><h3>Netplay</h3><p className="settings-page-intro">Configure how Brawlback launches and records Dolphin sessions.</p></div>
-          <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong><small>Open Dolphin's controller, graphics, and audio settings</small></span><Icon name="chevron-right" className="settings-action-arrow" /></button>
-          <label className="settings-toggle"><span><strong>Save replays</strong><small>Save individual replay files to the local replay library</small></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
-          <label className="settings-toggle"><span><strong>[P+] Disable Music</strong><small>Disable Project+ music for this client</small></span><input type="checkbox" checked={settings.disableProjectPlusMusic} onChange={(event) => onChange({ ...settings, disableProjectPlusMusic: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
-          <label className="settings-toggle"><span><strong>Enable Deep Logging</strong><small>Record detailed rollback, transport, and emulator diagnostics</small></span><input type="checkbox" checked={settings.enableDeepLogging} onChange={(event) => onChange({ ...settings, enableDeepLogging: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <div><h3>Netplay</h3></div>
+          <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong></span><Icon name="chevron-right" className="settings-action-arrow" /></button>
+          <label className="settings-toggle"><span><strong>Save replays</strong></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-toggle"><span><strong>[P+] Disable Music</strong></span><input type="checkbox" checked={settings.disableProjectPlusMusic} onChange={(event) => onChange({ ...settings, disableProjectPlusMusic: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-toggle"><span><strong>Enable Deep Logging</strong></span><input type="checkbox" checked={settings.enableDeepLogging} onChange={(event) => onChange({ ...settings, enableDeepLogging: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+        </> : section === "graphics" ? <>
+          <div><h3>Graphics</h3></div>
+          <label className="settings-toggle"><span><strong>Start in full screen</strong></span><input type="checkbox" checked={settings.startFullscreen} onChange={(event) => onChange({ ...settings, startFullscreen: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-select"><span><strong>Video backend</strong></span><span className="native-selector"><select value={settings.videoBackend} onChange={(event) => onChange({ ...settings, videoBackend: event.target.value as VideoBackend })}><option value="D3D">Direct3D 11</option><option value="D3D12">Direct3D 12</option><option value="Vulkan">Vulkan</option><option value="OGL">OpenGL</option></select><Icon name="chevron-down" /></span></label>
+          <label className="settings-select"><span><strong>Enhancements resolution</strong></span><span className="native-selector"><select value={settings.internalResolution} onChange={(event) => onChange({ ...settings, internalResolution: Number(event.target.value) })}>{Array.from({ length: 12 }, (_, index) => index + 1).map((scale) => <option value={scale} key={scale}>{scale}× Native</option>)}</select><Icon name="chevron-down" /></span></label>
+          <label className="settings-select"><span><strong>Aspect ratio</strong></span><span className="native-selector"><select value={settings.aspectRatio} onChange={(event) => onChange({ ...settings, aspectRatio: Number(event.target.value) as AspectRatio })}><option value={0}>Auto</option><option value={1}>16:9</option><option value={2}>4:3</option><option value={3}>Stretch</option><option value={4}>Project+ (19:15)</option><option value={5}>Project+ Widescreen (69:40)</option></select><Icon name="chevron-down" /></span></label>
         </> : section === "game-files" ? <>
-          <div><h3>Game Files</h3><p className="settings-page-intro">Choose the files Brawlback provides to Dolphin when a session starts.</p></div>
+          <div><h3>Game Files</h3></div>
           <SettingsPathRow label="Brawl ISO" path={settings.brawlIsoPath} placeholder="No Brawl ISO selected" busy={selecting === "brawl"} onChange={() => void selectGameFile("brawl")} />
           <SettingsPathRow label="Project+ SD card" path={settings.projectPlusSdPath} placeholder="No Project+ SD card selected" busy={selecting === "project-plus"} onChange={() => void selectGameFile("project-plus")} />
           <SettingsPathRow label="Other games folder" path={settings.otherGamesPath} placeholder="No additional games folder selected" busy={selecting === "other-games"} onChange={() => void selectGamesFolder()} />
         </> : <>
-          <div><h3>Debug</h3><p className="settings-page-intro">Enable launch-only diagnostics for new Dolphin sessions.</p></div>
-          <label className="settings-toggle"><span><strong>Enable Netplay Replays</strong><small>Record Gekko's resolved frame inputs for deterministic playback</small></span><input type="checkbox" checked={settings.enableNetplayReplays} onChange={(event) => onChange({ ...settings, enableNetplayReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
-          <label className="settings-toggle"><span><strong>Enable Random Inputs</strong><small>Inject deterministic C-stick test inputs from this client after frame 500</small></span><input type="checkbox" checked={settings.enableRandomInputs} onChange={(event) => onChange({ ...settings, enableRandomInputs: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
-          <label className="settings-toggle"><span><strong>Remote RAM Match</strong><small>Compare confirmed RAM every frame and capture both peers at the first mismatch</small></span><input type="checkbox" checked={settings.remoteRamMatch} onChange={(event) => onChange({ ...settings, remoteRamMatch: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
-          <label className="settings-select"><span><strong>VI Field Boundary</strong><small>Choose the local rollback callback for new sessions</small></span><span className="native-selector"><select value={settings.frameBoundary} onChange={(event) => onChange({ ...settings, frameBoundary: Number(event.target.value) as FrameBoundary })}><option value={1}>Begin Field</option><option value={2}>End Field</option><option value={3}>New Field</option></select><Icon name="chevron-down" /></span></label>
+          <div><h3>Debug</h3></div>
+          <label className="settings-toggle"><span><strong>Enable Netplay Replays</strong></span><input type="checkbox" checked={settings.enableNetplayReplays} onChange={(event) => onChange({ ...settings, enableNetplayReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-toggle"><span><strong>Enable Random Inputs</strong></span><input type="checkbox" checked={settings.enableRandomInputs} onChange={(event) => onChange({ ...settings, enableRandomInputs: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-toggle"><span><strong>Remote RAM Match</strong></span><input type="checkbox" checked={settings.remoteRamMatch} onChange={(event) => onChange({ ...settings, remoteRamMatch: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-select"><span><strong>VI Field Boundary</strong></span><span className="native-selector"><select value={settings.frameBoundary} onChange={(event) => onChange({ ...settings, frameBoundary: Number(event.target.value) as FrameBoundary })}><option value={1}>Begin Field</option><option value={2}>End Field</option><option value={3}>New Field</option><option value={4}>Pre-New Field</option><option value={5}>Pre-SI Poll</option></select><Icon name="chevron-down" /></span></label>
         </>}
         {actionError && <p className="error">{actionError}</p>}
       </section>
@@ -282,7 +289,7 @@ function ProfileSettings({ user, onUpdate, onOpenGravatar, onError }: { user: Us
   }
 
   return <>
-    <div className="settings-profile-heading"><button type="button" className="settings-profile-avatar-link" aria-label="Open Gravatar profile" title="Manage profile picture on Gravatar" onClick={() => void openGravatar()}><UserAvatar user={user} className="settings-profile-avatar" /></button><div><h3>Profile</h3><p className="settings-page-intro"><CountryFlag code={user.country_code} />{user.display_name}</p></div></div>
+    <div className="settings-profile-heading"><button type="button" className="settings-profile-avatar-link" aria-label="Open Gravatar profile" title="Manage profile picture on Gravatar" onClick={() => void openGravatar()}><UserAvatar user={user} className="settings-profile-avatar" /></button><div><h3>Profile</h3></div></div>
     <div className="settings-profile-fields">
       <label>Username<input value={user.username} readOnly /></label>
       <label>Display name<input value={user.display_name} readOnly /></label>

@@ -8,7 +8,9 @@ export interface User {
 }
 
 export type LatencyMode = "safe" | "normal" | "aggressive";
-export type FrameBoundary = 1 | 2 | 3;
+export type FrameBoundary = 1 | 2 | 3 | 4 | 5;
+export type AspectRatio = 0 | 1 | 2 | 3 | 4 | 5;
+export type VideoBackend = "D3D" | "D3D12" | "Vulkan" | "OGL";
 
 export interface RosterPlayer {
   player_id: string;
@@ -120,6 +122,10 @@ export interface ClientSettings {
   enableRandomInputs: boolean;
   remoteRamMatch: boolean;
   frameBoundary: FrameBoundary;
+  startFullscreen: boolean;
+  aspectRatio: AspectRatio;
+  videoBackend: VideoBackend;
+  internalResolution: number;
   latencyMode: LatencyMode;
   latencyOverrideEnabled: boolean;
   latencyOverrideDelay: number;

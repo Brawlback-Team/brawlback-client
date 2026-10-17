@@ -8,6 +8,8 @@ import { DesignGallery } from "./ui/DesignGallery";
 import "./theme/tokens.css";
 import "./styles.css";
 
+document.addEventListener("contextmenu", (event) => event.preventDefault());
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>{import.meta.env.MODE === "design" ? <DesignGallery /> : <App />}</StrictMode>,
 );

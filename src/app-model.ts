@@ -1,4 +1,4 @@
-import type { ClientSettings, FrameBoundary, LatencyMode, User } from "./types";
+import type { AspectRatio, ClientSettings, FrameBoundary, LatencyMode, User, VideoBackend } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -114,6 +114,10 @@ export const defaultSettings: ClientSettings = {
   enableRandomInputs: false,
   remoteRamMatch: false,
   frameBoundary: 2,
+  startFullscreen: false,
+  aspectRatio: 5,
+  videoBackend: "D3D",
+  internalResolution: 1,
   latencyMode: SAFE_LATENCY_MODE,
   latencyOverrideEnabled: false,
   latencyOverrideDelay: 1,
@@ -125,7 +129,19 @@ export const defaultSettings: ClientSettings = {
 };
 
 export function isFrameBoundary(value: unknown): value is FrameBoundary {
-  return value === 1 || value === 2 || value === 3;
+  return value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
+}
+
+export function isAspectRatio(value: unknown): value is AspectRatio {
+  return value === 0 || value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
+}
+
+export function isVideoBackend(value: unknown): value is VideoBackend {
+  return value === "D3D" || value === "D3D12" || value === "Vulkan" || value === "OGL";
+}
+
+export function isInternalResolution(value: unknown): value is number {
+  return Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 12;
 }
 
 export const games: ReadonlyArray<GameOption> = [

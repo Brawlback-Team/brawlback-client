@@ -6,7 +6,10 @@ import {
   dolphinGameKey,
   gameName,
   games,
+  isAspectRatio,
   isFrameBoundary,
+  isInternalResolution,
+  isVideoBackend,
   SAFE_LATENCY_MODE,
   type ActiveView,
   type AuthMode,
@@ -191,6 +194,16 @@ function App() {
           frameBoundary: isFrameBoundary(state.settings?.frameBoundary)
             ? state.settings.frameBoundary
             : defaultSettings.frameBoundary,
+          startFullscreen: state.settings?.startFullscreen ?? defaultSettings.startFullscreen,
+          aspectRatio: isAspectRatio(state.settings?.aspectRatio)
+            ? state.settings.aspectRatio
+            : defaultSettings.aspectRatio,
+          videoBackend: isVideoBackend(state.settings?.videoBackend)
+            ? state.settings.videoBackend
+            : defaultSettings.videoBackend,
+          internalResolution: isInternalResolution(state.settings?.internalResolution)
+            ? state.settings.internalResolution
+            : defaultSettings.internalResolution,
           latencyMode: SAFE_LATENCY_MODE,
           latencyOverrideEnabled: state.settings?.latencyOverrideEnabled ?? defaultSettings.latencyOverrideEnabled,
           latencyOverrideDelay: state.settings?.latencyOverrideDelay ?? defaultSettings.latencyOverrideDelay,

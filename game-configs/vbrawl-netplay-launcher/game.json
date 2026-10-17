@@ -4,6 +4,7 @@
   "revision": 0,
   "frame_boundary": "vi_begin_field",
   "sd_card": "vBrawl_V3.raw",
+  "gecko_codes": "codes.ini",
   "save": {
     "type": "wii_nand",
     "path": "nand"
