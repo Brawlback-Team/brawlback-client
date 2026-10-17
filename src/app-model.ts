@@ -6,6 +6,7 @@ export type ActiveView = "lobby" | "replays";
 
 export interface ClientUpdate {
   version: string;
+  currentVersion?: string;
   downloadUrl: string;
   sha256: string;
   size: number;

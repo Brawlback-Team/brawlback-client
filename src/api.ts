@@ -44,6 +44,7 @@ export async function checkForClientUpdate(serverUrl: string, currentVersion: st
     throw new Error("The update manifest is incomplete");
   return {
     ...manifest,
+    currentVersion,
     downloadUrl: new URL(manifest.downloadUrl, `${base}/`).toString(),
   };
 }

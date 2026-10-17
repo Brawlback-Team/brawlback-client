@@ -5,6 +5,7 @@ import type { ClientSettings, GameLobbySummary } from "../types";
 import type { User } from "../types";
 import { countries } from "../countries";
 import { AnimatedDots, CountryFlag, GameSelector, Icon, LatencyOverrideControls, LatencySelector, UserAvatar } from "./shared";
+import alertIcon from "../assets/alert.svg";
 
 export function CreateLobbyDialog({ defaultGame, settings, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; settings: ClientSettings; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
@@ -67,16 +68,26 @@ export function PasswordLobbyDialog({ lobby, onJoin, onClose }: { lobby: GameLob
 }
 
 export function UpdateDialog({ update, opening, error, onDownload }: { update: ClientUpdate; opening: boolean; error?: string; onDownload: () => void }) {
+  const kicker = update.currentVersion ? `${update.currentVersion} 🡒 ${update.version}` : `VERSION ${update.version}`;
+
   return <div className="modal-backdrop update-dialog-backdrop">
     <section className="modal update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
-      <header>
-        <div><span className="update-dialog-kicker">VERSION {update.version}</span><h2 id="update-dialog-title">New version available</h2></div>
-      </header>
-      <p>Update Brawlback to continue using matchmaking.</p>
-      {error && <p className="error" role="alert">{error}</p>}
-      <footer>
-        <button type="button" className="primary" disabled={opening} onClick={onDownload} autoFocus>{opening ? <>Opening<AnimatedDots /></> : "Download update"}</button>
-      </footer>
+      <div className="update-dialog-alert" aria-hidden="true">
+        <img src={alertIcon} alt="" />
+      </div>
+      <div className="update-dialog-content">
+        <header>
+          <span className="update-dialog-kicker">{kicker}</span>
+          <h2 id="update-dialog-title">New version available</h2>
+        </header>
+        <p>Update Brawlback to continue using matchmaking.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="update-dialog-action">
+          <button type="button" className="primary" disabled={opening} onClick={onDownload} autoFocus>
+            {opening ? <>Opening<AnimatedDots /></> : <><Icon name="download" />Download update</>}
+          </button>
+        </div>
+      </div>
     </section>
   </div>;
 }
