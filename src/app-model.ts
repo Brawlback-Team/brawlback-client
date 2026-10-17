@@ -199,6 +199,13 @@ export function controllerTagSessionFields(settings: ClientSettings, game: strin
   };
 }
 
+export function controllerTypeForSession(settings: ClientSettings): ClientSettings["controllerType"] {
+  // Random Inputs emits the deterministic GameCube C-stick/trigger test pattern. Advertising the
+  // seat as a Wii Remote would make both peers decode that seat through the Wii Remote path and
+  // bypass the generator entirely.
+  return settings.enableRandomInputs ? "gamecube" : settings.controllerType;
+}
+
 export const defaultSettings: ClientSettings = {
   serverUrl: "ws://15.204.91.26",
   settingsDefaultsVersion: 3,

@@ -4,6 +4,7 @@ import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChalleng
 import {
   defaultSettings,
   controllerTagSessionFields,
+  controllerTypeForSession,
   normalizeControllerTagProfile,
   dolphinGameKey,
   gameName,
@@ -610,7 +611,7 @@ function App() {
     }
     setMatch(null);
     setLaunchState("idle");
-    send({ action: "queue_join", game: queueGame, mode: "unranked", players: partySize, input_delay_mode: SAFE_LATENCY_MODE, controller_type: settingsRef.current.controllerType, ...controllerTagSessionFields(settingsRef.current, queueGame) });
+    send({ action: "queue_join", game: queueGame, mode: "unranked", players: partySize, input_delay_mode: SAFE_LATENCY_MODE, controller_type: controllerTypeForSession(settingsRef.current), ...controllerTagSessionFields(settingsRef.current, queueGame) });
     setQueueState("searching");
   }
 
@@ -623,7 +624,7 @@ function App() {
       setPasswordLobby(lobby);
       return;
     }
-    send({ action: "game_lobby_join", lobby_id: lobby.id, password, input_delay_mode: SAFE_LATENCY_MODE, controller_type: settingsRef.current.controllerType, ...controllerTagSessionFields(settingsRef.current, lobby.game) });
+    send({ action: "game_lobby_join", lobby_id: lobby.id, password, input_delay_mode: SAFE_LATENCY_MODE, controller_type: controllerTypeForSession(settingsRef.current), ...controllerTagSessionFields(settingsRef.current, lobby.game) });
   }
 
   function createGameLobby(submission: CreateLobbySubmission) {
@@ -648,7 +649,7 @@ function App() {
       max_players: submission.maxPlayers,
       password: submission.password,
       input_delay_mode: SAFE_LATENCY_MODE,
-      controller_type: settingsRef.current.controllerType,
+      controller_type: controllerTypeForSession(settingsRef.current),
       ...controllerTagSessionFields(settingsRef.current, submission.game),
     });
   }
@@ -659,7 +660,7 @@ function App() {
       setShowSetup(true);
       return;
     }
-    send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, input_delay_mode: SAFE_LATENCY_MODE, controller_type: settingsRef.current.controllerType, ...controllerTagSessionFields(settingsRef.current, challengeGame) });
+    send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, input_delay_mode: SAFE_LATENCY_MODE, controller_type: controllerTypeForSession(settingsRef.current), ...controllerTagSessionFields(settingsRef.current, challengeGame) });
     setPlayerMenu(null);
   }
 
@@ -670,7 +671,7 @@ function App() {
       setShowSetup(true);
       return;
     }
-    send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept, input_delay_mode: SAFE_LATENCY_MODE, controller_type: settingsRef.current.controllerType, ...controllerTagSessionFields(settingsRef.current, incomingChallenge.game) });
+    send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept, input_delay_mode: SAFE_LATENCY_MODE, controller_type: controllerTypeForSession(settingsRef.current), ...controllerTagSessionFields(settingsRef.current, incomingChallenge.game) });
     setIncomingChallenge(null);
   }
 
