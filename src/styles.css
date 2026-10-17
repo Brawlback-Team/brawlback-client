@@ -2157,11 +2157,11 @@ select:focus,
 }
 
 .update-dialog {
-  width: min(520px, 92vw);
+  width: min(490px, 92vw);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-md);
+  gap: var(--space-xs);
   padding: var(--space-lg);
   animation: update-dialog-in 300ms var(--ease-out) both;
 }
