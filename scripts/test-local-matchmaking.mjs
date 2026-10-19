@@ -8,6 +8,7 @@ import ts from "typescript";
 
 const httpServerUrl = process.argv[2];
 const validatorPath = process.argv[3];
+const matchmakingGame = process.argv[4] ?? "project-plus";
 assert.ok(httpServerUrl, "Usage: test-local-matchmaking.mjs <http-server-url> <client-validator-path>");
 assert.ok(validatorPath, "A built Brawlback client executable is required");
 
@@ -48,6 +49,12 @@ function eventInbox() {
   const waiters = [];
   return {
     receive(event) {
+      if (event.type === "error") {
+        const error = new Error(`Server rejected production request: ${event.error}`);
+        for (const waiter of waiters.splice(0)) waiter.reject(error);
+        queued.push(event);
+        return;
+      }
       const index = waiters.findIndex((waiter) => waiter.type === event.type);
       if (index >= 0) waiters.splice(index, 1)[0].resolve(event);
       else queued.push(event);
@@ -102,7 +109,7 @@ try {
     }),
   ];
   clients.forEach(({ socket }, index) => socket.send(JSON.stringify(
-    matchmaking.buildQueueJoinRequest("project-plus", 2, proposals[index]),
+    matchmaking.buildQueueJoinRequest(matchmakingGame, 2, proposals[index]),
   )));
 
   // connectSocket has already run parseServerEvent on both real match_found messages.

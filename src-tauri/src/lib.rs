@@ -2347,6 +2347,125 @@ mod game_config_tests {
     }
 
     #[test]
+    fn unicode_paths_with_spaces_and_portable_separators_survive_ticket_round_trip() {
+        let root = test_root("unicode-paths").join("Brawlback テスト");
+        let game = root.join("Game Configs").join("My Game ゲーム");
+        let sd = game.join("カード").join("Project+ SD.raw");
+        let codes = game.join("コード").join("同期 codes.ini");
+        let nand = game.join("セーブ データ").join("NAND");
+        fs::create_dir_all(sd.parent().expect("SD parent")).expect("create SD directory");
+        fs::create_dir_all(codes.parent().expect("codes parent")).expect("create codes directory");
+        fs::create_dir_all(&nand).expect("create NAND directory");
+        fs::write(&sd, b"portable SD fixture").expect("write SD fixture");
+        fs::write(
+            &codes,
+            b"[Gecko]\n$Unicode path fixture\n04000000 60000000\n",
+        )
+        .expect("write Gecko fixture");
+        fs::write(
+            game.join("game.json"),
+            r#"{
+                "schema_version": 1,
+                "game_id": "PATH01",
+                "revision": 7,
+                "frame_boundary": "vi_end_field",
+                "gecko_codes": "コード/同期 codes.ini",
+                "sd_card": "カード/Project+ SD.raw",
+                "save": { "type": "wii_nand", "path": "セーブ データ/NAND" }
+            }"#,
+        )
+        .expect("write game config");
+
+        // Game-config paths deliberately use forward slashes. Path::join must interpret those
+        // portable manifest paths correctly while the resolved absolute paths remain native to
+        // the host OS (backslashes on Windows, forward slashes on Unix).
+        let config = resolve_game_config_from_root(&root.join("Game Configs"), "PATH01", 7)
+            .expect("resolve Unicode game config")
+            .expect("matching Unicode game config");
+        let resolved_sd = config.sd_card_path.expect("resolved SD path");
+        let resolved_codes = config.gecko_codes_path.expect("resolved Gecko path");
+        let resolved_nand = config.wii_nand_path.expect("resolved NAND path");
+        assert_eq!(resolved_sd, sd.canonicalize().expect("canonical SD path"));
+        assert_eq!(
+            resolved_codes,
+            codes.canonicalize().expect("canonical Gecko path")
+        );
+        assert_eq!(
+            resolved_nand,
+            nand.canonicalize().expect("canonical NAND path")
+        );
+
+        let assignment: MatchAssignmentV1 = serde_json::from_value(serde_json::json!({
+            "type": "match_found",
+            "contract_version": 1,
+            "match_id": "unicode-path-match",
+            "player_id": "player-one",
+            "seat": 1,
+            "players": [{
+                "player_id": "player-one",
+                "display_name": "プレイヤー One",
+                "seat": 1,
+                "controller_type": "gamecube",
+                "controller_tag": "P1",
+                "controller_profile": ""
+            }],
+            "rendezvous_addr": "127.0.0.1:43113",
+            "rendezvous_token": "fixture-token",
+            "expires_at": "2026-10-19T12:00:00Z",
+            "test_solo": true,
+            "game": "dolphin:PATH01:7",
+            "input_delay_mode": "safe",
+            "rollback_window_override": 5,
+            "frame_boundary": 2
+        }))
+        .expect("construct managed assignment");
+        let mut ticket = ManagedLaunchTicketV1::from(assignment);
+        ticket.game_id = "PATH01".into();
+        ticket.game_revision = 7;
+        ticket.gecko_codes_path = resolved_codes.to_string_lossy().into_owned();
+        ticket.sd_card_path = resolved_sd.to_string_lossy().into_owned();
+        ticket.wii_nand_path = resolved_nand.to_string_lossy().into_owned();
+        ticket.status_path = root
+            .join("状態 files")
+            .join("session status.json")
+            .to_string_lossy()
+            .into_owned();
+        ticket.replay_output_path = root.join("リプレイ files").to_string_lossy().into_owned();
+        finalize_managed_launch_ticket(&mut ticket).expect("finalize managed ticket");
+
+        let ticket_path = root.join("発行 tickets").join("launch ticket.json");
+        fs::create_dir_all(ticket_path.parent().expect("ticket parent"))
+            .expect("create ticket directory");
+        publish_launch_ticket(&ticket_path, &ticket).expect("publish managed ticket");
+        let decoded: ManagedLaunchTicketV1 =
+            serde_json::from_slice(&fs::read(&ticket_path).expect("read managed ticket"))
+                .expect("decode managed ticket");
+
+        assert_eq!(
+            PathBuf::from(decoded.sd_card_path)
+                .canonicalize()
+                .expect("round-trip SD path"),
+            resolved_sd
+        );
+        assert_eq!(
+            PathBuf::from(decoded.gecko_codes_path)
+                .canonicalize()
+                .expect("round-trip Gecko path"),
+            resolved_codes
+        );
+        assert_eq!(
+            PathBuf::from(decoded.wii_nand_path)
+                .canonicalize()
+                .expect("round-trip NAND path"),
+            resolved_nand
+        );
+        assert!(Path::new(&decoded.status_path).ends_with("session status.json"));
+        assert!(Path::new(&decoded.replay_output_path).ends_with("リプレイ files"));
+
+        fs::remove_dir_all(test_root("unicode-paths")).expect("remove Unicode path fixture");
+    }
+
+    #[test]
     fn rejects_assets_outside_the_config_directory() {
         let root = test_root("escape");
         let game = root.join("test-game");
