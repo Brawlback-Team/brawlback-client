@@ -1,5 +1,5 @@
 import type { ClientUpdate } from "./app-model";
-import type { ClientSettings, ServerEvent, User } from "./types";
+import type { ClientSettings, FrameBoundary, MatchFound, ServerEvent, User } from "./types";
 
 export interface AuthResult {
   token: string;
@@ -7,6 +7,69 @@ export interface AuthResult {
 }
 
 export class AuthenticationRequiredError extends Error {}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFrameBoundary(value: unknown): value is FrameBoundary {
+  return Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 5;
+}
+
+function parseMatchFound(value: Record<string, unknown>): MatchFound {
+  const invalid = [];
+  if (value.contract_version !== 1) invalid.push("contract_version");
+  if (typeof value.match_id !== "string" || !value.match_id) invalid.push("match_id");
+  if (typeof value.player_id !== "string" || !value.player_id) invalid.push("player_id");
+  if (!Number.isInteger(value.seat) || Number(value.seat) < 1 || Number(value.seat) > 4) invalid.push("seat");
+  if (typeof value.rendezvous_addr !== "string" || !value.rendezvous_addr) invalid.push("rendezvous_addr");
+  if (typeof value.rendezvous_token !== "string" || !value.rendezvous_token) invalid.push("rendezvous_token");
+  if (typeof value.expires_at !== "string" || !value.expires_at) invalid.push("expires_at");
+  if (typeof value.test_solo !== "boolean") invalid.push("test_solo");
+  if (typeof value.game !== "string" || !value.game) invalid.push("game");
+  if (!["safe", "normal", "aggressive"].includes(String(value.input_delay_mode))) invalid.push("input_delay_mode");
+  if (value.rollback_window_override !== undefined &&
+      (!Number.isInteger(value.rollback_window_override) || Number(value.rollback_window_override) < 1 || Number(value.rollback_window_override) > 10))
+    invalid.push("rollback_window_override");
+  if (!isFrameBoundary(value.frame_boundary)) invalid.push("frame_boundary");
+
+  const players = value.players;
+  if (!Array.isArray(players) || players.length < 1 || players.length > 4) {
+    invalid.push("players");
+  } else {
+    const seats = new Set();
+    for (const [index, player] of players.entries()) {
+      if (!isRecord(player) ||
+          typeof player.player_id !== "string" || !player.player_id ||
+          typeof player.display_name !== "string" || !player.display_name ||
+          !Number.isInteger(player.seat) || Number(player.seat) < 1 || Number(player.seat) > 4 ||
+          typeof player.controller_type !== "string" || !player.controller_type ||
+          typeof player.controller_tag !== "string" ||
+          typeof player.controller_profile !== "string") {
+        invalid.push(`players[${index}]`);
+        continue;
+      }
+      seats.add(player.seat);
+    }
+    if (seats.size !== players.length ||
+        players.some((_, index) => !seats.has(index + 1))) invalid.push("players.seats");
+    if (typeof value.player_id === "string" && Number.isInteger(value.seat) &&
+        !players.some((player) => isRecord(player) && player.player_id === value.player_id && player.seat === value.seat))
+      invalid.push("player_id/seat");
+    if (typeof value.test_solo === "boolean" && value.test_solo !== (players.length === 1))
+      invalid.push("test_solo/players");
+  }
+  if (invalid.length > 0)
+    throw new Error(`Server sent an invalid match_found contract: ${[...new Set(invalid)].join(", ")}`);
+  return value as unknown as MatchFound;
+}
+
+export function parseServerEvent(value: unknown): ServerEvent {
+  if (!isRecord(value) || typeof value.type !== "string")
+    throw new Error("Server sent an invalid message");
+  if (value.type === "match_found") return parseMatchFound(value);
+  return value as ServerEvent;
+}
 
 function httpBase(serverUrl: string): string {
   const url = new URL(serverUrl);
@@ -113,9 +176,10 @@ export async function connectSocket(
   socket.onmessage = (message) => {
     let event: ServerEvent;
     try {
-      event = JSON.parse(String(message.data)) as ServerEvent;
-    } catch {
-      onEvent({ type: "error", error: "Server sent an invalid message" });
+      event = parseServerEvent(JSON.parse(String(message.data)));
+    } catch (reason) {
+      const detail = reason instanceof Error ? reason.message : "Server sent an invalid message";
+      onEvent({ type: "error", error: detail });
       return;
     }
     try {

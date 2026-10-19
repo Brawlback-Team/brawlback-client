@@ -8,7 +8,7 @@ export interface User {
 }
 
 export type LatencyMode = "safe" | "normal" | "aggressive";
-export type FrameBoundary = 1 | 2 | 3 | 4 | 5;
+export type FrameBoundary = 0 | 1 | 2 | 3 | 4 | 5;
 export type AspectRatio = 0 | 1 | 2 | 3 | 4 | 5;
 export type VideoBackend = "D3D" | "D3D12" | "Vulkan" | "OGL";
 export type ControllerType = "gamecube" | "wiimote";
@@ -43,6 +43,7 @@ export interface RosterPlayer {
 
 export interface MatchFound {
   type: "match_found";
+  contract_version: 1;
   match_id: string;
   player_id: string;
   seat: number;
@@ -50,11 +51,11 @@ export interface MatchFound {
   rendezvous_addr: string;
   rendezvous_token: string;
   expires_at: string;
-  test_solo?: boolean;
+  test_solo: boolean;
   game: string;
   input_delay_mode: LatencyMode;
-  input_delay_override?: number;
   rollback_window_override?: number;
+  frame_boundary: FrameBoundary;
 }
 
 export interface ChatMessage {
@@ -144,7 +145,6 @@ export interface ClientSettings {
   enableNetplayReplays: boolean;
   enableRandomInputs: boolean;
   remoteRamMatch: boolean;
-  frameBoundary: FrameBoundary;
   startFullscreen: boolean;
   aspectRatio: AspectRatio;
   videoBackend: VideoBackend;

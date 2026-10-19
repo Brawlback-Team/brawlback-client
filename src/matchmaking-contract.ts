@@ -1,0 +1,34 @@
+import type { ControllerType, FrameBoundary, LatencyMode } from "./types";
+
+export interface SessionProposal {
+  input_delay_mode: LatencyMode;
+  rollback_window_override?: number;
+  frame_boundary: FrameBoundary;
+  controller_type: ControllerType;
+  controller_tag?: string;
+  controller_profile?: string;
+}
+
+export function buildSessionProposal(input: {
+  inputDelayMode: LatencyMode;
+  rollback: { rollback_window_override?: number };
+  frameBoundary: FrameBoundary;
+  controllerType: ControllerType;
+  controllerTag: { controller_tag?: string; controller_profile?: string };
+}): SessionProposal {
+  return {
+    input_delay_mode: input.inputDelayMode,
+    ...input.rollback,
+    frame_boundary: input.frameBoundary,
+    controller_type: input.controllerType,
+    ...input.controllerTag,
+  };
+}
+
+export function buildQueueJoinRequest(
+  game: string,
+  players: 2 | 4,
+  proposal: SessionProposal,
+) {
+  return { action: "queue_join" as const, game, mode: "unranked" as const, players, ...proposal };
+}

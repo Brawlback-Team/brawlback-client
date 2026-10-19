@@ -20,6 +20,9 @@ npm run design
 # Check and build the web interface
 npm run build
 
+# Run TypeScript contract, architecture, and type checks
+npm test
+
 # Build the release application and installers
 npm run tauri build
 

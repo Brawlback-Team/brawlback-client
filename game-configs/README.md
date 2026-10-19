@@ -20,7 +20,7 @@ GameConfigs/
   "schema_version": 1,
   "game_id": "STKE08",
   "revision": 0,
-  "frame_boundary": "vi_new_field",
+  "frame_boundary": "vi_pre_si_poll",
   "gecko_codes": "codes.ini",
   "sd_card": "sd.raw",
   "save": {
@@ -38,7 +38,8 @@ Required fields:
 
 Optional fields:
 
-- `frame_boundary`: `brawl_hook`, `vi_begin_field`, `vi_end_field`, or `vi_new_field`.
+- `frame_boundary`: `brawl_hook`, `vi_begin_field`, `vi_end_field`, `vi_new_field`,
+  `vi_pre_new_field`, or `vi_pre_si_poll`.
 - `gecko_codes`: a relative path to a Dolphin-style INI containing a `[Gecko]` section. Every code
   in the file is enabled and the host synchronizes that exact code set to every peer.
 - `sd_card`: a relative path to a `.raw` or `.img` SD-card image.
@@ -47,10 +48,15 @@ Optional fields:
   relative to the config directory. A `wii_data_bin` is imported into an isolated per-game NAND
   before NetPlay save synchronization.
 
-An omitted option preserves the normal Brawlback setting. The general default is `vi_end_field`;
-the built-in Brawl and Project+ launch modes use `vi_begin_field`. Configs apply to custom Dolphin
-games whose game ID and revision both match. Duplicate matches, unknown fields, missing assets,
-absolute paths, and paths escaping the config directory are rejected before Dolphin starts.
+An omitted option uses the generic `vi_pre_si_poll` default. The built-in Brawl and Project+
+launch modes have configs selecting `vi_begin_field`. Configs apply to games whose game ID and
+revision both match. Duplicate matches, unknown fields, missing assets, absolute paths, and paths
+escaping the config directory are rejected before matchmaking starts.
+
+The config value is a session proposal, not a local emulator override. The host's resolved value is
+included in matchmaking and returned to every peer in the match assignment. Every Dolphin then
+launches from that shared value, so a missing or different local config cannot silently select a
+different rollback boundary after the match is formed.
 
 Both peers must install the same config and adjacent assets. The matchmaking service does not
 transfer SD cards or save data.

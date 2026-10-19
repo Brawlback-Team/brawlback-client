@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ClientUpdate, ClientUpdatePhase, ClientUpdateProgress, CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
 import { normalizeBrawlTag, setupFileName } from "../app-model";
-import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, FrameBoundary, GameLobbySummary, VideoBackend } from "../types";
+import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, GameLobbySummary, VideoBackend } from "../types";
 import type { User } from "../types";
 import { countries } from "../countries";
 import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, UserAvatar } from "./shared";
@@ -255,7 +255,6 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
           <label className="settings-toggle"><span><strong>Enable Netplay Replays</strong></span><input type="checkbox" checked={settings.enableNetplayReplays} onChange={(event) => onChange({ ...settings, enableNetplayReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Enable Random Inputs</strong></span><input type="checkbox" checked={settings.enableRandomInputs} onChange={(event) => onChange({ ...settings, enableRandomInputs: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Remote RAM Match</strong></span><input type="checkbox" checked={settings.remoteRamMatch} onChange={(event) => onChange({ ...settings, remoteRamMatch: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
-          <label className="settings-select"><span><strong>VI Field Boundary</strong></span><span className="native-selector"><select value={settings.frameBoundary} onChange={(event) => onChange({ ...settings, frameBoundary: Number(event.target.value) as FrameBoundary })}><option value={1}>Begin Field</option><option value={2}>End Field</option><option value={3}>New Field</option><option value={4}>Pre-New Field</option><option value={5}>Pre-SI Poll</option></select><Icon name="chevron-down" /></span></label>
         </>}
         {actionError && <p className="error">{actionError}</p>}
       </section>

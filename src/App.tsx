@@ -10,9 +10,9 @@ import {
   gameName,
   games,
   isAspectRatio,
-  isFrameBoundary,
   isInternalResolution,
   isVideoBackend,
+  rollbackWindowProposal,
   SAFE_LATENCY_MODE,
   type ActiveView,
   type AuthMode,
@@ -42,6 +42,7 @@ import {
   loadClientState,
   openExternalUrl,
   refreshDolphinGameList,
+  resolveMatchFrameBoundary,
   saveClientState,
   selectOtherGamesFolder,
   selectSetupFile,
@@ -52,8 +53,10 @@ import {
   subscribePeerPingResult,
   subscribeDolphinStatus,
   subscribeFileDrop,
+  testServerOverride,
   validateSetupFile,
 } from "./services/native";
+import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
 import { MainView } from "./ui/MainView";
 import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SetupCallbacks } from "./ui/overlays";
@@ -66,6 +69,7 @@ function messageKey(): string {
 
 
 function App() {
+  const testServerOverrideRef = useRef<string | null>(null);
   const [settings, setSettings] = useState(defaultSettings);
   const [dolphinGames, setDolphinGames] = useState<DolphinGame[]>([]);
   const [stateLoaded, setStateLoaded] = useState(false);
@@ -125,8 +129,11 @@ function App() {
     let stopPeerPingListening: (() => void) | undefined;
     void subscribeDolphinStatus((payload) => {
       if (!launchedMatchesRef.current.has(payload.matchId)) return;
-      if (payload.state === "connecting") setLaunchState("connecting");
+      if (payload.state === "preparing") setLaunchState("launching");
+      else if (payload.state === "connecting") setLaunchState("connecting");
+      else if (payload.state === "synchronizing") setLaunchState("connecting");
       else if (payload.state === "started") setLaunchState("started");
+      else if (payload.state === "stopped") setLaunchState("idle");
       else {
         setLaunchState("failed");
         setError(payload.reason || "Dolphin could not start the game");
@@ -187,12 +194,13 @@ function App() {
   useEffect(() => {
     let disposed = false;
     const minimumBootDisplay = new Promise<void>((resolve) => window.setTimeout(resolve, 800));
-    const stateLoad = loadClientState()
-      .then(async (state) => {
+    const stateLoad = Promise.all([loadClientState(), testServerOverride()])
+      .then(async ([state, localServerOverride]) => {
+        testServerOverrideRef.current = localServerOverride;
         const loadedSettings: ClientSettings = {
-          serverUrl: ["", "ws://127.0.0.1:8080", "ws://localhost:8080"].includes(state.settings?.serverUrl?.trim() ?? "")
+          serverUrl: localServerOverride ?? (["", "ws://127.0.0.1:8080", "ws://localhost:8080"].includes(state.settings?.serverUrl?.trim() ?? "")
             ? defaultSettings.serverUrl
-            : state.settings.serverUrl.trim(),
+            : state.settings.serverUrl.trim()),
           settingsDefaultsVersion: state.settings?.settingsDefaultsVersion ?? defaultSettings.settingsDefaultsVersion,
           saveReplays: state.settings?.saveReplays ?? defaultSettings.saveReplays,
           disableProjectPlusMusic: state.settings?.disableProjectPlusMusic ?? defaultSettings.disableProjectPlusMusic,
@@ -200,9 +208,6 @@ function App() {
           enableNetplayReplays: state.settings?.enableNetplayReplays ?? defaultSettings.enableNetplayReplays,
           enableRandomInputs: state.settings?.enableRandomInputs ?? defaultSettings.enableRandomInputs,
           remoteRamMatch: state.settings?.remoteRamMatch ?? defaultSettings.remoteRamMatch,
-          frameBoundary: isFrameBoundary(state.settings?.frameBoundary)
-            ? state.settings.frameBoundary
-            : defaultSettings.frameBoundary,
           startFullscreen: state.settings?.startFullscreen ?? defaultSettings.startFullscreen,
           aspectRatio: isAspectRatio(state.settings?.aspectRatio)
             ? state.settings.aspectRatio
@@ -224,6 +229,7 @@ function App() {
           otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
           setupComplete: state.settings?.setupComplete ?? defaultSettings.setupComplete,
         };
+        settingsRef.current = loadedSettings;
         setSettings(loadedSettings);
         setToken(state.token ?? "");
         setUser(state.user ?? null);
@@ -263,7 +269,10 @@ function App() {
   useEffect(() => {
     if (!stateLoaded) return;
     const saveTimer = window.setTimeout(() => {
-      void saveClientState({ settings, token, user })
+      const persistedSettings = testServerOverrideRef.current
+        ? { ...settings, serverUrl: defaultSettings.serverUrl }
+        : settings;
+      void saveClientState({ settings: persistedSettings, token, user })
         .catch((reason) => setError(`Could not save local client settings: ${String(reason)}`));
     }, 100);
     return () => window.clearTimeout(saveTimer);
@@ -598,7 +607,19 @@ function App() {
     setUser(updated);
   }
 
-  function toggleQueue() {
+  async function sessionProposal(game: string) {
+    const customGame = customGameMapRef.current.get(game);
+    const frameBoundary = await resolveMatchFrameBoundary(game, customGame);
+    return buildSessionProposal({
+      inputDelayMode: SAFE_LATENCY_MODE,
+      rollback: rollbackWindowProposal(settingsRef.current),
+      frameBoundary,
+      controllerType: controllerTypeForSession(settingsRef.current),
+      controllerTag: controllerTagSessionFields(settingsRef.current, game),
+    });
+  }
+
+  async function toggleQueue() {
     if (queueState === "searching") {
       send({ action: "queue_leave" });
       setQueueState("idle");
@@ -611,11 +632,16 @@ function App() {
     }
     setMatch(null);
     setLaunchState("idle");
-    send({ action: "queue_join", game: queueGame, mode: "unranked", players: partySize, input_delay_mode: SAFE_LATENCY_MODE, controller_type: controllerTypeForSession(settingsRef.current), ...controllerTagSessionFields(settingsRef.current, queueGame) });
+    try {
+      send(buildQueueJoinRequest(queueGame, partySize, await sessionProposal(queueGame)));
+    } catch (reason) {
+      setError(String(reason));
+      return;
+    }
     setQueueState("searching");
   }
 
-  function joinGameLobby(lobby: GameLobbySummary, password = "") {
+  async function joinGameLobby(lobby: GameLobbySummary, password = "") {
     if (!isGameAvailable(lobby.game)) {
       setError(`${lobby.game_name || gameName(lobby.game, gameOptions)} is not available in your Dolphin game list`);
       return;
@@ -624,10 +650,14 @@ function App() {
       setPasswordLobby(lobby);
       return;
     }
-    send({ action: "game_lobby_join", lobby_id: lobby.id, password, input_delay_mode: SAFE_LATENCY_MODE, controller_type: controllerTypeForSession(settingsRef.current), ...controllerTagSessionFields(settingsRef.current, lobby.game) });
+    try {
+      send({ action: "game_lobby_join", lobby_id: lobby.id, password, ...(await sessionProposal(lobby.game)) });
+    } catch (reason) {
+      setError(String(reason));
+    }
   }
 
-  function createGameLobby(submission: CreateLobbySubmission) {
+  async function createGameLobby(submission: CreateLobbySubmission) {
     if (!isGameAvailable(submission.game)) {
       setError(`${gameName(submission.game, gameOptions)} is not available`);
       return;
@@ -641,37 +671,48 @@ function App() {
     };
     settingsRef.current = updatedSettings;
     setSettings(updatedSettings);
-    send({
-      action: "game_lobby_create",
-      name: submission.name,
-      game: submission.game,
-      game_name: gameName(submission.game, gameOptions),
-      max_players: submission.maxPlayers,
-      password: submission.password,
-      input_delay_mode: SAFE_LATENCY_MODE,
-      controller_type: controllerTypeForSession(settingsRef.current),
-      ...controllerTagSessionFields(settingsRef.current, submission.game),
-    });
+    try {
+      send({
+        action: "game_lobby_create",
+        name: submission.name,
+        game: submission.game,
+        game_name: gameName(submission.game, gameOptions),
+        max_players: submission.maxPlayers,
+        password: submission.password,
+        ...(await sessionProposal(submission.game)),
+      });
+    } catch (reason) {
+      setError(String(reason));
+    }
   }
 
-  function challengePlayer(player: User) {
+  async function challengePlayer(player: User) {
     if (!isGameAvailable(challengeGame)) {
       setError(challengeGame === "project-plus" ? "Project+ is not configured" : "Brawl is not configured");
       setShowSetup(true);
       return;
     }
-    send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, input_delay_mode: SAFE_LATENCY_MODE, controller_type: controllerTypeForSession(settingsRef.current), ...controllerTagSessionFields(settingsRef.current, challengeGame) });
+    try {
+      send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, ...(await sessionProposal(challengeGame)) });
+    } catch (reason) {
+      setError(String(reason));
+    }
     setPlayerMenu(null);
   }
 
-  function respondToChallenge(accept: boolean) {
+  async function respondToChallenge(accept: boolean) {
     if (!incomingChallenge) return;
     if (accept && !isGameAvailable(incomingChallenge.game)) {
       setError(`${gameName(incomingChallenge.game, gameOptions)} is not configured`);
       setShowSetup(true);
       return;
     }
-    send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept, input_delay_mode: SAFE_LATENCY_MODE, controller_type: controllerTypeForSession(settingsRef.current), ...controllerTagSessionFields(settingsRef.current, incomingChallenge.game) });
+    try {
+      send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept, ...(await sessionProposal(incomingChallenge.game)) });
+    } catch (reason) {
+      setError(String(reason));
+      return;
+    }
     setIncomingChallenge(null);
   }
 

@@ -1,4 +1,4 @@
-import type { AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, FrameBoundary, LatencyMode, User, VideoBackend } from "./types";
+import type { AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, User, VideoBackend } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -52,8 +52,10 @@ export interface DolphinExited {
 }
 
 export interface DolphinStatus {
+  schemaVersion: 1;
   matchId: string;
-  state: "connecting" | "started" | "failed";
+  sequence: number;
+  state: "preparing" | "connecting" | "synchronizing" | "started" | "failed" | "stopped";
   reason: string;
 }
 
@@ -166,7 +168,33 @@ const BRAWL_DEFAULT_LAYOUT: number[] = [
 ];
 
 export function normalizeBrawlTag(value: string): string {
-  return value.replace(/[^A-Za-z0-9.!?-]/g, "").slice(0, 5);
+  // This is Brawl's literal sora_menu_name keyboard repertoire. Dolphin converts the supported
+  // narrow aliases below to the exact fullwidth UTF-16BE code units stored in autosv0.bin.
+  const keyboardCharacters = new Set(Array.from(
+    "　＠（）＾：；ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ" +
+    "ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ！？＆％＄・，．／～" +
+    "１２３４５６７８９－＋×＝０" +
+    "ÀÁÂÄàáâäÇçÈÉÊËèéêëÌÍÎÏìíîïÒÓÔÖŒòóôöœÑñßÞþÙÚÛÜùúûü" +
+    "¡¿￡€＿′°＃↑↓→←" +
+    "あいうえおぁぃぅぇぉかきくけこさしすせそたちつてとっなにぬねのはひふへほ" +
+    "まみむめもやゆよゃゅょらりるれろわをんゎー、。" +
+    "がぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽ" +
+    "アイウエオァィゥェォカキクケコサシスセソタチツテトッナニヌネノハヒフヘホ" +
+    "マミムメモヤユヨャュョラリルレロワヲンヮ" +
+    "ガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポヴ",
+  ));
+  const narrowAliases = new Set(Array.from(
+    " !#$%&'()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ^_abcdefghijklmnopqrstuvwxyz~·£",
+  ));
+
+  const normalized: string[] = [];
+  for (const character of value.normalize("NFC")) {
+    if (keyboardCharacters.has(character) || narrowAliases.has(character)) {
+      normalized.push(character);
+      if (normalized.length === 5) break;
+    }
+  }
+  return normalized.join("");
 }
 
 export function controllerTagSessionFields(settings: ClientSettings, game: string): { controller_tag: string; controller_profile: string } {
@@ -206,8 +234,14 @@ export function controllerTypeForSession(settings: ClientSettings): ClientSettin
   return settings.enableRandomInputs ? "gamecube" : settings.controllerType;
 }
 
+export function rollbackWindowProposal(settings: ClientSettings): { rollback_window_override?: number } {
+  return settings.latencyOverrideEnabled
+    ? { rollback_window_override: settings.latencyOverrideRollback }
+    : {};
+}
+
 export const defaultSettings: ClientSettings = {
-  serverUrl: "ws://15.204.91.26",
+  serverUrl: import.meta.env.VITE_BRAWLBACK_SERVER_URL?.trim() || "ws://15.204.91.26",
   settingsDefaultsVersion: 3,
   saveReplays: true,
   disableProjectPlusMusic: false,
@@ -215,7 +249,6 @@ export const defaultSettings: ClientSettings = {
   enableNetplayReplays: true,
   enableRandomInputs: false,
   remoteRamMatch: false,
-  frameBoundary: 2,
   startFullscreen: false,
   aspectRatio: 5,
   videoBackend: "D3D",
@@ -231,10 +264,6 @@ export const defaultSettings: ClientSettings = {
   otherGamesPath: "",
   setupComplete: false,
 };
-
-export function isFrameBoundary(value: unknown): value is FrameBoundary {
-  return value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
-}
 
 export function isAspectRatio(value: unknown): value is AspectRatio {
   return value === 0 || value === 1 || value === 2 || value === 3 || value === 4 || value === 5;

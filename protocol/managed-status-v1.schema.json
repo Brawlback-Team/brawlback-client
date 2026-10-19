@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brawlback.net/protocol/managed-status-v1.schema.json",
+  "title": "Brawlback Managed Status V1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "matchId", "sequence", "state", "reason"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "matchId": { "type": "string", "minLength": 1 },
+    "sequence": { "type": "integer", "minimum": 1 },
+    "state": { "enum": ["preparing", "connecting", "synchronizing", "started", "failed", "stopped"] },
+    "reason": { "type": "string" },
+    "errorCode": { "type": "string" },
+    "processId": { "type": "integer", "minimum": 1 }
+  }
+}

@@ -12,10 +12,22 @@ import type {
   ReplayEntry,
   SetupKind,
 } from "../app-model";
-import type { ClientSettings, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult } from "../types";
+import type {
+  ClientSettings,
+  FrameBoundary,
+  IncomingChallenge,
+  MatchFound,
+  OutgoingChallenge,
+  PeerPingResult,
+} from "../types";
+import { buildManagedLaunchRequest } from "../launch-contract";
 
 export function loadClientState(): Promise<ClientState> {
   return invoke<ClientState>("load_client_state");
+}
+
+export function testServerOverride(): Promise<string | null> {
+  return invoke<string | null>("test_server_override");
 }
 
 export function currentClientVersion(): Promise<string> {
@@ -84,36 +96,22 @@ export function launchDolphinMatch(
   gamecubeMemoryCardPath = "",
   wiiNandPath = "",
 ): Promise<void> {
-  const launchTicket = {
-    ...ticket,
-    frame_boundary: settings.frameBoundary,
-    ...(settings.latencyOverrideEnabled
-      ? {
-        input_delay_override: settings.latencyOverrideDelay,
-        rollback_window_override: settings.latencyOverrideRollback,
-      }
-      : {}),
-  };
   return invoke("launch_dolphin", {
-    saveReplays: settings.saveReplays,
-    disableProjectPlusMusic: settings.disableProjectPlusMusic,
-    enableDeepLogging: settings.enableDeepLogging,
-    enableNetplayReplays: settings.enableNetplayReplays,
-    enableRandomInputs: settings.enableRandomInputs,
-    remoteRamMatch: settings.remoteRamMatch,
-    startFullscreen: settings.startFullscreen,
-    aspectRatio: settings.aspectRatio,
-    videoBackend: settings.videoBackend,
-    internalResolution: settings.internalResolution,
-    brawlIsoPath: settings.brawlIsoPath,
-    projectPlusSdPath: settings.projectPlusSdPath,
-    gamecubeMemoryCardPath,
-    wiiNandPath,
-    customGamePath: customGame?.path ?? "",
+    request: buildManagedLaunchRequest(
+      ticket,
+      settings,
+      customGame,
+      gamecubeMemoryCardPath,
+      wiiNandPath,
+    ),
+  });
+}
+
+export function resolveMatchFrameBoundary(game: string, customGame?: DolphinGame): Promise<FrameBoundary> {
+  return invoke<FrameBoundary>("resolve_match_frame_boundary", {
+    game,
     customGameId: customGame?.gameId ?? "",
     customGameRevision: customGame?.revision ?? 0,
-    customGamePlatform: customGame?.platform ?? 2,
-    ticket: launchTicket,
   });
 }
 

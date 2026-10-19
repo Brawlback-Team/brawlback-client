@@ -708,11 +708,18 @@ struct DolphinExited {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
 struct DolphinStatus {
+    schema_version: u8,
     match_id: String,
+    sequence: u64,
     state: String,
     #[serde(default)]
     reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    process_id: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -746,14 +753,12 @@ struct ClientSettings {
     disable_project_plus_music: bool,
     #[serde(default = "default_enable_deep_logging")]
     enable_deep_logging: bool,
-    #[serde(default = "default_enable_netplay_replays", alias = "enableDtmReplays")]
+    #[serde(default = "default_enable_netplay_replays")]
     enable_netplay_replays: bool,
     #[serde(default)]
     enable_random_inputs: bool,
     #[serde(default)]
     remote_ram_match: bool,
-    #[serde(default = "default_frame_boundary")]
-    frame_boundary: u8,
     #[serde(default)]
     start_fullscreen: bool,
     #[serde(default = "default_aspect_ratio")]
@@ -802,10 +807,6 @@ fn default_latency_override_delay() -> u32 {
 
 fn default_latency_override_rollback() -> u32 {
     5
-}
-
-fn default_frame_boundary() -> u8 {
-    2
 }
 
 fn default_aspect_ratio() -> u8 {
@@ -889,7 +890,9 @@ impl Default for ControllerTagProfile {
 impl Default for ClientSettings {
     fn default() -> Self {
         Self {
-            server_url: "ws://15.204.91.26".into(),
+            // App.tsx supplies the build's authoritative server URL. Keeping the native default
+            // empty prevents a stale endpoint compiled into Rust from overriding that value.
+            server_url: String::new(),
             settings_defaults_version: CLIENT_SETTINGS_DEFAULTS_VERSION,
             save_replays: default_save_replays(),
             disable_project_plus_music: false,
@@ -897,7 +900,6 @@ impl Default for ClientSettings {
             enable_netplay_replays: default_enable_netplay_replays(),
             enable_random_inputs: false,
             remote_ram_match: false,
-            frame_boundary: default_frame_boundary(),
             start_fullscreen: false,
             aspect_ratio: default_aspect_ratio(),
             video_backend: default_video_backend(),
@@ -941,16 +943,17 @@ struct RosterPlayer {
     player_id: String,
     display_name: String,
     seat: u8,
-    #[serde(default)]
     controller_type: ControllerType,
-    #[serde(default)]
     controller_tag: String,
-    #[serde(default)]
     controller_profile: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct MatchTicket {
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatchAssignmentV1 {
+    #[serde(rename = "type")]
+    event_type: String,
+    contract_version: u8,
     match_id: String,
     player_id: String,
     seat: u8,
@@ -958,49 +961,146 @@ struct MatchTicket {
     rendezvous_addr: String,
     rendezvous_token: String,
     expires_at: String,
-    #[serde(default)]
     test_solo: bool,
     game: String,
-    #[serde(default)]
     input_delay_mode: LatencyMode,
-    #[serde(default)]
-    input_delay_override: Option<u32>,
-    #[serde(default)]
     rollback_window_override: Option<u32>,
-    #[serde(default = "default_enable_deep_logging")]
-    enable_deep_logging: bool,
-    #[serde(default = "default_enable_netplay_replays")]
-    enable_netplay_replays: bool,
-    #[serde(default)]
-    enable_random_inputs: bool,
-    #[serde(default)]
-    remote_ram_match: bool,
-    #[serde(default = "default_frame_boundary")]
     frame_boundary: u8,
-    #[serde(default)]
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManagedLaunchTicketV1 {
+    schema_version: u8,
+    mode: String,
+    match_id: String,
+    player_id: String,
+    seat: u8,
+    players: Vec<RosterPlayer>,
+    rendezvous_addr: String,
+    rendezvous_token: String,
+    expires_at: String,
+    test_solo: bool,
+    game: String,
+    input_delay_mode: LatencyMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_delay_override: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rollback_window_override: Option<u32>,
+    enable_deep_logging: bool,
+    enable_netplay_replays: bool,
+    enable_random_inputs: bool,
+    remote_ram_match: bool,
+    aspect_ratio: u8,
+    video_backend: String,
+    internal_resolution: u8,
+    frame_boundary: u8,
     gecko_codes_path: String,
-    #[serde(default)]
     wii_save_data_bin_path: String,
-    #[serde(default)]
     disable_project_plus_music: bool,
-    #[serde(default)]
     brawl_iso_path: String,
-    #[serde(default)]
     project_plus_sd_path: String,
-    #[serde(default)]
     sd_card_path: String,
-    #[serde(default)]
     game_path: String,
-    #[serde(default)]
     game_id: String,
-    #[serde(default)]
     game_revision: u16,
-    #[serde(default = "default_wii_platform")]
     game_platform: u8,
-    #[serde(default)]
     status_path: String,
-    #[serde(default)]
     replay_output_path: String,
+    save_replays: bool,
+    start_fullscreen: bool,
+    gamecube_memory_card_path: String,
+    wii_nand_path: String,
+    #[serde(default)]
+    session_fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replay_input_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stress_test: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    simulate_remote_p2: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native_stress: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stress_interval: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    full_scan_benchmark: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    full_scan_keep_tracking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parallel_dirty_compare: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tracked_bitmap_clear: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compare_confirmed_ram: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compare_confirmed_video: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stop_ram_compare_on_mismatch: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coarse_fifo_timing: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    late_vi_guard: Option<bool>,
+}
+
+impl From<MatchAssignmentV1> for ManagedLaunchTicketV1 {
+    fn from(assignment: MatchAssignmentV1) -> Self {
+        Self {
+            schema_version: 1,
+            mode: "netplay".into(),
+            match_id: assignment.match_id,
+            player_id: assignment.player_id,
+            seat: assignment.seat,
+            players: assignment.players,
+            rendezvous_addr: assignment.rendezvous_addr,
+            rendezvous_token: assignment.rendezvous_token,
+            expires_at: assignment.expires_at,
+            test_solo: assignment.test_solo,
+            game: assignment.game,
+            input_delay_mode: assignment.input_delay_mode,
+            input_delay_override: None,
+            rollback_window_override: assignment.rollback_window_override,
+            enable_deep_logging: false,
+            enable_netplay_replays: false,
+            enable_random_inputs: false,
+            remote_ram_match: false,
+            aspect_ratio: default_aspect_ratio(),
+            video_backend: default_video_backend(),
+            internal_resolution: default_internal_resolution(),
+            frame_boundary: assignment.frame_boundary,
+            gecko_codes_path: String::new(),
+            wii_save_data_bin_path: String::new(),
+            disable_project_plus_music: false,
+            brawl_iso_path: String::new(),
+            project_plus_sd_path: String::new(),
+            sd_card_path: String::new(),
+            game_path: String::new(),
+            game_id: String::new(),
+            game_revision: 0,
+            game_platform: default_wii_platform(),
+            status_path: String::new(),
+            replay_output_path: String::new(),
+            save_replays: true,
+            start_fullscreen: false,
+            gamecube_memory_card_path: String::new(),
+            wii_nand_path: String::new(),
+            session_fingerprint: String::new(),
+            replay_input_path: None,
+            stress_test: None,
+            simulate_remote_p2: None,
+            native_stress: None,
+            stress_interval: None,
+            full_scan_benchmark: None,
+            full_scan_keep_tracking: None,
+            parallel_dirty_compare: None,
+            tracked_bitmap_clear: None,
+            compare_confirmed_ram: None,
+            compare_confirmed_video: None,
+            stop_ram_compare_on_mismatch: None,
+            coarse_fifo_timing: None,
+            late_vi_guard: None,
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -1026,6 +1126,459 @@ const NETPLAY_REPLAY_MAGIC: &[u8; 8] = b"BBNPR\0\r\n";
 fn default_wii_platform() -> u8 {
     2
 }
+
+fn validate_match_contract_version(version: u8) -> Result<(), String> {
+    if version == 1 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Unsupported matchmaking contract version {version}; this client supports version 1"
+        ))
+    }
+}
+
+fn write_file_atomic(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let file_name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| format!("Invalid output path: {}", path.display()))?;
+    let temporary = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+    let _ = fs::remove_file(&temporary);
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temporary)
+            .map_err(|error| format!("Could not create {}: {error}", temporary.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|error| format!("Could not restrict {}: {error}", temporary.display()))?;
+        }
+        file.write_all(contents)
+            .map_err(|error| format!("Could not write {}: {error}", temporary.display()))?;
+        file.sync_all()
+            .map_err(|error| format!("Could not flush {}: {error}", temporary.display()))?;
+        fs::rename(&temporary, path).map_err(|error| {
+            format!(
+                "Could not publish {} as {}: {error}",
+                temporary.display(),
+                path.display()
+            )
+        })
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn publish_launch_ticket<T: Serialize>(path: &Path, ticket: &T) -> Result<(), String> {
+    let encoded = serde_json::to_vec(ticket)
+        .map_err(|error| format!("Could not encode the managed launch ticket: {error}"))?;
+    write_file_atomic(path, &encoded)
+}
+
+fn unique_launch_suffix() -> Result<String, String> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("The system clock is invalid: {error}"))?
+        .as_nanos();
+    Ok(format!("{}-{nanos}", std::process::id()))
+}
+
+fn managed_session_fingerprint(ticket: &ManagedLaunchTicketV1) -> Result<String, String> {
+    let hash_small_file = |path: &str| -> Result<Option<String>, String> {
+        if path.is_empty() {
+            return Ok(None);
+        }
+        let metadata = fs::metadata(path)
+            .map_err(|error| format!("Could not fingerprint managed asset {path}: {error}"))?;
+        if metadata.len() > 64 * 1024 * 1024 {
+            return Err(format!(
+                "Managed metadata asset is unexpectedly large: {path}"
+            ));
+        }
+        let contents = fs::read(path)
+            .map_err(|error| format!("Could not fingerprint managed asset {path}: {error}"))?;
+        Ok(Some(format!("{:x}", Sha256::digest(contents))))
+    };
+    let sd_size = if ticket.sd_card_path.is_empty() {
+        None
+    } else {
+        Some(
+            fs::metadata(&ticket.sd_card_path)
+                .map_err(|error| {
+                    format!(
+                        "Could not fingerprint managed SD card {}: {error}",
+                        ticket.sd_card_path
+                    )
+                })?
+                .len(),
+        )
+    };
+    let project_plus_sd_identity = if ticket.game == "project-plus" {
+        Some(project_plus_sd_manifest()?.sha256.to_ascii_lowercase())
+    } else {
+        None
+    };
+    let shared = serde_json::json!({
+        "contract": 1,
+        "game": ticket.game,
+        "game_id": ticket.game_id,
+        "game_revision": ticket.game_revision,
+        "game_platform": ticket.game_platform,
+        "players": ticket.players,
+        "input_delay_mode": ticket.input_delay_mode,
+        "rollback_window_override": ticket.rollback_window_override,
+        "frame_boundary": ticket.frame_boundary,
+        "disable_project_plus_music": ticket.disable_project_plus_music,
+        "gecko_codes_sha256": hash_small_file(&ticket.gecko_codes_path)?,
+        "wii_save_sha256": hash_small_file(&ticket.wii_save_data_bin_path)?,
+        "sd_size": sd_size,
+        "project_plus_sd_sha256": project_plus_sd_identity,
+        "save_mode": if !ticket.gamecube_memory_card_path.is_empty() {
+            "gamecube_memory_card"
+        } else if !ticket.wii_nand_path.is_empty() {
+            "wii_nand"
+        } else {
+            "default"
+        },
+    });
+    let encoded = serde_json::to_vec(&shared).map_err(|error| error.to_string())?;
+    Ok(format!("{:x}", Sha256::digest(encoded)))
+}
+
+fn finalize_managed_launch_ticket(ticket: &mut ManagedLaunchTicketV1) -> Result<(), String> {
+    if ticket.schema_version != 1 || ticket.mode != "netplay" {
+        return Err("Only Managed Launch V1 netplay tickets can be finalized".into());
+    }
+    if ticket.match_id.is_empty()
+        || ticket.player_id.is_empty()
+        || ticket.game.is_empty()
+        || ticket.rendezvous_addr.is_empty()
+        || ticket.rendezvous_token.is_empty()
+        || ticket.status_path.is_empty()
+    {
+        return Err("The managed launch identity is incomplete".into());
+    }
+    if ticket.players.is_empty()
+        || ticket.players.len() > 4
+        || ticket.seat == 0
+        || usize::from(ticket.seat) > ticket.players.len()
+    {
+        return Err("The managed launch roster is invalid".into());
+    }
+    let mut seats = std::collections::BTreeSet::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for player in &ticket.players {
+        if player.player_id.is_empty()
+            || player.display_name.is_empty()
+            || player.seat == 0
+            || player.seat > 4
+            || !seats.insert(player.seat)
+            || !ids.insert(player.player_id.as_str())
+        {
+            return Err("The managed launch roster contains duplicate or invalid players".into());
+        }
+    }
+    if seats.iter().copied().ne(1..=ticket.players.len() as u8)
+        || ticket.test_solo != (ticket.players.len() == 1)
+    {
+        return Err("The managed launch roster is not contiguous".into());
+    }
+    if ticket.aspect_ratio > 5
+        || !(1..=12).contains(&ticket.internal_resolution)
+        || ticket.frame_boundary > 5
+        || !matches!(
+            ticket.video_backend.as_str(),
+            "D3D" | "D3D12" | "Vulkan" | "OGL"
+        )
+        || ticket.input_delay_override.is_some_and(|value| value > 60)
+        || ticket
+            .rollback_window_override
+            .is_some_and(|value| !(1..=10).contains(&value))
+    {
+        return Err("The managed launch settings are outside their supported ranges".into());
+    }
+    if !ticket.gamecube_memory_card_path.is_empty() && !ticket.wii_nand_path.is_empty() {
+        return Err(
+            "A managed launch cannot use a GameCube memory card and Wii NAND override together"
+                .into(),
+        );
+    }
+    let stress = ticket.stress_test.unwrap_or(false);
+    let native_stress = ticket.native_stress.unwrap_or(false);
+    let simulated_peer = ticket.simulate_remote_p2.unwrap_or(false);
+    if (native_stress || simulated_peer) && (ticket.players.len() != 1 || ticket.seat != 1) {
+        return Err("Solo rollback diagnostics require a one-player seat-one roster".into());
+    }
+    if native_stress && (!stress || simulated_peer) {
+        return Err("Native rollback stress settings are inconsistent".into());
+    }
+    if stress && ticket.rollback_window_override.is_none() {
+        return Err("Rollback stress requires an explicit rollback window".into());
+    }
+    ticket.session_fingerprint = managed_session_fingerprint(ticket)?;
+    Ok(())
+}
+
+/// Headless entry point used by developer harnesses. It uses the same strict model, validation,
+/// fingerprinting, atomic publication, and permissions as a production managed launch.
+pub fn build_managed_ticket_file(input_path: &Path, output_path: &Path) -> Result<(), String> {
+    let encoded = fs::read(input_path)
+        .map_err(|error| format!("Could not read {}: {error}", input_path.display()))?;
+    let mut ticket: ManagedLaunchTicketV1 = serde_json::from_slice(&encoded)
+        .map_err(|error| format!("The managed launch request is invalid: {error}"))?;
+    finalize_managed_launch_ticket(&mut ticket)?;
+    publish_launch_ticket(output_path, &ticket)
+}
+
+#[cfg(test)]
+mod managed_contract_tests {
+    use super::*;
+
+    fn assignment_json() -> serde_json::Value {
+        serde_json::json!({
+            "type": "match_found",
+            "contract_version": 1,
+            "match_id": "match-fixture",
+            "player_id": "player-one",
+            "seat": 1,
+            "players": [{
+                "player_id": "player-one",
+                "display_name": "Player One",
+                "seat": 1,
+                "controller_type": "gamecube",
+                "controller_tag": "P1",
+                "controller_profile": "001122"
+            }],
+            "rendezvous_addr": "match.example.invalid:9000",
+            "rendezvous_token": "fixture-token",
+            "expires_at": "2026-10-19T12:00:00Z",
+            "test_solo": true,
+            "game": "project-plus",
+            "input_delay_mode": "safe",
+            "frame_boundary": 1
+        })
+    }
+
+    fn launch_command_request_json() -> serde_json::Value {
+        serde_json::json!({
+            "assignment": assignment_json(),
+            "saveReplays": true,
+            "disableProjectPlusMusic": false,
+            "enableDeepLogging": false,
+            "enableNetplayReplays": true,
+            "enableRandomInputs": false,
+            "remoteRamMatch": false,
+            "startFullscreen": false,
+            "aspectRatio": 5,
+            "videoBackend": "D3D",
+            "internalResolution": 1,
+            "latencyOverrideEnabled": false,
+            "latencyOverrideDelay": 1,
+            "brawlIsoPath": "fixtures/brawl.iso",
+            "projectPlusSdPath": "fixtures/sd.raw",
+            "gamecubeMemoryCardPath": "",
+            "wiiNandPath": "",
+            "customGamePath": "",
+            "customGameId": "",
+            "customGameRevision": 0,
+            "customGamePlatform": 2
+        })
+    }
+
+    #[test]
+    fn tauri_launch_command_accepts_the_exact_typescript_envelope() {
+        let request: ManagedLaunchRequest = serde_json::from_value(launch_command_request_json())
+            .expect("deserialize the launch_dolphin request envelope");
+        assert_eq!(request.assignment.frame_boundary, 1);
+        assert_eq!(request.assignment.contract_version, 1);
+        assert!(request.enable_netplay_replays);
+    }
+
+    #[test]
+    fn tauri_launch_command_rejects_assignment_without_frame_boundary() {
+        let mut request = launch_command_request_json();
+        request["assignment"]
+            .as_object_mut()
+            .expect("assignment object")
+            .remove("frame_boundary");
+        let error = serde_json::from_value::<ManagedLaunchRequest>(request)
+            .err()
+            .expect("missing negotiated boundary must fail");
+        assert!(error.to_string().contains("frame_boundary"));
+    }
+
+    #[test]
+    fn local_server_override_accepts_loopback_ports_only() {
+        for url in [
+            "ws://127.0.0.1:8080",
+            "ws://127.0.0.1:18080",
+            "ws://localhost:49152",
+        ] {
+            let arguments = ["--test-server-url".to_string(), url.to_string()];
+            assert_eq!(
+                test_server_override_from_args(arguments),
+                Some(url.to_string())
+            );
+        }
+        for url in [
+            "ws://15.204.91.26:8080",
+            "wss://127.0.0.1:8080",
+            "ws://127.0.0.1:0",
+            "ws://127.0.0.1:8080/path",
+            "ws://localhost:not-a-port",
+        ] {
+            let arguments = ["--test-server-url".to_string(), url.to_string()];
+            assert_eq!(test_server_override_from_args(arguments), None);
+        }
+    }
+
+    #[test]
+    fn native_settings_do_not_embed_a_server_endpoint() {
+        assert!(ClientSettings::default().server_url.is_empty());
+    }
+
+    #[test]
+    fn canonical_managed_launch_fixture_matches_ticket_contract() {
+        let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../protocol/testdata/managed-launch-v1.json");
+        let fixture: serde_json::Value =
+            serde_json::from_slice(&fs::read(fixture_path).expect("read managed launch fixture"))
+                .expect("parse managed launch fixture");
+
+        let assignment: MatchAssignmentV1 =
+            serde_json::from_value(assignment_json()).expect("parse assignment fixture");
+        let mut ticket = ManagedLaunchTicketV1::from(assignment);
+        ticket.players.push(RosterPlayer {
+            player_id: "player-two".into(),
+            display_name: "Player Two".into(),
+            seat: 2,
+            controller_type: ControllerType::Gamecube,
+            controller_tag: "P2".into(),
+            controller_profile: "001122".into(),
+        });
+        ticket.test_solo = false;
+        ticket.input_delay_override = Some(1);
+        ticket.rollback_window_override = Some(5);
+        ticket.enable_netplay_replays = true;
+        ticket.frame_boundary = 1;
+        ticket.brawl_iso_path = "fixtures/brawl.iso".into();
+        ticket.project_plus_sd_path = "fixtures/sd.raw".into();
+        ticket.game_id = "RSBE01".into();
+        ticket.status_path = "fixtures/session.status.json".into();
+        ticket.replay_output_path = "fixtures/replays".into();
+        ticket.wii_nand_path = "fixtures/nand".into();
+        ticket.session_fingerprint =
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into();
+
+        assert_eq!(
+            serde_json::to_value(ticket).expect("serialize ticket"),
+            fixture
+        );
+    }
+
+    #[test]
+    fn canonical_managed_status_fixture_matches_status_contract() {
+        let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../protocol/testdata/managed-status-v1.json");
+        let status: DolphinStatus =
+            serde_json::from_slice(&fs::read(fixture_path).expect("read managed status fixture"))
+                .expect("parse managed status fixture");
+        assert_eq!(status.schema_version, 1);
+        assert_eq!(status.sequence, 3);
+        assert_eq!(status.state, "synchronizing");
+    }
+
+    #[test]
+    fn accepts_only_the_supported_matchmaking_contract() {
+        assert!(validate_match_contract_version(1).is_ok());
+        for unsupported in [0, 2, u8::MAX] {
+            assert!(validate_match_contract_version(unsupported).is_err());
+        }
+    }
+
+    #[test]
+    fn assignment_is_strict_and_separate_from_the_launch_ticket() {
+        let assignment: MatchAssignmentV1 =
+            serde_json::from_value(assignment_json()).expect("valid assignment");
+        let launch = ManagedLaunchTicketV1::from(assignment);
+        let encoded = serde_json::to_value(launch).expect("serialize managed launch");
+        assert_eq!(encoded["schema_version"], 1);
+        assert_eq!(encoded["mode"], "netplay");
+        assert!(encoded.get("contract_version").is_none());
+        assert!(encoded.get("type").is_none());
+        assert_eq!(encoded["frame_boundary"], 1);
+
+        let mut missing_version = assignment_json();
+        missing_version
+            .as_object_mut()
+            .expect("assignment object")
+            .remove("contract_version");
+        assert!(serde_json::from_value::<MatchAssignmentV1>(missing_version).is_err());
+
+        let mut polluted_assignment = assignment_json();
+        polluted_assignment["input_delay_override"] = serde_json::json!(1);
+        assert!(serde_json::from_value::<MatchAssignmentV1>(polluted_assignment).is_err());
+
+        let mut negotiated_assignment = assignment_json();
+        negotiated_assignment["rollback_window_override"] = serde_json::json!(5);
+        let assignment: MatchAssignmentV1 =
+            serde_json::from_value(negotiated_assignment).expect("negotiated assignment");
+        let launch = ManagedLaunchTicketV1::from(assignment);
+        assert_eq!(launch.rollback_window_override, Some(5));
+    }
+
+    #[test]
+    fn atomic_write_publishes_only_the_complete_document() {
+        let directory = std::env::temp_dir().join(format!(
+            "brawlback-managed-ticket-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("create ticket test directory");
+        let path = directory.join("ticket.json");
+        write_file_atomic(&path, br#"{"schema_version":1}"#).expect("publish ticket");
+        assert_eq!(
+            fs::read(&path).expect("read published ticket"),
+            br#"{"schema_version":1}"#
+        );
+        assert_eq!(
+            fs::read_dir(&directory)
+                .expect("read ticket test directory")
+                .count(),
+            1
+        );
+        fs::remove_dir_all(directory).expect("remove ticket test directory");
+    }
+
+    #[test]
+    fn session_fingerprint_covers_shared_but_not_local_delay_settings() {
+        let assignment: MatchAssignmentV1 =
+            serde_json::from_value(assignment_json()).expect("valid assignment");
+        let mut first = ManagedLaunchTicketV1::from(assignment);
+        first.frame_boundary = 1;
+        first.rollback_window_override = Some(5);
+        first.input_delay_override = Some(1);
+        let first_hash = managed_session_fingerprint(&first).expect("first fingerprint");
+
+        first.input_delay_override = Some(4);
+        assert_eq!(
+            managed_session_fingerprint(&first).expect("local-delay fingerprint"),
+            first_hash
+        );
+
+        first.rollback_window_override = Some(4);
+        assert_ne!(
+            managed_session_fingerprint(&first).expect("rollback fingerprint"),
+            first_hash
+        );
+    }
+}
+
 const CHARACTER_OFFSETS: [usize; 4] = [0xB0, 0x10C, 0x168, 0x1C4];
 
 fn netplay_replay_metadata(path: &Path) -> Option<(String, usize)> {
@@ -1354,7 +1907,8 @@ mod replay_tests {
 }
 
 #[derive(Serialize)]
-struct ReplayLaunchTicket {
+struct ManagedReplayLaunchTicketV1 {
+    schema_version: u8,
     mode: &'static str,
     match_id: String,
     game: String,
@@ -1364,31 +1918,63 @@ struct ReplayLaunchTicket {
     game_path: String,
     replay_path: String,
     status_path: String,
+    aspect_ratio: u8,
+    video_backend: String,
+    internal_resolution: u8,
+    start_fullscreen: bool,
+    gamecube_memory_card_path: String,
+    wii_nand_path: String,
+    save_replays: bool,
+}
+
+fn validate_replay_launch_ticket(ticket: &ManagedReplayLaunchTicketV1) -> Result<(), String> {
+    if ticket.schema_version != 1 || !matches!(ticket.mode, "replay" | "netplay_replay") {
+        return Err("Only Managed Launch V1 replay tickets are supported".into());
+    }
+    if ticket.match_id.is_empty()
+        || ticket.game.is_empty()
+        || ticket.replay_path.is_empty()
+        || ticket.status_path.is_empty()
+    {
+        return Err("The managed replay launch identity is incomplete".into());
+    }
+    if ticket.aspect_ratio > 5
+        || !(1..=12).contains(&ticket.internal_resolution)
+        || !matches!(
+            ticket.video_backend.as_str(),
+            "D3D" | "D3D12" | "Vulkan" | "OGL"
+        )
+    {
+        return Err("The managed replay launch settings are outside their supported ranges".into());
+    }
+    if !ticket.gamecube_memory_card_path.is_empty() && !ticket.wii_nand_path.is_empty() {
+        return Err(
+            "A managed launch cannot use a GameCube memory card and Wii NAND override together"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
+#[repr(u8)]
 #[serde(rename_all = "snake_case")]
 enum GameConfigFrameBoundary {
-    BrawlHook,
-    ViBeginField,
-    ViEndField,
-    ViNewField,
+    BrawlHook = 0,
+    ViBeginField = 1,
+    ViEndField = 2,
+    ViNewField = 3,
+    ViPreNewField = 4,
+    ViPreSiPoll = 5,
 }
 
 impl GameConfigFrameBoundary {
-    fn as_ticket_value(self) -> u8 {
-        match self {
-            Self::BrawlHook => 0,
-            Self::ViBeginField => 1,
-            Self::ViEndField => 2,
-            Self::ViNewField => 3,
-        }
+    const fn as_ticket_value(self) -> u8 {
+        self as u8
     }
 }
 
-fn effective_frame_boundary(selected: u8, game_override: Option<u8>) -> u8 {
-    game_override.unwrap_or(selected)
-}
+const DEFAULT_FRAME_BOUNDARY: u8 = GameConfigFrameBoundary::ViPreSiPoll.as_ticket_value();
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1660,15 +2246,60 @@ fn resolve_game_config(game_id: &str, revision: u16) -> Result<Option<ResolvedGa
     resolve_game_config_from_root(&client_directory()?.join("GameConfigs"), game_id, revision)
 }
 
+fn game_config_identity_for_match(
+    game: &str,
+    custom_game_id: &str,
+    custom_game_revision: u16,
+) -> Result<(String, u16), String> {
+    match game {
+        "project-plus" => Ok(("project-plus".into(), 0)),
+        "brawl" => Ok(("ID-vBrawl Netplay Launcher".into(), 0)),
+        value if value.starts_with("dolphin:") => {
+            validate_game_config_identity(custom_game_id)?;
+            Ok((custom_game_id.into(), custom_game_revision))
+        }
+        _ => Err("The selected matchmaking game is invalid".into()),
+    }
+}
+
+#[tauri::command]
+fn resolve_match_frame_boundary(
+    game: String,
+    custom_game_id: String,
+    custom_game_revision: u16,
+) -> Result<u8, String> {
+    let (game_id, revision) =
+        game_config_identity_for_match(&game, &custom_game_id, custom_game_revision)?;
+    Ok(resolve_game_config(&game_id, revision)?
+        .and_then(|config| config.frame_boundary)
+        .unwrap_or(DEFAULT_FRAME_BOUNDARY))
+}
+
 #[cfg(test)]
 mod game_config_tests {
     use super::*;
 
     #[test]
-    fn game_boundary_override_wins_over_debug_selection() {
-        assert_eq!(effective_frame_boundary(3, Some(1)), 1);
-        assert_eq!(effective_frame_boundary(1, Some(2)), 2);
-        assert_eq!(effective_frame_boundary(3, None), 3);
+    fn generic_boundary_defaults_to_pre_si_poll() {
+        assert_eq!(DEFAULT_FRAME_BOUNDARY, 5);
+        assert_eq!(GameConfigFrameBoundary::ViBeginField.as_ticket_value(), 1);
+        assert_eq!(GameConfigFrameBoundary::ViPreSiPoll.as_ticket_value(), 5);
+    }
+
+    #[test]
+    fn built_in_games_use_stable_game_config_identities() {
+        assert_eq!(
+            game_config_identity_for_match("project-plus", "", 0).unwrap(),
+            ("project-plus".into(), 0)
+        );
+        assert_eq!(
+            game_config_identity_for_match("brawl", "", 0).unwrap(),
+            ("ID-vBrawl Netplay Launcher".into(), 0)
+        );
+        assert_eq!(
+            game_config_identity_for_match("dolphin:GALE01:2", "GALE01", 2).unwrap(),
+            ("GALE01".into(), 2)
+        );
     }
 
     fn test_root(name: &str) -> PathBuf {
@@ -1982,7 +2613,6 @@ fn load_client_state() -> Result<ClientState, String> {
     if state.settings.settings_defaults_version < CLIENT_SETTINGS_DEFAULTS_VERSION {
         state.settings.enable_deep_logging = false;
         state.settings.enable_netplay_replays = true;
-        state.settings.frame_boundary = default_frame_boundary();
         state.settings.settings_defaults_version = CLIENT_SETTINGS_DEFAULTS_VERSION;
     }
     state.settings.latency_mode = LatencyMode::Safe;
@@ -2002,6 +2632,36 @@ fn load_client_state() -> Result<ClientState, String> {
         state.settings.other_games_path.clear();
     }
     Ok(state)
+}
+
+#[tauri::command]
+fn test_server_override() -> Option<String> {
+    test_server_override_from_args(std::env::args().skip(1))
+}
+
+fn test_server_override_from_args(arguments: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut arguments = arguments.into_iter();
+    while let Some(argument) = arguments.next() {
+        if argument == "--test-server-url" {
+            return arguments
+                .next()
+                .filter(|url| is_loopback_websocket_url(url));
+        }
+    }
+    None
+}
+
+fn is_loopback_websocket_url(candidate: &str) -> bool {
+    let Some(authority) = candidate.strip_prefix("ws://") else {
+        return false;
+    };
+    let Some((host, port)) = authority.rsplit_once(':') else {
+        return false;
+    };
+    matches!(host, "127.0.0.1" | "localhost")
+        && !port.is_empty()
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|value| value != 0)
 }
 
 #[tauri::command]
@@ -2102,107 +2762,10 @@ async fn refresh_dolphin_game_list(
     .map_err(|error| format!("Dolphin game-list task failed: {error}"))?
 }
 
-struct DolphinLaunchConfig<'a> {
-    save_replays: bool,
-    start_fullscreen: bool,
-    aspect_ratio: u8,
-    video_backend: &'a str,
-    internal_resolution: u8,
-    gamecube_memory_card_path: &'a str,
-    wii_nand_path: &'a str,
-}
-
-fn dolphin_launch_config_values(config: DolphinLaunchConfig<'_>) -> Vec<String> {
-    let mut values = vec![
-        format!(
-            "Dolphin.Core.SaveNetplayReplays={}",
-            if config.save_replays { "True" } else { "False" }
-        ),
-        format!(
-            "Dolphin.Display.Fullscreen={}",
-            if config.start_fullscreen {
-                "True"
-            } else {
-                "False"
-            }
-        ),
-        format!("Graphics.Settings.AspectRatio={}", config.aspect_ratio),
-        format!("Dolphin.Core.GFXBackend={}", config.video_backend),
-        format!(
-            "Graphics.Settings.InternalResolution={}",
-            config.internal_resolution
-        ),
-    ];
-    if !config.gamecube_memory_card_path.is_empty() {
-        values.push(format!(
-            "Dolphin.Core.MemcardAPath={}",
-            config.gamecube_memory_card_path
-        ));
-    }
-    if !config.wii_nand_path.is_empty() {
-        values.push(format!(
-            "Dolphin.General.NANDRootPath={}",
-            config.wii_nand_path
-        ));
-    }
-    values
-}
-
-fn append_dolphin_launch_config(command: &mut Command, config: DolphinLaunchConfig<'_>) {
-    for value in dolphin_launch_config_values(config) {
-        command.arg("--config").arg(value);
-    }
-}
-
-#[cfg(test)]
-mod dolphin_launch_config_tests {
-    use super::*;
-
-    #[test]
-    fn uses_dolphins_canonical_config_system_names() {
-        let values = dolphin_launch_config_values(DolphinLaunchConfig {
-            save_replays: true,
-            start_fullscreen: true,
-            aspect_ratio: 5,
-            video_backend: "D3D",
-            internal_resolution: 2,
-            gamecube_memory_card_path: r"C:\cards\p1.raw",
-            wii_nand_path: r"C:\nand",
-        });
-
-        assert!(values.contains(&"Dolphin.Display.Fullscreen=True".to_string()));
-        assert!(values.contains(&"Dolphin.Core.GFXBackend=D3D".to_string()));
-        assert!(values.contains(&"Graphics.Settings.AspectRatio=5".to_string()));
-        assert!(values.contains(&"Graphics.Settings.InternalResolution=2".to_string()));
-        assert!(values.contains(&r"Dolphin.Core.MemcardAPath=C:\cards\p1.raw".to_string()));
-        assert!(values.contains(&r"Dolphin.General.NANDRootPath=C:\nand".to_string()));
-        assert!(values
-            .iter()
-            .all(|value| !value.starts_with("Main.") && !value.starts_with("GFX.")));
-    }
-
-    #[test]
-    fn emits_explicit_windowed_and_replay_disabled_values() {
-        let values = dolphin_launch_config_values(DolphinLaunchConfig {
-            save_replays: false,
-            start_fullscreen: false,
-            aspect_ratio: 0,
-            video_backend: "Vulkan",
-            internal_resolution: 1,
-            gamecube_memory_card_path: "",
-            wii_nand_path: "",
-        });
-
-        assert!(values.contains(&"Dolphin.Display.Fullscreen=False".to_string()));
-        assert!(values.contains(&"Dolphin.Core.SaveNetplayReplays=False".to_string()));
-        assert_eq!(values.len(), 5);
-    }
-}
-
-#[tauri::command]
-fn launch_dolphin(
-    app: tauri::AppHandle,
-    process_state: State<'_, DolphinProcessState>,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ManagedLaunchRequest {
+    assignment: MatchAssignmentV1,
     save_replays: bool,
     disable_project_plus_music: bool,
     enable_deep_logging: bool,
@@ -2213,16 +2776,80 @@ fn launch_dolphin(
     aspect_ratio: u8,
     video_backend: String,
     internal_resolution: u8,
+    latency_override_enabled: bool,
+    latency_override_delay: u32,
     brawl_iso_path: String,
     project_plus_sd_path: String,
-    mut gamecube_memory_card_path: String,
-    mut wii_nand_path: String,
+    gamecube_memory_card_path: String,
+    wii_nand_path: String,
     custom_game_path: String,
     custom_game_id: String,
     custom_game_revision: u16,
     custom_game_platform: u8,
-    mut ticket: MatchTicket,
+}
+
+fn validate_managed_launch_request(request: &ManagedLaunchRequest) -> Result<(), String> {
+    validate_match_contract_version(request.assignment.contract_version)?;
+    if request.assignment.event_type != "match_found" || request.assignment.frame_boundary > 5 {
+        return Err("The matchmaking assignment is invalid".into());
+    }
+    Ok(())
+}
+
+pub fn validate_managed_launch_request_file(path: &Path) -> Result<(), String> {
+    let encoded =
+        fs::read(path).map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    let request: ManagedLaunchRequest = serde_json::from_slice(&encoded)
+        .map_err(|error| format!("The launch_dolphin request is invalid: {error}"))?;
+    validate_managed_launch_request(&request)
+}
+
+#[tauri::command]
+fn launch_dolphin(
+    app: tauri::AppHandle,
+    process_state: State<'_, DolphinProcessState>,
+    request: ManagedLaunchRequest,
 ) -> Result<(), String> {
+    // Serialize the complete prepare/write/spawn transition. A second request must not publish an
+    // orphan ticket while another managed Dolphin is already active.
+    let mut active_match = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
+    if let Some(active) = active_match.as_ref() {
+        return Err(format!(
+            "Dolphin is already running for match {}",
+            active.id
+        ));
+    }
+    let ManagedLaunchRequest {
+        assignment,
+        save_replays,
+        disable_project_plus_music,
+        enable_deep_logging,
+        enable_netplay_replays,
+        enable_random_inputs,
+        remote_ram_match,
+        start_fullscreen,
+        aspect_ratio,
+        video_backend,
+        internal_resolution,
+        latency_override_enabled,
+        latency_override_delay,
+        brawl_iso_path,
+        project_plus_sd_path,
+        mut gamecube_memory_card_path,
+        mut wii_nand_path,
+        custom_game_path,
+        custom_game_id,
+        custom_game_revision,
+        custom_game_platform,
+    } = request;
+    validate_match_contract_version(assignment.contract_version)?;
+    if assignment.event_type != "match_found" {
+        return Err("The matchmaking assignment has an invalid event type".into());
+    }
+    let mut ticket = ManagedLaunchTicketV1::from(assignment);
     let executable = bundled_dolphin_path()?;
     if aspect_ratio > 5 {
         return Err("The selected aspect ratio is invalid".into());
@@ -2233,6 +2860,15 @@ fn launch_dolphin(
     if !(1..=12).contains(&internal_resolution) {
         return Err("The selected internal resolution is invalid".into());
     }
+    if latency_override_enabled && latency_override_delay > 60 {
+        return Err("The latency override is invalid".into());
+    }
+    if ticket
+        .rollback_window_override
+        .is_some_and(|value| !(1..=10).contains(&value))
+    {
+        return Err("The negotiated rollback window is invalid".into());
+    }
 
     let custom_game = ticket.game.starts_with("dolphin:");
     ticket.enable_deep_logging = enable_deep_logging;
@@ -2240,6 +2876,12 @@ fn launch_dolphin(
     ticket.enable_random_inputs = enable_random_inputs;
     ticket.remote_ram_match = remote_ram_match;
     ticket.disable_project_plus_music = disable_project_plus_music;
+    ticket.aspect_ratio = aspect_ratio;
+    ticket.video_backend = video_backend.clone();
+    ticket.internal_resolution = internal_resolution;
+    if latency_override_enabled {
+        ticket.input_delay_override = Some(latency_override_delay);
+    }
     if custom_game {
         if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {
             return Err("The selected custom game is missing from Dolphin's game list".into());
@@ -2249,8 +2891,6 @@ fn launch_dolphin(
         ticket.game_revision = custom_game_revision;
         ticket.game_platform = custom_game_platform;
         if let Some(config) = resolve_game_config(&ticket.game_id, ticket.game_revision)? {
-            ticket.frame_boundary =
-                effective_frame_boundary(ticket.frame_boundary, config.frame_boundary);
             ticket.gecko_codes_path = config
                 .gecko_codes_path
                 .map(|path| path.to_string_lossy().into_owned())
@@ -2275,19 +2915,11 @@ fn launch_dolphin(
             }
         }
     } else {
-        // Brawl and Project+ use the boundary already validated for their shared Wii execution
-        // path. Other games default to End Field and can override it in their game config.
-        ticket.frame_boundary = effective_frame_boundary(
-            ticket.frame_boundary,
-            Some(GameConfigFrameBoundary::ViBeginField.as_ticket_value()),
-        );
         validate_brawl_iso(Path::new(&brawl_iso_path))?;
     }
     if ticket.game == "brawl" {
         let config = resolve_game_config("ID-vBrawl Netplay Launcher", 0)?
             .ok_or_else(|| "The bundled vBrawl Netplay Launcher config is missing".to_string())?;
-        ticket.frame_boundary =
-            effective_frame_boundary(ticket.frame_boundary, config.frame_boundary);
         ticket.gecko_codes_path = config
             .gecko_codes_path
             .map(|path| path.to_string_lossy().into_owned())
@@ -2321,6 +2953,12 @@ fn launch_dolphin(
     if !wii_nand_path.is_empty() {
         validate_save_path("wii".into(), wii_nand_path.clone())?;
     }
+    if !gamecube_memory_card_path.is_empty() && !wii_nand_path.is_empty() {
+        return Err(
+            "A managed launch cannot use a GameCube memory card and Wii NAND override together"
+                .into(),
+        );
+    }
 
     let ticket_dir = app
         .path()
@@ -2331,28 +2969,26 @@ fn launch_dolphin(
     // Portable client instances share the OS cache directory. Each Dolphin needs its own one-shot
     // ticket, so key the filename by both match and player rather than letting peers race on one
     // match-wide file.
-    let ticket_path = ticket_dir.join(format!("{}-{}.json", ticket.match_id, ticket.player_id));
+    let launch_suffix = unique_launch_suffix()?;
+    let ticket_path = ticket_dir.join(format!(
+        "{}-{}-{launch_suffix}.json",
+        ticket.match_id, ticket.player_id
+    ));
     let status_path = ticket_dir.join(format!(
-        "{}-{}.status.json",
+        "{}-{}-{launch_suffix}.status.json",
         ticket.match_id, ticket.player_id
     ));
     ticket.status_path = status_path.to_string_lossy().into_owned();
     ticket.replay_output_path = replay_root()?.to_string_lossy().into_owned();
+    ticket.save_replays = save_replays;
+    ticket.start_fullscreen = start_fullscreen;
+    ticket.gamecube_memory_card_path = gamecube_memory_card_path;
+    ticket.wii_nand_path = wii_nand_path;
     let _ = fs::remove_file(&status_path);
-    let encoded = serde_json::to_vec(&ticket).map_err(|error| error.to_string())?;
-    fs::write(&ticket_path, encoded).map_err(|error| error.to_string())?;
+    finalize_managed_launch_ticket(&mut ticket)?;
+    publish_launch_ticket(&ticket_path, &ticket)?;
 
     let match_id = ticket.match_id.clone();
-    let mut active_match = process_state
-        .0
-        .lock()
-        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
-    if let Some(active) = active_match.as_ref() {
-        return Err(format!(
-            "Dolphin is already running for match {}",
-            active.id
-        ));
-    }
 
     let dolphin_log_dir = executable
         .parent()
@@ -2387,18 +3023,6 @@ fn launch_dolphin(
 
     let mut command = Command::new(executable);
     command.arg("--batch");
-    append_dolphin_launch_config(
-        &mut command,
-        DolphinLaunchConfig {
-            save_replays,
-            start_fullscreen,
-            aspect_ratio,
-            video_backend: &video_backend,
-            internal_resolution,
-            gamecube_memory_card_path: &gamecube_memory_card_path,
-            wii_nand_path: &wii_nand_path,
-        },
-    );
     let mut child = command
         .arg("--brawlback-ticket")
         .arg(ticket_path)
@@ -2419,6 +3043,7 @@ fn launch_dolphin(
     thread::spawn(move || {
         append_dolphin_lifecycle_log(&lifecycle_log, "process supervisor started");
         let mut last_status = String::new();
+        let mut last_status_sequence = 0;
         let (mut result, exit_code) = loop {
             let requested_stop = stop_request.load(Ordering::Acquire);
             if requested_stop != STOP_NONE {
@@ -2449,7 +3074,11 @@ fn launch_dolphin(
 
             if let Ok(encoded) = fs::read(&status_path) {
                 if let Ok(status) = serde_json::from_slice::<DolphinStatus>(&encoded) {
-                    if status.match_id == match_id && status.state != last_status {
+                    if status.schema_version == 1
+                        && status.match_id == match_id
+                        && status.sequence > last_status_sequence
+                    {
+                        last_status_sequence = status.sequence;
                         last_status = status.state.clone();
                         append_dolphin_lifecycle_log(
                             &lifecycle_log,
@@ -2490,7 +3119,11 @@ fn launch_dolphin(
         // Read once more after exit so a managed launch failure is never mistaken for a crash.
         if let Ok(encoded) = fs::read(&status_path) {
             if let Ok(status) = serde_json::from_slice::<DolphinStatus>(&encoded) {
-                if status.match_id == match_id && status.state != last_status {
+                if status.schema_version == 1
+                    && status.match_id == match_id
+                    && status.sequence > last_status_sequence
+                {
+                    last_status_sequence = status.sequence;
                     last_status = status.state.clone();
                     append_dolphin_lifecycle_log(
                         &lifecycle_log,
@@ -2505,13 +3138,17 @@ fn launch_dolphin(
             result = "failed".into();
         }
 
-        if last_status != "started" && last_status != "failed" {
+        if last_status != "started" && last_status != "failed" && last_status != "stopped" {
             let _ = app.emit(
                 "dolphin-status",
                 DolphinStatus {
+                    schema_version: 1,
                     match_id: match_id.clone(),
+                    sequence: last_status_sequence.saturating_add(1),
                     state: "failed".into(),
                     reason: "Dolphin closed before the game started".into(),
+                    error_code: Some("process_exited_before_start".into()),
+                    process_id: None,
                 },
             );
         }
@@ -2607,6 +3244,14 @@ fn launch_replay(
     custom_game_id: String,
     custom_game_revision: u16,
 ) -> Result<(), String> {
+    // Keep ticket publication and process creation in one serialized lifecycle transition.
+    let mut active = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
+    if active.is_some() {
+        return Err("Dolphin is already running".into());
+    }
     let executable = bundled_dolphin_path()?;
     if aspect_ratio > 5 {
         return Err("The selected aspect ratio is invalid".into());
@@ -2664,7 +3309,7 @@ fn launch_replay(
             "The replay must be a .bin or .npr file inside this client's Replays folder".into(),
         );
     }
-    let launch_id = format!("replay-{}", std::process::id());
+    let launch_id = format!("replay-{}", unique_launch_suffix()?);
     let ticket_dir = app
         .path()
         .app_cache_dir()
@@ -2674,7 +3319,8 @@ fn launch_replay(
     let ticket_path = ticket_dir.join(format!("{launch_id}.json"));
     let status_path = ticket_dir.join(format!("{launch_id}.status.json"));
     let _ = fs::remove_file(&status_path);
-    let ticket = ReplayLaunchTicket {
+    let ticket = ManagedReplayLaunchTicketV1 {
+        schema_version: 1,
         mode: if is_npr { "netplay_replay" } else { "replay" },
         match_id: launch_id.clone(),
         game: if is_bin {
@@ -2688,20 +3334,17 @@ fn launch_replay(
         game_path: custom_game_path,
         replay_path: replay.to_string_lossy().into_owned(),
         status_path: status_path.to_string_lossy().into_owned(),
+        aspect_ratio,
+        video_backend: video_backend.clone(),
+        internal_resolution,
+        start_fullscreen,
+        gamecube_memory_card_path,
+        wii_nand_path,
+        save_replays: false,
     };
-    fs::write(
-        &ticket_path,
-        serde_json::to_vec(&ticket).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
+    validate_replay_launch_ticket(&ticket)?;
+    publish_launch_ticket(&ticket_path, &ticket)?;
 
-    let mut active = process_state
-        .0
-        .lock()
-        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
-    if active.is_some() {
-        return Err("Dolphin is already running".into());
-    }
     let lifecycle_log = executable
         .parent()
         .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
@@ -2714,18 +3357,6 @@ fn launch_replay(
     );
     let mut command = Command::new(&executable);
     command.arg("--batch");
-    append_dolphin_launch_config(
-        &mut command,
-        DolphinLaunchConfig {
-            save_replays: false,
-            start_fullscreen,
-            aspect_ratio,
-            video_backend: &video_backend,
-            internal_resolution,
-            gamecube_memory_card_path: &gamecube_memory_card_path,
-            wii_nand_path: &wii_nand_path,
-        },
-    );
     let mut child = command
         .arg("--brawlback-ticket")
         .arg(&ticket_path)
@@ -2782,11 +3413,13 @@ pub fn run() {
         .manage(ClientUpdateState::default())
         .invoke_handler(tauri::generate_handler![
             load_client_state,
+            test_server_override,
             save_client_state,
             validate_setup_file,
             validate_save_path,
             configure_dolphin,
             refresh_dolphin_game_list,
+            resolve_match_frame_boundary,
             launch_dolphin,
             stop_dolphin,
             list_replays,

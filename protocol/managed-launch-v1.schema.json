@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brawlback.net/protocol/managed-launch-v1.schema.json",
+  "title": "Brawlback Managed Launch V1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "mode", "match_id", "game", "status_path", "aspect_ratio",
+    "video_backend", "internal_resolution", "save_replays", "start_fullscreen",
+    "gamecube_memory_card_path", "wii_nand_path"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "mode": { "enum": ["netplay", "netplay_replay", "replay"] },
+    "match_id": { "type": "string", "minLength": 1 },
+    "player_id": { "type": "string", "minLength": 1 },
+    "seat": { "type": "integer", "minimum": 1, "maximum": 4 },
+    "players": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": { "$ref": "#/$defs/player" }
+    },
+    "rendezvous_addr": { "type": "string", "minLength": 1 },
+    "rendezvous_token": { "type": "string", "minLength": 1 },
+    "expires_at": { "type": "string", "format": "date-time" },
+    "test_solo": { "type": "boolean" },
+    "game": { "type": "string", "minLength": 1 },
+    "input_delay_mode": { "enum": ["safe", "normal", "aggressive"] },
+    "input_delay_override": { "type": "integer", "minimum": 0, "maximum": 60 },
+    "rollback_window_override": { "type": "integer", "minimum": 1, "maximum": 10 },
+    "enable_deep_logging": { "type": "boolean" },
+    "enable_netplay_replays": { "type": "boolean" },
+    "enable_random_inputs": { "type": "boolean" },
+    "remote_ram_match": { "type": "boolean" },
+    "aspect_ratio": { "type": "integer", "minimum": 0, "maximum": 5 },
+    "video_backend": { "enum": ["D3D", "D3D12", "Vulkan", "OGL"] },
+    "internal_resolution": { "type": "integer", "minimum": 1, "maximum": 12 },
+    "frame_boundary": { "type": "integer", "minimum": 0, "maximum": 5 },
+    "gecko_codes_path": { "type": "string" },
+    "wii_save_data_bin_path": { "type": "string" },
+    "disable_project_plus_music": { "type": "boolean" },
+    "brawl_iso_path": { "type": "string" },
+    "project_plus_sd_path": { "type": "string" },
+    "sd_card_path": { "type": "string" },
+    "game_path": { "type": "string" },
+    "game_id": { "type": "string" },
+    "game_revision": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "game_platform": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "status_path": { "type": "string", "minLength": 1 },
+    "replay_output_path": { "type": "string" },
+    "replay_path": { "type": "string", "minLength": 1 },
+    "save_replays": { "type": "boolean" },
+    "start_fullscreen": { "type": "boolean" },
+    "gamecube_memory_card_path": { "type": "string" },
+    "wii_nand_path": { "type": "string" },
+    "session_fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "replay_input_path": { "type": "string" },
+    "stress_test": { "type": "boolean" },
+    "simulate_remote_p2": { "type": "boolean" },
+    "native_stress": { "type": "boolean" },
+    "stress_interval": { "type": "integer", "minimum": 1, "maximum": 600 },
+    "full_scan_benchmark": { "type": "boolean" },
+    "full_scan_keep_tracking": { "type": "boolean" },
+    "parallel_dirty_compare": { "type": "boolean" },
+    "tracked_bitmap_clear": { "type": "boolean" },
+    "compare_confirmed_ram": { "type": "boolean" },
+    "compare_confirmed_video": { "type": "boolean" },
+    "stop_ram_compare_on_mismatch": { "type": "boolean" },
+    "coarse_fifo_timing": { "type": "boolean" },
+    "late_vi_guard": { "type": "boolean" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "mode": { "const": "netplay" } } },
+      "then": {
+        "required": [
+          "player_id", "seat", "players", "rendezvous_addr", "rendezvous_token",
+          "expires_at", "test_solo", "input_delay_mode", "enable_deep_logging",
+          "enable_netplay_replays", "enable_random_inputs", "remote_ram_match",
+          "frame_boundary", "gecko_codes_path", "wii_save_data_bin_path",
+          "disable_project_plus_music", "brawl_iso_path", "project_plus_sd_path",
+          "sd_card_path", "game_path", "game_id", "game_revision", "game_platform",
+          "replay_output_path", "session_fingerprint"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": { "mode": { "enum": ["netplay_replay", "replay"] } }
+      },
+      "then": {
+        "required": [
+          "brawl_iso_path", "project_plus_sd_path", "sd_card_path", "game_path",
+          "replay_path"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "player": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "player_id", "display_name", "seat", "controller_type", "controller_tag",
+        "controller_profile"
+      ],
+      "properties": {
+        "player_id": { "type": "string", "minLength": 1 },
+        "display_name": { "type": "string", "minLength": 1 },
+        "seat": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "controller_type": { "enum": ["gamecube", "wiimote"] },
+        "controller_tag": { "type": "string" },
+        "controller_profile": { "type": "string" }
+      }
+    }
+  }
+}
