@@ -6,6 +6,10 @@ export interface AuthResult {
   user: User;
 }
 
+interface LogoutResult {
+  logoutUrl?: string;
+}
+
 export class AuthenticationRequiredError extends Error {}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -78,6 +82,24 @@ export function parseServerEvent(value: unknown): ServerEvent {
     throw new Error("Server sent an invalid message");
   if (value.type === "match_found") return parseMatchFound(value);
   if (value.type === "match_probe") return parseMatchProbe(value);
+
+  const arrayFields: Partial<Record<ServerEvent["type"], string[]>> = {
+    hello: ["users", "history"],
+    lobby_snapshot: ["users", "history"],
+    player_directory: ["users"],
+    presence_batch: ["joined", "left"],
+    game_lobby_list: ["lobbies"],
+  };
+  const fields = arrayFields[value.type as ServerEvent["type"]];
+  if (fields) {
+    const normalized = { ...value };
+    for (const field of fields) {
+      if (normalized[field] === null) normalized[field] = [];
+      if (!Array.isArray(normalized[field]))
+        throw new Error(`Server sent an invalid ${value.type} contract: ${field}`);
+    }
+    return normalized as ServerEvent;
+  }
   return value as ServerEvent;
 }
 
@@ -124,6 +146,7 @@ export async function checkForClientUpdate(serverUrl: string, currentVersion: st
 export async function createBrawlbackSession(
   settings: ClientSettings,
   authentication: { code: string; codeVerifier: string },
+  displayName?: string,
 ): Promise<AuthResult> {
   const base = new URL(httpBase(settings.serverUrl));
   if (base.protocol !== "https:" && base.hostname !== "127.0.0.1" && base.hostname !== "localhost")
@@ -131,11 +154,27 @@ export async function createBrawlbackSession(
   const response = await fetch(`${base.toString().replace(/\/$/, "")}/v1/accounts/session`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code: authentication.code, code_verifier: authentication.codeVerifier }),
+    body: JSON.stringify({
+      code: authentication.code,
+      code_verifier: authentication.codeVerifier,
+      ...(displayName ? { display_name: displayName } : {}),
+    }),
   });
   const payload = (await response.json()) as AuthResult & { error?: string };
   if (!response.ok) throw new Error(payload.error ?? "Authentication failed");
   return payload;
+}
+
+export async function deleteBrawlbackSession(settings: ClientSettings, token: string): Promise<LogoutResult> {
+  const response = await fetch(`${httpBase(settings.serverUrl)}/v1/accounts/session`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${token}` },
+  });
+  const payload = (await response.json().catch(() => ({}))) as { logout_url?: unknown; error?: string };
+  if (!response.ok) throw new Error(payload.error ?? "Could not end the server session");
+  return typeof payload.logout_url === "string" && payload.logout_url.startsWith("https://")
+    ? { logoutUrl: payload.logout_url }
+    : {};
 }
 
 export async function getProfile(settings: ClientSettings, token: string): Promise<User> {
@@ -151,9 +190,10 @@ export async function getProfile(settings: ClientSettings, token: string): Promi
 export async function updateProfile(
   settings: ClientSettings,
   token: string,
-  changes: { countryCode?: string },
+  changes: { displayName?: string; countryCode?: string },
 ): Promise<User> {
-  const body: { country_code?: string } = {};
+  const body: { display_name?: string; country_code?: string } = {};
+  if (changes.displayName !== undefined) body.display_name = changes.displayName;
   if (changes.countryCode !== undefined) body.country_code = changes.countryCode;
   const response = await fetch(`${httpBase(settings.serverUrl)}/v1/account/profile`, {
     method: "PATCH",

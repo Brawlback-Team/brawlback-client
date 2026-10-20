@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, getProfile, updateProfile } from "./api";
+import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
 import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, MatchProbe, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
 import {
   defaultSettings,
@@ -642,11 +642,11 @@ function App() {
     return true;
   }
 
-  async function submitAuth(mode: AuthMode) {
+  async function submitAuth(mode: AuthMode, displayName?: string) {
     setError("");
     try {
       const workos = await authenticateWithWorkOS(mode === "register" ? "sign-up" : "sign-in");
-      const result = await createBrawlbackSession(settings, workos);
+      const result = await createBrawlbackSession(settings, workos, displayName);
       setUser(result.user);
       setToken(result.token);
       setLoginTransition("hold");
@@ -655,7 +655,24 @@ function App() {
     }
   }
 
-  async function updateUserProfile(changes: { countryCode?: string }) {
+  async function signOut() {
+    const currentToken = token;
+    setLoginTransition("idle");
+    setToken("");
+    setUser(null);
+    setOnline(new Map());
+    setOnlineCount(0);
+    setChat([]);
+    if (!currentToken) return;
+    try {
+      const result = await deleteBrawlbackSession(settings, currentToken);
+      if (result.logoutUrl) await openExternalUrl(result.logoutUrl);
+    } catch (reason) {
+      console.warn("Could not revoke Brawlback session", reason);
+    }
+  }
+
+  async function updateUserProfile(changes: { displayName?: string; countryCode?: string }) {
     if (!user || !token) throw new Error("You must be signed in");
     const updated = await updateProfile(settings, token, changes);
     setUser(updated);
@@ -1000,14 +1017,7 @@ function App() {
         setChallengeGame(settings.projectPlusSdPath && settings.brawlIsoPath ? "project-plus" : "brawl");
         setPlayerMenu({ player, x, y });
       }}
-      onSignOut={() => {
-        setLoginTransition("idle");
-        setToken("");
-        setUser(null);
-        setOnline(new Map());
-        setOnlineCount(0);
-        setChat([]);
-      }}
+      onSignOut={() => void signOut()}
       onOpenSettings={() => setShowSettings(true)}
       onDismissError={() => setError("")}
       onSendChat={submitChat}

@@ -482,10 +482,32 @@ fn random_url_token(bytes: usize) -> String {
     URL_SAFE_NO_PAD.encode(value)
 }
 
-fn authenticate_with_workos_blocking(mode: &str) -> Result<WorkOSAuthResult, String> {
+fn workos_authorize_url(
+    mode: &str,
+    redirect_uri: &str,
+    state: &str,
+    challenge: &str,
+) -> Result<url::Url, String> {
     if mode != "sign-in" && mode != "sign-up" {
         return Err("Invalid authentication mode".into());
     }
+    let mut authorize = url::Url::parse(WORKOS_AUTHORIZE_URL).map_err(|error| error.to_string())?;
+    authorize
+        .query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", WORKOS_CLIENT_ID)
+        .append_pair("redirect_uri", redirect_uri)
+        .append_pair("provider", "authkit")
+        .append_pair("screen_hint", mode)
+        .append_pair("prompt", "login")
+        .append_pair("max_age", "0")
+        .append_pair("state", state)
+        .append_pair("code_challenge", challenge)
+        .append_pair("code_challenge_method", "S256");
+    Ok(authorize)
+}
+
+fn authenticate_with_workos_blocking(mode: &str) -> Result<WorkOSAuthResult, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|error| format!("Could not start the authentication callback: {error}"))?;
     listener
@@ -499,17 +521,7 @@ fn authenticate_with_workos_blocking(mode: &str) -> Result<WorkOSAuthResult, Str
     let state = random_url_token(32);
     let verifier = random_url_token(48);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let mut authorize = url::Url::parse(WORKOS_AUTHORIZE_URL).map_err(|error| error.to_string())?;
-    authorize
-        .query_pairs_mut()
-        .append_pair("response_type", "code")
-        .append_pair("client_id", WORKOS_CLIENT_ID)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("provider", "authkit")
-        .append_pair("screen_hint", mode)
-        .append_pair("state", &state)
-        .append_pair("code_challenge", &challenge)
-        .append_pair("code_challenge_method", "S256");
+    let authorize = workos_authorize_url(mode, &redirect_uri, &state, &challenge)?;
     open_system_url(authorize.as_str())?;
 
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -567,6 +579,33 @@ fn authenticate_with_workos_blocking(mode: &str) -> Result<WorkOSAuthResult, Str
         code,
         code_verifier: verifier,
     })
+}
+
+#[cfg(test)]
+mod workos_auth_tests {
+    use super::*;
+
+    #[test]
+    fn authorization_requires_fresh_interactive_authentication() {
+        let url = workos_authorize_url(
+            "sign-up",
+            "http://127.0.0.1:8484/auth/callback",
+            "state-value",
+            "challenge-value",
+        )
+        .expect("valid authorization URL");
+        let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            query.get("screen_hint").map(String::as_str),
+            Some("sign-up")
+        );
+        assert_eq!(query.get("max_age").map(String::as_str), Some("0"));
+        assert_eq!(query.get("prompt").map(String::as_str), Some("login"));
+        assert_eq!(
+            query.get("code_challenge_method").map(String::as_str),
+            Some("S256")
+        );
+    }
 }
 
 #[tauri::command]

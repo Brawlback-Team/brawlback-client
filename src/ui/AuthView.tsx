@@ -18,17 +18,18 @@ export interface AuthViewProps {
   mode: AuthMode;
   error: string;
   onModeChange: (mode: AuthMode) => void;
-  onSubmit: (mode: AuthMode) => Promise<void>;
+  onSubmit: (mode: AuthMode, displayName?: string) => Promise<void>;
   children?: React.ReactNode;
 }
 
 export function AuthView({ mode, error, onModeChange, onSubmit, children }: AuthViewProps) {
   const [submitting, setSubmitting] = useState(false);
+  const [displayName, setDisplayName] = useState("");
 
   async function submit() {
     setSubmitting(true);
     try {
-      await onSubmit(mode);
+      await onSubmit(mode, mode === "register" ? displayName.trim() : undefined);
     } finally {
       setSubmitting(false);
     }
@@ -43,8 +44,9 @@ export function AuthView({ mode, error, onModeChange, onSubmit, children }: Auth
       <div key={mode} className={`auth-card auth-card-${mode}`}>
         <h2>{mode === "login" ? "Sign in" : "Join Brawlback"}</h2>
         <p>{mode === "login" ? "Continue securely in your browser." : "Create and verify your account in your browser."}</p>
+        {mode === "register" && <label>Display name<input value={displayName} maxLength={32} autoComplete="nickname" onChange={(event) => setDisplayName(event.target.value)} /></label>}
         {error && <p className="error">{error}</p>}
-        <button className="primary" type="button" disabled={submitting} onClick={() => void submit()}>{submitting ? <>Opening<AnimatedDots /></> : mode === "login" ? "Continue to sign in" : "Continue to registration"}</button>
+        <button className="primary" type="button" disabled={submitting || (mode === "register" && !displayName.trim())} onClick={() => void submit()}>{submitting ? <>Opening<AnimatedDots /></> : mode === "login" ? "Continue to sign in" : "Continue to registration"}</button>
         <button className="text-button" type="button" onClick={() => onModeChange(mode === "login" ? "register" : "login")}>
           {mode === "login" ? "Need an account? Register" : "Already registered? Sign in"}
         </button>
