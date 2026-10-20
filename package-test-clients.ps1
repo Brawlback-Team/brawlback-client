@@ -77,10 +77,14 @@ foreach ($package in $packages) {
         }
     }
     $packagedGameConfigs = Join-Path $destination 'GameConfigs'
-    if (Test-Path -LiteralPath $packagedGameConfigs) {
-        Remove-Item -LiteralPath $packagedGameConfigs -Recurse -Force
+    New-Item -ItemType Directory -Path $packagedGameConfigs -Force | Out-Null
+    Get-ChildItem -LiteralPath $gameConfigs -Force | ForEach-Object {
+        $destinationEntry = Join-Path $packagedGameConfigs $_.Name
+        if (Test-Path -LiteralPath $destinationEntry) {
+            Remove-Item -LiteralPath $destinationEntry -Recurse -Force
+        }
+        Copy-Item -LiteralPath $_.FullName -Destination $destinationEntry -Recurse -Force
     }
-    Copy-Item -LiteralPath $gameConfigs -Destination $packagedGameConfigs -Recurse -Force
     $dolphinDirectory = Join-Path $destination 'Dolphin'
     if ($package.CleanDolphin -and (Test-Path -LiteralPath $dolphinDirectory)) {
         Remove-Item -LiteralPath $dolphinDirectory -Recurse -Force

@@ -68,6 +68,12 @@ function messageKey(): string {
   return `${Date.now()}-${nextMessageKey}`;
 }
 
+function formatErrorMessage(message: string): string {
+  const trimmed = message.trim();
+  if (!trimmed) return "";
+  return `${trimmed[0].toLocaleUpperCase()}${trimmed.slice(1)}`;
+}
+
 
 function App() {
   const testServerOverrideRef = useRef<string | null>(null);
@@ -357,6 +363,15 @@ function App() {
     const scheduleReconnect = () => {
       writeClientLog("websocket", "disconnected; reconnect scheduled in 5 seconds");
       setConnected(false);
+
+      // These states belong to the disconnected socket. The server removes queued players,
+      // challenges, and custom-lobby membership when that connection closes.
+      pendingMatchProbeRef.current = null;
+      setQueueState("idle");
+      setGameLobby(null);
+      setIncomingChallenge(null);
+      setOutgoingChallenge(null);
+      setPasswordLobby(null);
       if (disposed || retryTimer !== undefined) return;
       retryTimer = window.setTimeout(connect, 5000);
     };
@@ -474,6 +489,8 @@ function App() {
   function handleEvent(event: ServerEvent) {
     if (event.type === "hello") {
       setConnected(true);
+      // A hello starts a new server-side connection, which has no inherited custom-lobby state.
+      setGameLobby(null);
       setUser((current) => current?.id === event.user.id
         ? { ...current, ...event.user, email: event.user.email ?? current.email }
         : event.user);
@@ -955,6 +972,8 @@ function App() {
     subscribeFileDrop,
   };
 
+  const displayedError = formatErrorMessage(error);
+
   const overlays = <>
     {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
@@ -974,7 +993,7 @@ function App() {
   if (!user) {
     return <AuthView
       mode={authMode}
-      error={error}
+      error={displayedError}
       onModeChange={(mode) => { setError(""); setAuthMode(mode); }}
       onSubmit={submitAuth}
     >{overlays}</AuthView>;
@@ -985,7 +1004,7 @@ function App() {
       user={user}
       connected={connected}
       activeView={activeView}
-      error={error}
+      error={displayedError}
       onlineCount={onlineCount}
       users={sortedUsers}
       filteredUsers={filteredUsers}

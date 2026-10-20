@@ -844,6 +844,15 @@ try {
 
     Move-Item -LiteralPath (Join-Path $payload 'Dolphin') -Destination $currentDolphin
     Move-Item -LiteralPath (Join-Path $payload 'GameConfigs') -Destination $currentGameConfigs
+    $previousGameConfigs = Join-Path $backup 'GameConfigs'
+    if (Test-Path -LiteralPath $previousGameConfigs -PathType Container) {
+      Get-ChildItem -LiteralPath $previousGameConfigs -Force | ForEach-Object {
+        $destination = Join-Path $currentGameConfigs $_.Name
+        if (-not (Test-Path -LiteralPath $destination)) {
+          Copy-Item -LiteralPath $_.FullName -Destination $destination -Recurse -Force
+        }
+      }
+    }
     Move-Item -LiteralPath $payloadExecutable -Destination $targetExecutable
     if (Test-Path -LiteralPath $preservedUser -PathType Container) {
       $packagedUser = Join-Path $currentDolphin 'user'
