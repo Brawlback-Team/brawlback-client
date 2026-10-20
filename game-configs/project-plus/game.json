@@ -2,5 +2,6 @@
   "schema_version": 1,
   "game_id": "project-plus",
   "revision": 0,
-  "frame_boundary": "vi_begin_field"
+  "frame_boundary": "vi_begin_field",
+  "gecko_codes": "codes.ini"
 }

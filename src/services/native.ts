@@ -17,6 +17,7 @@ import type {
   FrameBoundary,
   IncomingChallenge,
   MatchFound,
+  MatchProbe,
   OutgoingChallenge,
   PeerPingResult,
 } from "../types";
@@ -56,6 +57,10 @@ export function saveClientState(state: ClientState): Promise<void> {
   return invoke("save_client_state", { state });
 }
 
+export function writeClientLog(category: string, message: string): void {
+  void invoke("write_client_log", { category, message }).catch(() => undefined);
+}
+
 export function subscribeDolphinStatus(
   onStatus: (status: DolphinStatus) => void,
 ): Promise<() => void> {
@@ -74,13 +79,13 @@ export function subscribePeerPingResult(
   return listen<PeerPingResult>("peer-ping-result", ({ payload }) => onResult(payload));
 }
 
-export function startPeerPing(challenge: IncomingChallenge | OutgoingChallenge): Promise<void> {
+export function startPeerPing(challenge: IncomingChallenge | OutgoingChallenge | MatchProbe): Promise<void> {
   if (!challenge.ping_probe_id || !challenge.ping_probe_token || !challenge.ping_probe_secret ||
       !challenge.ping_rendezvous_addr || !challenge.ping_player_id) {
     return Promise.reject(new Error("Peer ping is unavailable for this challenge"));
   }
   return invoke("start_peer_ping", {
-    challengeId: challenge.challenge_id,
+    challengeId: "candidate_id" in challenge ? challenge.candidate_id : challenge.challenge_id,
     probeId: challenge.ping_probe_id,
     playerId: challenge.ping_player_id,
     token: challenge.ping_probe_token,
@@ -131,6 +136,7 @@ export function launchReplay(replay: ReplayEntry, settings: ClientSettings, cust
     aspectRatio: settings.aspectRatio,
     videoBackend: settings.videoBackend,
     internalResolution: settings.internalResolution,
+    disableProjectPlusMusic: settings.disableProjectPlusMusic,
     brawlIsoPath: settings.brawlIsoPath,
     projectPlusSdPath: settings.projectPlusSdPath,
     customGamePath: customGame?.path ?? "",

@@ -1,5 +1,5 @@
 import type { ClientUpdate } from "./app-model";
-import type { ClientSettings, FrameBoundary, MatchFound, ServerEvent, User } from "./types";
+import type { ClientSettings, FrameBoundary, MatchFound, MatchProbe, ServerEvent, User } from "./types";
 
 export interface AuthResult {
   token: string;
@@ -64,10 +64,20 @@ function parseMatchFound(value: Record<string, unknown>): MatchFound {
   return value as unknown as MatchFound;
 }
 
+function parseMatchProbe(value: Record<string, unknown>): MatchProbe {
+  const required = ["candidate_id", "ping_probe_id", "ping_probe_token", "ping_probe_secret",
+    "ping_rendezvous_addr", "ping_player_id", "expires_at"] as const;
+  const invalid = required.filter((field) => typeof value[field] !== "string" || !value[field]);
+  if (invalid.length > 0)
+    throw new Error(`Server sent an invalid match_probe contract: ${invalid.join(", ")}`);
+  return value as unknown as MatchProbe;
+}
+
 export function parseServerEvent(value: unknown): ServerEvent {
   if (!isRecord(value) || typeof value.type !== "string")
     throw new Error("Server sent an invalid message");
   if (value.type === "match_found") return parseMatchFound(value);
+  if (value.type === "match_probe") return parseMatchProbe(value);
   return value as ServerEvent;
 }
 

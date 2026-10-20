@@ -92,7 +92,7 @@
       "then": {
         "required": [
           "brawl_iso_path", "project_plus_sd_path", "sd_card_path", "game_path",
-          "replay_path"
+          "replay_path", "disable_project_plus_music"
         ]
       }
     }

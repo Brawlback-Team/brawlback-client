@@ -9,12 +9,63 @@ use std::{
     process::Command,
     sync::{
         atomic::{AtomicU8, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager, State};
+
+static CLIENT_LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn append_client_log(category: &str, message: &str) {
+    let sanitize = |value: &str, maximum: usize| {
+        value
+            .chars()
+            .take(maximum)
+            .map(|character| match character {
+                '\r' | '\n' | '\t' => ' ',
+                _ => character,
+            })
+            .collect::<String>()
+    };
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let Some(directory) = executable.parent() else {
+        return;
+    };
+    let log_directory = directory.join("Logs");
+    if fs::create_dir_all(&log_directory).is_err() {
+        return;
+    }
+    let _guard = CLIENT_LOG_LOCK.get_or_init(|| Mutex::new(())).lock().ok();
+    let timestamp_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_directory.join("brawlback-client.log"))
+    {
+        let _ = writeln!(
+            file,
+            "{timestamp_ms} [{}] {}",
+            sanitize(category, 48),
+            sanitize(message, 2048)
+        );
+    }
+}
+
+#[tauri::command]
+fn write_client_log(category: String, message: String) -> Result<(), String> {
+    if category.is_empty() || category.len() > 64 || message.len() > 4096 {
+        return Err("Invalid client log entry".into());
+    }
+    append_client_log(&category, &message);
+    Ok(())
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +75,38 @@ struct PeerPingResult {
     ping_ms: Option<u32>,
     jitter_ms: Option<u32>,
     loss_percent: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PeerPingRequest {
+    challenge_id: String,
+    probe_id: String,
+    player_id: String,
+    token: String,
+    secret: String,
+    rendezvous_addr: String,
+}
+
+pub fn run_peer_ping_request_file(input: &Path, output: &Path) -> Result<(), String> {
+    let request: PeerPingRequest = serde_json::from_slice(
+        &fs::read(input).map_err(|error| format!("Could not read peer-ping request: {error}"))?,
+    )
+    .map_err(|error| format!("Invalid peer-ping request: {error}"))?;
+    let result = run_peer_ping(
+        request.challenge_id,
+        request.probe_id,
+        request.player_id,
+        request.token,
+        request.secret,
+        request.rendezvous_addr,
+    );
+    fs::write(
+        output,
+        serde_json::to_vec_pretty(&result)
+            .map_err(|error| format!("Could not encode peer-ping result: {error}"))?,
+    )
+    .map_err(|error| format!("Could not write peer-ping result: {error}"))
 }
 
 #[derive(Deserialize)]
@@ -68,12 +151,22 @@ fn run_peer_ping(
     rendezvous_addr: String,
 ) -> PeerPingResult {
     let unavailable = || unavailable_peer_ping(challenge_id.clone());
+    let unavailable_with_reason = |reason: &str| {
+        append_client_log(
+            "peer-ping",
+            &format!(
+                "unavailable candidate={} reason={reason}",
+                &challenge_id[..challenge_id.len().min(8)]
+            ),
+        );
+        unavailable()
+    };
     let Some(rendezvous) = rendezvous_addr
         .to_socket_addrs()
         .ok()
         .and_then(|mut addresses| addresses.next())
     else {
-        return unavailable();
+        return unavailable_with_reason("rendezvous address could not be resolved");
     };
 
     let wildcard = if rendezvous.is_ipv6() {
@@ -82,20 +175,20 @@ fn run_peer_ping(
         "0.0.0.0:0"
     };
     let Ok(route_socket) = UdpSocket::bind(wildcard) else {
-        return unavailable();
+        return unavailable_with_reason("route socket bind failed");
     };
     if route_socket.connect(rendezvous).is_err() {
-        return unavailable();
+        return unavailable_with_reason("rendezvous route failed");
     }
     let Ok(local_ip) = route_socket.local_addr().map(|address| address.ip()) else {
-        return unavailable();
+        return unavailable_with_reason("local route address unavailable");
     };
     let Ok(socket) = UdpSocket::bind(SocketAddr::new(local_ip, 0)) else {
-        return unavailable();
+        return unavailable_with_reason("measurement socket bind failed");
     };
     let _ = socket.set_read_timeout(Some(Duration::from_millis(40)));
     let Ok(local_endpoint) = socket.local_addr() else {
-        return unavailable();
+        return unavailable_with_reason("measurement socket address unavailable");
     };
 
     let registration = serde_json::json!({
@@ -109,10 +202,10 @@ fn run_peer_ping(
     let registration_deadline = Instant::now() + Duration::from_secs(4);
     let mut next_registration = Instant::now();
     let mut buffer = [0u8; 2048];
-    let peer_endpoint = loop {
+    let peer_endpoints = loop {
         let now = Instant::now();
         if now >= registration_deadline {
-            return unavailable();
+            return unavailable_with_reason("rendezvous manifest timed out");
         }
         if now >= next_registration {
             let _ = socket.send_to(registration.as_bytes(), rendezvous);
@@ -127,22 +220,35 @@ fn run_peer_ping(
         if manifest.message_type != "manifest" || manifest.match_id != probe_id {
             continue;
         }
-        let Some(endpoint) = manifest
+        let endpoints: Vec<SocketAddr> = manifest
             .players
             .into_iter()
-            .find(|candidate| candidate.player_id != player_id)
-            .and_then(|candidate| candidate.endpoint.parse::<SocketAddr>().ok())
-        else {
+            .filter(|candidate| candidate.player_id != player_id)
+            .filter_map(|candidate| candidate.endpoint.parse::<SocketAddr>().ok())
+            .collect();
+        if endpoints.is_empty() {
             continue;
-        };
-        break endpoint;
+        }
+        break endpoints;
     };
+    append_client_log(
+        "peer-ping",
+        &format!(
+            "manifest candidate={} peers={}",
+            &challenge_id[..challenge_id.len().min(8)],
+            peer_endpoints.len()
+        ),
+    );
 
     let measurement_deadline = Instant::now() + Duration::from_millis(2200);
     let mut next_probe = Instant::now();
     let mut nonce = 0u64;
-    let mut sent = HashMap::new();
-    let mut samples = Vec::new();
+    let mut sent: HashMap<(SocketAddr, u64), Instant> = HashMap::new();
+    let mut samples: HashMap<SocketAddr, Vec<(u64, u64)>> = peer_endpoints
+        .iter()
+        .copied()
+        .map(|endpoint| (endpoint, Vec::new()))
+        .collect();
     while Instant::now() < measurement_deadline {
         let now = Instant::now();
         if nonce < 10 && now >= next_probe {
@@ -154,8 +260,10 @@ fn run_peer_ping(
                 "nonce": nonce,
             })
             .to_string();
-            if socket.send_to(payload.as_bytes(), peer_endpoint).is_ok() {
-                sent.insert(nonce, Instant::now());
+            for endpoint in &peer_endpoints {
+                if socket.send_to(payload.as_bytes(), endpoint).is_ok() {
+                    sent.insert((*endpoint, nonce), Instant::now());
+                }
             }
             next_probe = now + Duration::from_millis(120);
         }
@@ -179,36 +287,46 @@ fn run_peer_ping(
             .to_string();
             let _ = socket.send_to(response.as_bytes(), source);
         } else if packet.message_type == "pong" {
-            if let Some(started) = sent.remove(&packet.nonce) {
-                samples.push((packet.nonce, started.elapsed().as_micros() as u64));
+            if let Some(started) = sent.remove(&(source, packet.nonce)) {
+                if let Some(peer_samples) = samples.get_mut(&source) {
+                    peer_samples.push((packet.nonce, started.elapsed().as_micros() as u64));
+                }
             }
         }
     }
 
-    if samples.is_empty() {
-        return unavailable();
+    if samples.values().any(Vec::is_empty) {
+        return unavailable_with_reason("one or more peers returned no samples");
     }
-    samples.sort_by_key(|sample| sample.0);
-    let mut sorted_rtts: Vec<u64> = samples.iter().map(|sample| sample.1).collect();
-    sorted_rtts.sort_unstable();
-    let median_us = sorted_rtts[sorted_rtts.len() / 2];
-    let jitter_us = if samples.len() > 1 {
-        samples
-            .windows(2)
-            .map(|pair| pair[1].1.abs_diff(pair[0].1))
-            .sum::<u64>()
-            / (samples.len() as u64 - 1)
-    } else {
-        0
-    };
-    let received = samples.len() as u32;
     let sent_count = nonce.max(1) as u32;
+    let mut worst_median_us = 0;
+    let mut worst_jitter_us = 0;
+    let mut worst_loss_percent = 0;
+    for peer_samples in samples.values_mut() {
+        peer_samples.sort_by_key(|sample| sample.0);
+        let mut sorted_rtts: Vec<u64> = peer_samples.iter().map(|sample| sample.1).collect();
+        sorted_rtts.sort_unstable();
+        worst_median_us = worst_median_us.max(sorted_rtts[sorted_rtts.len() / 2]);
+        let jitter_us = if peer_samples.len() > 1 {
+            peer_samples
+                .windows(2)
+                .map(|pair| pair[1].1.abs_diff(pair[0].1))
+                .sum::<u64>()
+                / (peer_samples.len() as u64 - 1)
+        } else {
+            0
+        };
+        worst_jitter_us = worst_jitter_us.max(jitter_us);
+        let received = peer_samples.len() as u32;
+        worst_loss_percent =
+            worst_loss_percent.max(((sent_count - received) * 100 + sent_count / 2) / sent_count);
+    }
     PeerPingResult {
         challenge_id,
         state: "complete".into(),
-        ping_ms: Some(((median_us + 500) / 1000) as u32),
-        jitter_ms: Some(((jitter_us + 500) / 1000) as u32),
-        loss_percent: Some(((sent_count - received) * 100 + sent_count / 2) / sent_count),
+        ping_ms: Some(((worst_median_us + 500) / 1000) as u32),
+        jitter_ms: Some(((worst_jitter_us + 500) / 1000) as u32),
+        loss_percent: Some(worst_loss_percent),
     }
 }
 
@@ -231,6 +349,13 @@ fn start_peer_ping(
         return Err("Invalid peer-ping request".into());
     }
     thread::spawn(move || {
+        append_client_log(
+            "peer-ping",
+            &format!(
+                "started candidate={}",
+                &challenge_id[..challenge_id.len().min(8)]
+            ),
+        );
         let result = run_peer_ping(
             challenge_id,
             probe_id,
@@ -238,6 +363,17 @@ fn start_peer_ping(
             token,
             secret,
             rendezvous_addr,
+        );
+        append_client_log(
+            "peer-ping",
+            &format!(
+                "finished candidate={} state={} ping_ms={:?} jitter_ms={:?} loss_percent={:?}",
+                &result.challenge_id[..result.challenge_id.len().min(8)],
+                result.state,
+                result.ping_ms,
+                result.jitter_ms,
+                result.loss_percent
+            ),
         );
         let _ = app.emit("peer-ping-result", result);
     });
@@ -779,6 +915,8 @@ struct ClientSettings {
     latency_override_delay: u32,
     #[serde(default = "default_latency_override_rollback")]
     latency_override_rollback: u32,
+    #[serde(default = "default_maximum_match_ping_ms")]
+    maximum_match_ping_ms: u32,
     #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
@@ -807,6 +945,10 @@ fn default_latency_override_delay() -> u32 {
 
 fn default_latency_override_rollback() -> u32 {
     5
+}
+
+fn default_maximum_match_ping_ms() -> u32 {
+    150
 }
 
 fn default_aspect_ratio() -> u8 {
@@ -910,6 +1052,7 @@ impl Default for ClientSettings {
             latency_override_enabled: false,
             latency_override_delay: default_latency_override_delay(),
             latency_override_rollback: default_latency_override_rollback(),
+            maximum_match_ping_ms: default_maximum_match_ping_ms(),
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
             other_games_path: String::new(),
@@ -1120,7 +1263,8 @@ struct ReplayEntry {
 
 const REPLAY_HEADER_SIZE: usize = 32;
 const NETPLAY_REPLAY_HEADER_SIZE: usize = 160;
-const NETPLAY_REPLAY_VERSION: u32 = 2;
+const NETPLAY_REPLAY_MIN_VERSION: u32 = 2;
+const NETPLAY_REPLAY_MAX_VERSION: u32 = 4;
 const NETPLAY_REPLAY_MAGIC: &[u8; 8] = b"BBNPR\0\r\n";
 
 fn default_wii_platform() -> u8 {
@@ -1585,8 +1729,9 @@ fn netplay_replay_metadata(path: &Path) -> Option<(String, usize)> {
     let mut file = fs::File::open(path).ok()?;
     let mut header = [0_u8; NETPLAY_REPLAY_HEADER_SIZE];
     file.read_exact(&mut header).ok()?;
+    let version = u32::from_le_bytes(header[8..12].try_into().ok()?);
     if &header[0..8] != NETPLAY_REPLAY_MAGIC
-        || u32::from_le_bytes(header[8..12].try_into().ok()?) != NETPLAY_REPLAY_VERSION
+        || !(NETPLAY_REPLAY_MIN_VERSION..=NETPLAY_REPLAY_MAX_VERSION).contains(&version)
     {
         return None;
     }
@@ -1749,6 +1894,7 @@ fn character_name(id: u8) -> Option<&'static str> {
         0x30 => "Yellow Alloy",
         0x31 => "Green Alloy",
         0x32 => "Roy",
+        0x35 => "Knuckles",
         0x48 => "Pokémon Trainer",
         0x3E => return None,
         _ => return None,
@@ -1873,8 +2019,9 @@ mod replay_tests {
     }
 
     #[test]
-    fn maps_project_plus_roy_character_id() {
+    fn maps_project_plus_character_ids() {
         assert_eq!(character_name(0x32), Some("Roy"));
+        assert_eq!(character_name(0x35), Some("Knuckles"));
     }
 
     #[test]
@@ -1894,7 +2041,7 @@ mod replay_tests {
         ));
         let mut header = [0_u8; NETPLAY_REPLAY_HEADER_SIZE];
         header[0..8].copy_from_slice(NETPLAY_REPLAY_MAGIC);
-        header[8..12].copy_from_slice(&NETPLAY_REPLAY_VERSION.to_le_bytes());
+        header[8..12].copy_from_slice(&NETPLAY_REPLAY_MAX_VERSION.to_le_bytes());
         header[12..16].copy_from_slice(&4_u32.to_le_bytes());
         header[38..50].copy_from_slice(b"project-plus");
         fs::write(&path, header).expect("write test replay header");
@@ -1921,6 +2068,7 @@ struct ManagedReplayLaunchTicketV1 {
     aspect_ratio: u8,
     video_backend: String,
     internal_resolution: u8,
+    disable_project_plus_music: bool,
     start_fullscreen: bool,
     gamecube_memory_card_path: String,
     wii_nand_path: String,
@@ -3357,6 +3505,7 @@ fn launch_replay(
     aspect_ratio: u8,
     video_backend: String,
     internal_resolution: u8,
+    disable_project_plus_music: bool,
     brawl_iso_path: String,
     project_plus_sd_path: String,
     custom_game_path: String,
@@ -3456,6 +3605,7 @@ fn launch_replay(
         aspect_ratio,
         video_backend: video_backend.clone(),
         internal_resolution,
+        disable_project_plus_music,
         start_fullscreen,
         gamecube_memory_card_path,
         wii_nand_path,
@@ -3546,7 +3696,8 @@ pub fn run() {
             open_external_url,
             download_client_update,
             install_client_update,
-            start_peer_ping
+            start_peer_ping,
+            write_client_log
         ])
         .run(tauri::generate_context!())
         .expect("error while running Brawlback client");

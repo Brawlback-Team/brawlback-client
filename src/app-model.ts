@@ -16,7 +16,7 @@ export interface ClientUpdateProgress {
   total: number;
 }
 export type ClientUpdatePhase = "prompt" | "downloading" | "installing";
-export type QueueState = "idle" | "searching" | "matched";
+export type QueueState = "idle" | "searching" | "checking" | "matched";
 export type LaunchState = "idle" | "launching" | "connecting" | "started" | "failed";
 export type SetupKind = "brawl" | "project-plus";
 
@@ -259,6 +259,7 @@ export const defaultSettings: ClientSettings = {
   latencyOverrideEnabled: false,
   latencyOverrideDelay: 1,
   latencyOverrideRollback: 5,
+  maximumMatchPingMs: 150,
   brawlIsoPath: "",
   projectPlusSdPath: "",
   otherGamesPath: "",

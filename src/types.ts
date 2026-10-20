@@ -99,6 +99,17 @@ export interface PeerPingResult {
   lossPercent?: number;
 }
 
+export interface MatchProbe {
+  type: "match_probe";
+  candidate_id: string;
+  ping_probe_id: string;
+  ping_probe_token: string;
+  ping_probe_secret: string;
+  ping_rendezvous_addr: string;
+  ping_player_id: string;
+  expires_at: string;
+}
+
 export interface GameLobbySummary {
   id: string;
   name: string;
@@ -124,7 +135,8 @@ export type ServerEvent =
   | { type: "presence_batch"; joined: User[]; left: string[] }
   | { type: "profile_updated"; user: User }
   | { type: "chat"; lobby: string; user: User; body: string; sent_at: string }
-  | { type: "queue"; state: "idle" | "searching" }
+  | { type: "queue"; state: "idle" | "searching" | "checking" }
+  | MatchProbe
   | ({ type: "challenge_received" } & IncomingChallenge)
   | ({ type: "challenge_sent" } & OutgoingChallenge)
   | { type: "challenge_resolved"; challenge_id: string; status: "accepted" | "declined" | "expired"; user: User }
@@ -155,6 +167,7 @@ export interface ClientSettings {
   latencyOverrideEnabled: boolean;
   latencyOverrideDelay: number;
   latencyOverrideRollback: number;
+  maximumMatchPingMs: number;
   brawlIsoPath: string;
   projectPlusSdPath: string;
   otherGamesPath: string;

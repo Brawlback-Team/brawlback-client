@@ -49,6 +49,22 @@ assert.throws(
   () => parseServerEvent({ ...matchFound, frame_boundary: undefined }),
   /invalid match_found contract: frame_boundary/,
 );
+
+const matchProbe = {
+  type: "match_probe",
+  candidate_id: "candidate-fixture",
+  ping_probe_id: "probe-fixture",
+  ping_probe_token: "token-fixture",
+  ping_probe_secret: "secret-fixture",
+  ping_rendezvous_addr: "match.example.invalid:9000",
+  ping_player_id: "player-one",
+  expires_at: "2026-10-19T12:00:00Z",
+};
+assert.equal(parseServerEvent(matchProbe).candidate_id, "candidate-fixture");
+assert.throws(
+  () => parseServerEvent({ ...matchProbe, ping_probe_token: "" }),
+  /invalid match_probe contract: ping_probe_token/,
+);
 assert.throws(
   () => parseServerEvent({ ...matchFound, contract_version: 2 }),
   /invalid match_found contract/,

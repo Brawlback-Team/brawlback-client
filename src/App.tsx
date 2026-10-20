@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { authenticate, AuthenticationRequiredError, checkForClientUpdate, connectSocket, getProfile, updateProfile } from "./api";
-import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
+import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, MatchProbe, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
 import {
   defaultSettings,
   controllerTagSessionFields,
@@ -55,6 +55,7 @@ import {
   subscribeFileDrop,
   testServerOverride,
   validateSetupFile,
+  writeClientLog,
 } from "./services/native";
 import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
@@ -114,6 +115,11 @@ function App() {
   const playerFilterRef = useRef(playerFilter);
   const customGameMapRef = useRef<Map<string, DolphinGame>>(new Map());
   const launchedMatchesRef = useRef<Set<string>>(new Set());
+  const pendingMatchProbeRef = useRef<MatchProbe | null>(null);
+
+  useEffect(() => {
+    writeClientLog("app", "launcher started");
+  }, []);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -177,6 +183,25 @@ function App() {
       stopExitListening = unlisten;
     }).catch((reason) => setError(`Could not monitor Dolphin: ${String(reason)}`));
     void subscribePeerPingResult((result) => {
+      writeClientLog("peer-ping", `result candidate=${result.challengeId.slice(0, 8)} state=${result.state} ping_ms=${result.pingMs ?? "none"} jitter_ms=${result.jitterMs ?? "none"} loss_percent=${result.lossPercent ?? "none"}`);
+      const pendingProbe = pendingMatchProbeRef.current;
+      if (pendingProbe?.candidate_id === result.challengeId) {
+        const accepted = result.state === "complete" && result.pingMs !== undefined &&
+          result.pingMs <= settingsRef.current.maximumMatchPingMs;
+        if (socketRef.current?.readyState === WebSocket.OPEN) {
+          writeClientLog("matchmaking", `connection check candidate=${pendingProbe.candidate_id.slice(0, 8)} accepted=${accepted} limit_ms=${settingsRef.current.maximumMatchPingMs}`);
+          socketRef.current.send(JSON.stringify({
+            action: "match_probe_result",
+            candidate_id: pendingProbe.candidate_id,
+            accepted,
+            ping_ms: result.pingMs,
+            jitter_ms: result.jitterMs,
+            loss_percent: result.lossPercent,
+          }));
+        }
+        pendingMatchProbeRef.current = null;
+        return;
+      }
       const applyResult = <T extends IncomingChallenge | OutgoingChallenge>(challenge: T | null): T | null =>
         challenge?.challenge_id === result.challengeId ? { ...challenge, ping: result } : challenge;
       setIncomingChallenge(applyResult);
@@ -224,6 +249,9 @@ function App() {
           latencyOverrideEnabled: state.settings?.latencyOverrideEnabled ?? defaultSettings.latencyOverrideEnabled,
           latencyOverrideDelay: state.settings?.latencyOverrideDelay ?? defaultSettings.latencyOverrideDelay,
           latencyOverrideRollback: state.settings?.latencyOverrideRollback ?? defaultSettings.latencyOverrideRollback,
+          maximumMatchPingMs: Number.isInteger(state.settings?.maximumMatchPingMs) && state.settings.maximumMatchPingMs >= 50 && state.settings.maximumMatchPingMs <= 500
+            ? state.settings.maximumMatchPingMs
+            : defaultSettings.maximumMatchPingMs,
           brawlIsoPath: state.settings?.brawlIsoPath ?? defaultSettings.brawlIsoPath,
           projectPlusSdPath: state.settings?.projectPlusSdPath ?? defaultSettings.projectPlusSdPath,
           otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
@@ -321,6 +349,7 @@ function App() {
     let retryTimer: number | undefined;
 
     const scheduleReconnect = () => {
+      writeClientLog("websocket", "disconnected; reconnect scheduled in 5 seconds");
       setConnected(false);
       if (disposed || retryTimer !== undefined) return;
       retryTimer = window.setTimeout(connect, 5000);
@@ -330,6 +359,7 @@ function App() {
       retryTimer = undefined;
       if (disposed) return;
       try {
+        writeClientLog("websocket", "requesting connection");
         const socket = await connectSocket(
           settings,
           token,
@@ -342,11 +372,13 @@ function App() {
         }
         socket.onopen = () => {
           if (disposed) return;
+          writeClientLog("websocket", "connected");
           setConnected(true);
           setError((current) => current === "Connection failed" ? "" : current);
         };
         socketRef.current = socket;
       } catch (reason) {
+        writeClientLog("websocket", `connection attempt failed: ${reason instanceof Error ? reason.message : String(reason)}`);
         if (reason instanceof AuthenticationRequiredError) {
           setToken("");
           setUser(null);
@@ -526,7 +558,21 @@ function App() {
       return;
     }
     if (event.type === "queue") {
+      writeClientLog("matchmaking", `queue state=${event.state}`);
+      if (event.state !== "checking") pendingMatchProbeRef.current = null;
       setQueueState(event.state);
+      return;
+    }
+    if (event.type === "match_probe") {
+      writeClientLog("matchmaking", `connection check requested candidate=${event.candidate_id.slice(0, 8)}`);
+      pendingMatchProbeRef.current = event;
+      setQueueState("checking");
+      void startPeerPing(event).catch(() => {
+        if (pendingMatchProbeRef.current?.candidate_id !== event.candidate_id) return;
+        pendingMatchProbeRef.current = null;
+        writeClientLog("matchmaking", `connection check failed to start candidate=${event.candidate_id.slice(0, 8)}`);
+        send({ action: "match_probe_result", candidate_id: event.candidate_id, accepted: false });
+      });
       return;
     }
     if (event.type === "challenge_received") {
@@ -552,6 +598,8 @@ function App() {
       return;
     }
     if (event.type === "match_found") {
+      writeClientLog("matchmaking", `match found match=${event.match_id.slice(0, 8)} seat=${event.seat} players=${event.players.length}`);
+      pendingMatchProbeRef.current = null;
       setGameLobby(null);
       setQueueState("matched");
       setMatch(event);
@@ -560,13 +608,21 @@ function App() {
       setChat((current) => [...current, { key: messageKey(), author: "System", body: `Match ${event.match_id.slice(0, 8)} found`, system: true }]);
       return;
     }
-    if (event.type === "error") setError(event.error);
+    if (event.type === "error") {
+      writeClientLog("error", event.error);
+      setError(event.error);
+    }
   }
 
   function send(message: object): boolean {
     if (socketRef.current?.readyState !== WebSocket.OPEN) {
       setError("Not connected to the server");
       return false;
+    }
+    const action = "action" in message && typeof message.action === "string" ? message.action : "unknown";
+    if (["queue_join", "queue_leave", "match_probe_result"].includes(action)) {
+      const details = message as Record<string, unknown>;
+      writeClientLog("outbound", `action=${action}${action === "queue_join" ? ` game=${String(details.game)} players=${String(details.players)}` : ""}${action === "match_probe_result" ? ` candidate=${String(details.candidate_id).slice(0, 8)} accepted=${String(details.accepted)}` : ""}`);
     }
     socketRef.current.send(JSON.stringify(message));
     return true;
@@ -620,7 +676,8 @@ function App() {
   }
 
   async function toggleQueue() {
-    if (queueState === "searching") {
+    if (queueState === "searching" || queueState === "checking") {
+      pendingMatchProbeRef.current = null;
       send({ action: "queue_leave" });
       setQueueState("idle");
       return;
@@ -633,6 +690,7 @@ function App() {
     setMatch(null);
     setLaunchState("idle");
     try {
+      writeClientLog("matchmaking", `joining queue game=${queueGame} players=${partySize} maximum_ping_ms=${settingsRef.current.maximumMatchPingMs}`);
       send(buildQueueJoinRequest(queueGame, partySize, await sessionProposal(queueGame)));
     } catch (reason) {
       setError(String(reason));
@@ -960,8 +1018,14 @@ function App() {
       latencyOverrideEnabled={settings.latencyOverrideEnabled}
       latencyOverrideDelay={settings.latencyOverrideDelay}
       latencyOverrideRollback={settings.latencyOverrideRollback}
+      maximumMatchPingMs={settings.maximumMatchPingMs}
       onLatencyOverrideChange={({ enabled, delay, rollback }) => {
         const updatedSettings = { ...settingsRef.current, latencyOverrideEnabled: enabled, latencyOverrideDelay: delay, latencyOverrideRollback: rollback };
+        settingsRef.current = updatedSettings;
+        setSettings(updatedSettings);
+      }}
+      onMaximumMatchPingChange={(maximumMatchPingMs) => {
+        const updatedSettings = { ...settingsRef.current, maximumMatchPingMs };
         settingsRef.current = updatedSettings;
         setSettings(updatedSettings);
       }}

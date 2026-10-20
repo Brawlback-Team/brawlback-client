@@ -29,6 +29,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $CleanRelease 'Dolphin.exe') -PathTy
 $packages = @(
     @{ Directory = $PSScriptRoot; Executable = 'brawlback-client.exe' }
     @{ Directory = (Join-Path $PSScriptRoot 'test-clients\Brawlback Client'); Executable = 'Brawlback Client.exe'; CleanDolphin = $true }
+    @{ Directory = (Join-Path $PSScriptRoot 'test-clients\Current Client'); Executable = 'brawlback-client.exe' }
     @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p1'); Executable = 'brawlback-client.exe' }
     @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p2'); Executable = 'brawlback-client.exe' }
     @{ Directory = (Join-Path $PSScriptRoot 'test-clients\p3'); Executable = 'brawlback-client.exe' }
