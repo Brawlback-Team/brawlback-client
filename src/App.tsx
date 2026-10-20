@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { authenticate, AuthenticationRequiredError, checkForClientUpdate, connectSocket, getProfile, updateProfile } from "./api";
+import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, getProfile, updateProfile } from "./api";
 import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, MatchProbe, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
 import {
   defaultSettings,
@@ -16,7 +16,6 @@ import {
   SAFE_LATENCY_MODE,
   type ActiveView,
   type AuthMode,
-  type AuthSubmission,
   type ChatLine,
   type ClientState,
   type ClientUpdate,
@@ -32,6 +31,7 @@ import {
   type ReplayEntry,
 } from "./app-model";
 import {
+  authenticateWithWorkOS,
   configureDolphin,
   currentClientVersion,
   downloadClientUpdate,
@@ -223,7 +223,13 @@ function App() {
       .then(async ([state, localServerOverride]) => {
         testServerOverrideRef.current = localServerOverride;
         const loadedSettings: ClientSettings = {
-          serverUrl: localServerOverride ?? (["", "ws://127.0.0.1:8080", "ws://localhost:8080"].includes(state.settings?.serverUrl?.trim() ?? "")
+          serverUrl: localServerOverride ?? ([
+            "",
+            "ws://127.0.0.1:8080",
+            "ws://localhost:8080",
+            "ws://15.204.91.26",
+            "ws://15.204.91.26:8080",
+          ].includes(state.settings?.serverUrl?.trim() ?? "")
             ? defaultSettings.serverUrl
             : state.settings.serverUrl.trim()),
           settingsDefaultsVersion: state.settings?.settingsDefaultsVersion ?? defaultSettings.settingsDefaultsVersion,
@@ -636,19 +642,11 @@ function App() {
     return true;
   }
 
-  async function submitAuth(submission: AuthSubmission) {
+  async function submitAuth(mode: AuthMode) {
     setError("");
-    if (authMode === "register" && submission.password !== submission.confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
     try {
-      const result = await authenticate(settings, authMode, {
-        username: submission.username,
-        password: submission.password,
-        ...(authMode === "register" ? { display_name: submission.displayName ?? "" } : {}),
-        ...(authMode === "register" ? { email: submission.email ?? "" } : {}),
-      });
+      const workos = await authenticateWithWorkOS(mode === "register" ? "sign-up" : "sign-in");
+      const result = await createBrawlbackSession(settings, workos);
       setUser(result.user);
       setToken(result.token);
       setLoginTransition("hold");
@@ -657,7 +655,7 @@ function App() {
     }
   }
 
-  async function updateUserProfile(changes: { countryCode?: string; email?: string }) {
+  async function updateUserProfile(changes: { countryCode?: string }) {
     if (!user || !token) throw new Error("You must be signed in");
     const updated = await updateProfile(settings, token, changes);
     setUser(updated);

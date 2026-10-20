@@ -91,14 +91,6 @@ export interface PlayerMenu {
   y: number;
 }
 
-export interface AuthSubmission {
-  displayName?: string;
-  email?: string;
-  username: string;
-  password: string;
-  confirmPassword?: string;
-}
-
 export interface CreateLobbySubmission {
   name: string;
   game: GameId;
@@ -241,7 +233,7 @@ export function rollbackWindowProposal(settings: ClientSettings): { rollback_win
 }
 
 export const defaultSettings: ClientSettings = {
-  serverUrl: import.meta.env.VITE_BRAWLBACK_SERVER_URL?.trim() || "ws://15.204.91.26",
+  serverUrl: import.meta.env.VITE_BRAWLBACK_SERVER_URL?.trim() || "wss://15.204.91.26",
   settingsDefaultsVersion: 3,
   saveReplays: true,
   disableProjectPlusMusic: false,

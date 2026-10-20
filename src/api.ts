@@ -121,15 +121,17 @@ export async function checkForClientUpdate(serverUrl: string, currentVersion: st
   };
 }
 
-export async function authenticate(
+export async function createBrawlbackSession(
   settings: ClientSettings,
-  route: "login" | "register",
-  body: Record<string, string>,
+  authentication: { code: string; codeVerifier: string },
 ): Promise<AuthResult> {
-  const response = await fetch(`${httpBase(settings.serverUrl)}/v1/accounts/${route}`, {
+  const base = new URL(httpBase(settings.serverUrl));
+  if (base.protocol !== "https:" && base.hostname !== "127.0.0.1" && base.hostname !== "localhost")
+    throw new Error("Secure authentication requires an HTTPS Brawlback server");
+  const response = await fetch(`${base.toString().replace(/\/$/, "")}/v1/accounts/session`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ code: authentication.code, code_verifier: authentication.codeVerifier }),
   });
   const payload = (await response.json()) as AuthResult & { error?: string };
   if (!response.ok) throw new Error(payload.error ?? "Authentication failed");
@@ -149,11 +151,10 @@ export async function getProfile(settings: ClientSettings, token: string): Promi
 export async function updateProfile(
   settings: ClientSettings,
   token: string,
-  changes: { countryCode?: string; email?: string },
+  changes: { countryCode?: string },
 ): Promise<User> {
-  const body: { country_code?: string; email?: string } = {};
+  const body: { country_code?: string } = {};
   if (changes.countryCode !== undefined) body.country_code = changes.countryCode;
-  if (changes.email !== undefined) body.email = changes.email;
   const response = await fetch(`${httpBase(settings.serverUrl)}/v1/account/profile`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

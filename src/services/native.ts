@@ -39,6 +39,10 @@ export function openExternalUrl(url: string): Promise<void> {
   return invoke("open_external_url", { url });
 }
 
+export function authenticateWithWorkOS(mode: "sign-in" | "sign-up"): Promise<{ code: string; codeVerifier: string }> {
+  return invoke("authenticate_with_workos", { mode });
+}
+
 export function subscribeClientUpdateProgress(
   onProgress: (progress: ClientUpdateProgress) => void,
 ): Promise<() => void> {

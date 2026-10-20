@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    net::{SocketAddr, ToSocketAddrs, UdpSocket},
+    net::{SocketAddr, TcpListener, ToSocketAddrs, UdpSocket},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -444,6 +444,10 @@ fn open_external_url(url: String) -> Result<(), String> {
         return Err("Invalid download URL".into());
     }
 
+    open_system_url(url)
+}
+
+fn open_system_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let result = Command::new("rundll32.exe")
         .arg("url.dll,FileProtocolHandler")
@@ -456,7 +460,120 @@ fn open_external_url(url: String) -> Result<(), String> {
 
     result
         .map(|_| ())
-        .map_err(|error| format!("Could not open the download link: {error}"))
+        .map_err(|error| format!("Could not open the browser: {error}"))
+}
+
+const WORKOS_AUTHORIZE_URL: &str = "https://api.workos.com/user_management/authorize";
+const WORKOS_CLIENT_ID: &str = match option_env!("BRAWLBACK_WORKOS_CLIENT_ID") {
+    Some(value) => value,
+    None => "client_01M5CREEBWWMBRPJMWK3DYD7Z5",
+};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkOSAuthResult {
+    code: String,
+    code_verifier: String,
+}
+
+fn random_url_token(bytes: usize) -> String {
+    let mut value = vec![0u8; bytes];
+    rand::rng().fill_bytes(&mut value);
+    URL_SAFE_NO_PAD.encode(value)
+}
+
+fn authenticate_with_workos_blocking(mode: &str) -> Result<WorkOSAuthResult, String> {
+    if mode != "sign-in" && mode != "sign-up" {
+        return Err("Invalid authentication mode".into());
+    }
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|error| format!("Could not start the authentication callback: {error}"))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| error.to_string())?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| error.to_string())?
+        .port();
+    let redirect_uri = format!("http://127.0.0.1:{port}/auth/callback");
+    let state = random_url_token(32);
+    let verifier = random_url_token(48);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let mut authorize = url::Url::parse(WORKOS_AUTHORIZE_URL).map_err(|error| error.to_string())?;
+    authorize
+        .query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", WORKOS_CLIENT_ID)
+        .append_pair("redirect_uri", &redirect_uri)
+        .append_pair("provider", "authkit")
+        .append_pair("screen_hint", mode)
+        .append_pair("state", &state)
+        .append_pair("code_challenge", &challenge)
+        .append_pair("code_challenge_method", "S256");
+    open_system_url(authorize.as_str())?;
+
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let code = loop {
+        if Instant::now() >= deadline {
+            return Err("Authentication timed out".into());
+        }
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let mut request = [0u8; 16 * 1024];
+                let count = stream
+                    .read(&mut request)
+                    .map_err(|error| error.to_string())?;
+                let first_line = String::from_utf8_lossy(&request[..count])
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let target = first_line.split_whitespace().nth(1).unwrap_or("");
+                let callback = url::Url::parse(&format!("http://127.0.0.1{target}"))
+                    .map_err(|_| "Invalid authentication callback".to_string())?;
+                let parameters: HashMap<String, String> =
+                    callback.query_pairs().into_owned().collect();
+                let valid_state = parameters.get("state").is_some_and(|value| value == &state);
+                let outcome = if callback.path() != "/auth/callback" || !valid_state {
+                    Err("Authentication callback validation failed".to_string())
+                } else if let Some(error) = parameters
+                    .get("error_description")
+                    .or_else(|| parameters.get("error"))
+                {
+                    Err(error.clone())
+                } else {
+                    parameters
+                        .get("code")
+                        .cloned()
+                        .ok_or_else(|| "Authentication code was missing".to_string())
+                };
+                let body = if outcome.is_ok() {
+                    "Authentication complete. You can return to Brawlback."
+                } else {
+                    "Authentication failed. You can return to Brawlback."
+                };
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                let _ = stream.write_all(response.as_bytes());
+                break outcome?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(50))
+            }
+            Err(error) => return Err(format!("Authentication callback failed: {error}")),
+        }
+    };
+
+    Ok(WorkOSAuthResult {
+        code,
+        code_verifier: verifier,
+    })
+}
+
+#[tauri::command]
+async fn authenticate_with_workos(mode: String) -> Result<WorkOSAuthResult, String> {
+    tauri::async_runtime::spawn_blocking(move || authenticate_with_workos_blocking(&mode))
+        .await
+        .map_err(|error| format!("Authentication task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -3694,6 +3811,7 @@ pub fn run() {
             list_replays,
             launch_replay,
             open_external_url,
+            authenticate_with_workos,
             download_client_update,
             install_client_update,
             start_peer_ping,
@@ -3702,3 +3820,5 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running Brawlback client");
 }
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use rand::RngCore;

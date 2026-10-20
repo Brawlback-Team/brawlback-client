@@ -1,6 +1,6 @@
 [package]
 name = "brawlback-client"
-version = "0.1.28"
+version = "0.1.29"
 description = "Brawlback matchmaking and launcher client"
 authors = ["Brawlback Team"]
 edition = "2021"
@@ -16,6 +16,9 @@ tauri-build = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+base64 = "0.22"
+rand = "0.9"
+url = "2"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"

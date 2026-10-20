@@ -164,7 +164,7 @@ function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: 
   </section></div>;
 }
 
-export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOpenGravatar, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { user: User; settings: ClientSettings; onChange: (settings: ClientSettings) => void; onUpdateProfile: (changes: { countryCode?: string; email?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
+export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOpenGravatar, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { user: User; settings: ClientSettings; onChange: (settings: ClientSettings) => void; onUpdateProfile: (changes: { countryCode?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
   const [section, setSection] = useState<"profile" | "netplay" | "controllers" | "graphics" | "game-files" | "debug">("netplay");
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
@@ -302,23 +302,20 @@ function ControllerTagSettings({ user, settings, onChange }: { user: User; setti
   </div>;
 }
 
-function ProfileSettings({ user, onUpdate, onOpenGravatar, onError }: { user: User; onUpdate: (changes: { countryCode?: string; email?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onError: (error: string) => void }) {
+function ProfileSettings({ user, onUpdate, onOpenGravatar, onError }: { user: User; onUpdate: (changes: { countryCode?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onError: (error: string) => void }) {
   const [countryCode, setCountryCode] = useState(user.country_code ?? "");
-  const [email, setEmail] = useState(user.email ?? "");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => setCountryCode(user.country_code ?? ""), [user.country_code]);
-  useEffect(() => setEmail(user.email ?? ""), [user.email]);
 
   async function save() {
     setSaving(true);
     setSaved(false);
     onError("");
     try {
-      const changes: { countryCode?: string; email?: string } = {};
+      const changes: { countryCode?: string } = {};
       if (countryCode !== (user.country_code ?? "")) changes.countryCode = countryCode;
-      if (email.trim() !== (user.email ?? "")) changes.email = email.trim();
       await onUpdate(changes);
       setSaved(true);
     } catch (reason) {
@@ -342,10 +339,10 @@ function ProfileSettings({ user, onUpdate, onOpenGravatar, onError }: { user: Us
     <div className="settings-profile-fields">
       <label>Username<input value={user.username} readOnly /></label>
       <label>Display name<input value={user.display_name} readOnly /></label>
-      <label>Email<input type="email" value={email} placeholder="Enter your account email" onChange={(event) => { setEmail(event.target.value); setSaved(false); }} /></label>
+      <label>Email<input type="email" value={user.email ?? ""} readOnly /></label>
       <label>Country<div className="native-selector"><select value={countryCode} onChange={(event) => { setCountryCode(event.target.value); setSaved(false); }}><option value="">Not set</option>{countries.map((country) => <option value={country.code} key={country.code}>{country.name}</option>)}</select><Icon name="chevron-down" /></div></label>
     </div>
-    <div className="settings-profile-save"><button className="primary" disabled={saving || (countryCode === (user.country_code ?? "") && email.trim() === (user.email ?? ""))} onClick={() => void save()}>{saving ? <>Saving<AnimatedDots /></> : saved ? "Saved" : "Save profile"}</button></div>
+    <div className="settings-profile-save"><button className="primary" disabled={saving || countryCode === (user.country_code ?? "")} onClick={() => void save()}>{saving ? <>Saving<AnimatedDots /></> : saved ? "Saved" : "Save profile"}</button></div>
   </>;
 }
 

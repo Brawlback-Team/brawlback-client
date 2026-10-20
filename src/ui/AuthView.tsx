@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import brawlbackLogo from "../assets/brawlback-logomark.svg";
 import brawlbackFullLogo from "../assets/brawlback-full-logo.svg";
-import type { AuthMode, AuthSubmission } from "../app-model";
+import type { AuthMode } from "../app-model";
 import { AnimatedDots } from "./shared";
 
 export function LoadingView() {
@@ -18,25 +18,17 @@ export interface AuthViewProps {
   mode: AuthMode;
   error: string;
   onModeChange: (mode: AuthMode) => void;
-  onSubmit: (submission: AuthSubmission) => Promise<void>;
+  onSubmit: (mode: AuthMode) => Promise<void>;
   children?: React.ReactNode;
 }
 
 export function AuthView({ mode, error, onModeChange, onSubmit, children }: AuthViewProps) {
   const [submitting, setSubmitting] = useState(false);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
+  async function submit() {
     setSubmitting(true);
     try {
-      await onSubmit({
-        displayName: mode === "register" ? String(data.get("displayName") ?? "") : undefined,
-        email: mode === "register" ? String(data.get("email") ?? "") : undefined,
-        username: String(data.get("username") ?? ""),
-        password: String(data.get("password") ?? ""),
-        confirmPassword: mode === "register" ? String(data.get("confirmPassword") ?? "") : undefined,
-      });
+      await onSubmit(mode);
     } finally {
       setSubmitting(false);
     }
@@ -48,19 +40,15 @@ export function AuthView({ mode, error, onModeChange, onSubmit, children }: Auth
       <p className="brand-deck">Rollback play for Wii and GameCube.</p>
     </section>
     <section className="auth-panel">
-      <form key={mode} className={`auth-card auth-card-${mode}`} onSubmit={submit}>
+      <div key={mode} className={`auth-card auth-card-${mode}`}>
         <h2>{mode === "login" ? "Sign in" : "Join Brawlback"}</h2>
-        {mode === "register" && <label>Display name<input name="displayName" autoComplete="nickname" required maxLength={32} /></label>}
-        {mode === "register" && <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>}
-        <label>Username<input name="username" autoComplete="username" required minLength={3} maxLength={24} /></label>
-        <label>Password<input name="password" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={10} maxLength={128} /></label>
-        {mode === "register" && <label>Confirm password<input name="confirmPassword" type="password" autoComplete="new-password" required minLength={10} maxLength={128} /></label>}
+        <p>{mode === "login" ? "Continue securely in your browser." : "Create and verify your account in your browser."}</p>
         {error && <p className="error">{error}</p>}
-        <button className="primary" type="submit" disabled={submitting}>{submitting ? <>Working<AnimatedDots /></> : mode === "login" ? "Sign in" : "Create account"}</button>
+        <button className="primary" type="button" disabled={submitting} onClick={() => void submit()}>{submitting ? <>Opening<AnimatedDots /></> : mode === "login" ? "Continue to sign in" : "Continue to registration"}</button>
         <button className="text-button" type="button" onClick={() => onModeChange(mode === "login" ? "register" : "login")}>
           {mode === "login" ? "Need an account? Register" : "Already registered? Sign in"}
         </button>
-      </form>
+      </div>
     </section>
     {children}
   </main>;
