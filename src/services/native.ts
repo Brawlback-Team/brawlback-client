@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   ClientState,
@@ -31,8 +31,18 @@ export function testServerOverride(): Promise<string | null> {
   return invoke<string | null>("test_server_override");
 }
 
-export function currentClientVersion(): Promise<string> {
-  return getVersion();
+export function testPlayerNumber(): Promise<number | null> {
+  return invoke<number | null>("test_player_number");
+}
+
+export interface ClientRuntimeInfo {
+  version: string;
+  executablePath: string;
+  previousUpdateError: string | null;
+}
+
+export function clientRuntimeInfo(): Promise<ClientRuntimeInfo> {
+  return invoke<ClientRuntimeInfo>("client_runtime_info");
 }
 
 export function openExternalUrl(url: string): Promise<void> {
@@ -63,6 +73,13 @@ export function saveClientState(state: ClientState): Promise<void> {
 
 export function writeClientLog(category: string, message: string): void {
   void invoke("write_client_log", { category, message }).catch(() => undefined);
+}
+
+export async function requestChallengeAttention(): Promise<void> {
+  const currentWindow = getCurrentWindow();
+  if (!(await currentWindow.isFocused())) {
+    await currentWindow.requestUserAttention(UserAttentionType.Informational);
+  }
 }
 
 export function subscribeDolphinStatus(
@@ -116,8 +133,12 @@ export function launchDolphinMatch(
   });
 }
 
-export function resolveMatchFrameBoundary(game: string, customGame?: DolphinGame): Promise<FrameBoundary> {
-  return invoke<FrameBoundary>("resolve_match_frame_boundary", {
+export interface MatchSessionConfig {
+  frameBoundary: FrameBoundary;
+}
+
+export function resolveMatchSessionConfig(game: string, customGame?: DolphinGame): Promise<MatchSessionConfig> {
+  return invoke<MatchSessionConfig>("resolve_match_session_config", {
     game,
     customGameId: customGame?.gameId ?? "",
     customGameRevision: customGame?.revision ?? 0,

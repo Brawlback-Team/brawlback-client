@@ -82,6 +82,7 @@ export interface ReplayEntry {
   modifiedMs: number;
   recordedAt?: string;
   playerCount: number;
+  playerNames: string[];
   characters: string[];
 }
 
@@ -233,7 +234,7 @@ export function rollbackWindowProposal(settings: ClientSettings): { rollback_win
 }
 
 export const defaultSettings: ClientSettings = {
-  serverUrl: import.meta.env.VITE_BRAWLBACK_SERVER_URL?.trim() || "wss://15.204.91.26",
+  serverUrl: import.meta.env?.VITE_BRAWLBACK_SERVER_URL?.trim() || "wss://15.204.91.26",
   settingsDefaultsVersion: 3,
   saveReplays: true,
   disableProjectPlusMusic: false,
@@ -243,7 +244,7 @@ export const defaultSettings: ClientSettings = {
   remoteRamMatch: false,
   startFullscreen: false,
   aspectRatio: 5,
-  videoBackend: "D3D",
+  videoBackend: "Vulkan",
   internalResolution: 1,
   controllerType: "gamecube",
   controllerTagProfile: defaultControllerTagProfile,
@@ -257,6 +258,33 @@ export const defaultSettings: ClientSettings = {
   otherGamesPath: "",
   setupComplete: false,
 };
+
+export function defaultLobbyName(displayName: string): string {
+  return `${displayName}'s Lobby`.slice(0, 32);
+}
+
+const INTERNAL_RESOLUTION_TARGETS: ReadonlyArray<string> = [
+  "",
+  "720p",
+  "1080p",
+  "1440p",
+  "",
+  "4K",
+  "",
+  "5K",
+  "",
+  "",
+  "",
+  "8K",
+];
+
+export function internalResolutionLabel(scale: number): string {
+  const width = 640 * scale;
+  const height = 528 * scale;
+  const target = INTERNAL_RESOLUTION_TARGETS[scale - 1] ?? "";
+  const base = scale === 1 ? `Native (${width}x${height})` : `${scale}× Native (${width}x${height})`;
+  return target ? `${base} for ${target}` : base;
+}
 
 export function isAspectRatio(value: unknown): value is AspectRatio {
   return value === 0 || value === 1 || value === 2 || value === 3 || value === 4 || value === 5;

@@ -36,6 +36,7 @@ function parseMatchFound(value: Record<string, unknown>): MatchFound {
       (!Number.isInteger(value.rollback_window_override) || Number(value.rollback_window_override) < 1 || Number(value.rollback_window_override) > 10))
     invalid.push("rollback_window_override");
   if (!isFrameBoundary(value.frame_boundary)) invalid.push("frame_boundary");
+  if (typeof value.disable_project_plus_music !== "boolean") invalid.push("disable_project_plus_music");
 
   const players = value.players;
   if (!Array.isArray(players) || players.length < 1 || players.length > 4) {
@@ -162,6 +163,20 @@ export async function createBrawlbackSession(
   });
   const payload = (await response.json()) as AuthResult & { error?: string };
   if (!response.ok) throw new Error(payload.error ?? "Authentication failed");
+  return payload;
+}
+
+export async function createLocalTestSession(settings: ClientSettings, player: number): Promise<AuthResult> {
+  const base = new URL(httpBase(settings.serverUrl));
+  if (base.hostname !== "127.0.0.1" && base.hostname !== "localhost")
+    throw new Error("Local test sessions require a loopback Brawlback server");
+  const response = await fetch(`${base.toString().replace(/\/$/, "")}/v1/test/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ player }),
+  });
+  const payload = (await response.json()) as AuthResult & { error?: string };
+  if (!response.ok) throw new Error(payload.error ?? "Could not create local test session");
   return payload;
 }
 

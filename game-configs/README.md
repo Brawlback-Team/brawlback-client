@@ -53,10 +53,9 @@ launch modes have configs selecting `vi_begin_field`. Configs apply to games who
 revision both match. Duplicate matches, unknown fields, missing assets, absolute paths, and paths
 escaping the config directory are rejected before matchmaking starts.
 
-The config value is a session proposal, not a local emulator override. The host's resolved value is
-included in matchmaking and returned to every peer in the match assignment. Every Dolphin then
-launches from that shared value, so a missing or different local config cannot silently select a
-different rollback boundary after the match is formed.
+Config values are session proposals, not local emulator overrides. The host's frame boundary is
+distributed to every peer. Rollback state and region identity must match on every peer or the
+server refuses the match before Dolphin launches.
 
 Both peers must install the same config and adjacent assets. The matchmaking service does not
 transfer SD cards or save data.

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ClientUpdate, ClientUpdatePhase, ClientUpdateProgress, CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
-import { normalizeBrawlTag, setupFileName } from "../app-model";
+import { defaultLobbyName, internalResolutionLabel, normalizeBrawlTag, setupFileName } from "../app-model";
 import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, GameLobbySummary, VideoBackend } from "../types";
 import type { User } from "../types";
 import { countries } from "../countries";
 import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, UserAvatar } from "./shared";
 
-export function CreateLobbyDialog({ defaultGame, settings, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; settings: ClientSettings; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
+export function CreateLobbyDialog({ defaultGame, displayName, settings, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; displayName: string; settings: ClientSettings; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
   const [overrideEnabled, setOverrideEnabled] = useState(settings.latencyOverrideEnabled);
   const [overrideDelay, setOverrideDelay] = useState(settings.latencyOverrideDelay);
@@ -41,7 +41,7 @@ export function CreateLobbyDialog({ defaultGame, settings, games, isAvailable, o
   }
   return <div className={`modal-backdrop lobby-dialog-backdrop${closing ? " closing" : ""}`}><form className="modal game-lobby-dialog" onSubmit={submit}>
     <header><h2>Create lobby</h2><button type="button" className="modal-close" onClick={() => finish(onClose)} aria-label="Close"><Icon name="close" /></button></header>
-    <label>Lobby name<input name="name" required maxLength={32} autoFocus placeholder="Lobby name" /></label>
+    <label>Lobby name<input name="name" required maxLength={32} autoFocus defaultValue={defaultLobbyName(displayName)} placeholder="Lobby name" /></label>
     <label>Game<GameSelector value={game} onChange={setGame} isAvailable={isAvailable} options={games} /></label>
     <label>Maximum players<div className="native-selector"><select name="maxPlayers" defaultValue="4"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select><Icon name="chevron-down" /></div></label>
     <label>Password <small className="optional-label">Optional</small><input name="password" type="password" maxLength={64} autoComplete="new-password" placeholder="Leave empty for public" /></label>
@@ -64,12 +64,12 @@ export function PasswordLobbyDialog({ lobby, onJoin, onClose }: { lobby: GameLob
   </form></div>;
 }
 
-export function UpdateDialog({ update, phase, progress, error, onDownload }: { update: ClientUpdate; phase: ClientUpdatePhase; progress: ClientUpdateProgress; error?: string; onDownload: () => void }) {
+export function UpdateDialog({ update, currentVersion, phase, progress, error, onDownload }: { update: ClientUpdate; currentVersion: string; phase: ClientUpdatePhase; progress: ClientUpdateProgress; error?: string; onDownload: () => void }) {
   const percent = progress.total > 0 ? Math.min(100, Math.round(progress.downloaded * 100 / progress.total)) : 0;
   return <div className="modal-backdrop update-dialog-backdrop">
     <section className="modal update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
       <header>
-        <div><span className="update-dialog-kicker">VERSION {update.version}</span><h2 id="update-dialog-title">New version available</h2></div>
+        <div><span className="update-dialog-kicker">VERSION {currentVersion || "?"} → {update.version}</span><h2 id="update-dialog-title">New version available</h2></div>
       </header>
       <p>Update Brawlback to continue using matchmaking.</p>
       {error && <p className="error" role="alert">{error}</p>}
@@ -87,6 +87,7 @@ export function UpdateDialog({ update, phase, progress, error, onDownload }: { u
 
 export interface SetupCallbacks {
   selectFile: (kind: SetupKind) => Promise<string | null>;
+  selectOtherGamesFolder: () => Promise<string | null>;
   validateFile: (kind: SetupKind, path: string) => Promise<string>;
   subscribeFileDrop: (onPath: (path: string) => void) => Promise<() => void>;
 }
@@ -96,22 +97,37 @@ export function GameSetup({ settings, onChange, onClose, files }: { settings: Cl
 }
 
 function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: ClientSettings; onChange: (settings: ClientSettings) => void; onClose: () => void; files: SetupCallbacks }) {
-  const [step, setStep] = useState<1 | 2>(settings.brawlIsoPath ? 2 : 1);
+  type SetupStep = 1 | 2 | 3;
+  const [step, setStep] = useState<SetupStep>(() => !settings.brawlIsoPath ? 1 : !settings.projectPlusSdPath ? 2 : 3);
+  const [transition, setTransition] = useState<{ from: SetupStep } | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [setupError, setSetupError] = useState("");
-  const kind: SetupKind = step === 1 ? "brawl" : "project-plus";
-  const selectedPath = step === 1 ? settings.brawlIsoPath : settings.projectPlusSdPath;
+  const kind = step === 1 ? "brawl" : step === 2 ? "project-plus" : "other-games";
+
+  function goToStep(next: SetupStep) {
+    if (next === step || transition) return;
+    setSetupError("");
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setStep(next);
+      return;
+    }
+    setTransition({ from: step });
+    setStep(next);
+  }
 
   async function applyPath(path: string, alreadyValidated = false) {
     setSelecting(true);
     setSetupError("");
     try {
-      const validated = alreadyValidated ? path : await files.validateFile(kind, path);
+      const validated = kind === "other-games" || alreadyValidated ? path : await files.validateFile(kind, path);
       if (kind === "brawl") {
         onChange({ ...settings, brawlIsoPath: validated });
-        setStep(2);
-      } else {
+        goToStep(2);
+      } else if (kind === "project-plus") {
         onChange({ ...settings, projectPlusSdPath: validated });
+        goToStep(3);
+      } else {
+        onChange({ ...settings, otherGamesPath: validated });
       }
     } catch (reason) {
       setSetupError(String(reason));
@@ -124,7 +140,7 @@ function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: 
     setSelecting(true);
     setSetupError("");
     try {
-      const validated = await files.selectFile(kind);
+      const validated = kind === "other-games" ? await files.selectOtherGamesFolder() : await files.selectFile(kind);
       if (validated) await applyPath(validated, true);
     } catch (reason) {
       setSetupError(String(reason));
@@ -144,28 +160,55 @@ function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: 
     onClose();
   }
 
+  function renderStep(stageStep: SetupStep, outgoing = false) {
+    const selectedPath = stageStep === 1 ? settings.brawlIsoPath : stageStep === 2 ? settings.projectPlusSdPath : settings.otherGamesPath;
+    const title = stageStep === 1 ? "Choose your Brawl ISO" : stageStep === 2 ? "Choose your Project+ SD card" : "Choose your other games folder";
+    const description = stageStep === 1 ? "Select your Super Smash Bros. Brawl ISO." : stageStep === 2 ? "Select your Project+ SD card image." : "Select the folder containing your other games.";
+    const emptyLabel = stageStep === 3 ? "Drop a folder here" : "Drop a file here";
+    const selectLabel = stageStep === 1 ? "or click to select an ISO" : stageStep === 2 ? "or click to select an SD image" : "or click to select a folder";
+    const busy = selecting || transition !== null || outgoing;
+    const motionClass = !transition ? "" : outgoing ? " setup-stage-exit" : " setup-stage-enter";
+
+    return <div
+      className={`setup-stage${motionClass}`}
+      aria-hidden={outgoing || undefined}
+      key={stageStep}
+      onAnimationEnd={(event) => {
+        if (!outgoing && transition && event.currentTarget === event.target) setTransition(null);
+      }}
+    >
+      <header className="setup-header"><span className="setup-progress">Step {stageStep} of 3</span><h2>{title}</h2></header>
+      <div className="setup-steps" aria-hidden="true">{([1, 2, 3] as const).map((marker) => <span className={stageStep >= marker ? "active" : ""} key={marker} />)}</div>
+      <div className="setup-body">
+        <p>{description}</p>
+        <button type="button" className={`setup-dropzone ${selectedPath ? "selected" : ""}`} disabled={busy} onClick={() => void browse()}>
+          <span className="setup-drop-icon"><Icon name={selectedPath ? "check" : "plus"} /></span>
+          <strong>{selectedPath ? setupFileName(selectedPath) : selecting && !outgoing ? <>Checking<AnimatedDots /></> : emptyLabel}</strong>
+          <small>{selectedPath || selectLabel}</small>
+        </button>
+        {!outgoing && setupError && <p className="error" role="alert">{setupError}</p>}
+      </div>
+      <footer className="setup-footer">
+        {stageStep > 1 && <button className="text-button" disabled={busy} onClick={() => goToStep((stageStep - 1) as SetupStep)}>Back</button>}
+        {stageStep < 3 && <button className="text-button" disabled={busy} onClick={finish}>Skip</button>}
+        {stageStep < 3 && selectedPath && <button className="primary" disabled={busy} onClick={() => goToStep((stageStep + 1) as SetupStep)}>Next</button>}
+        {stageStep === 3 && <button className="primary" disabled={busy} onClick={finish}>Done</button>}
+      </footer>
+    </div>;
+  }
+
   return <div className="modal-backdrop setup-backdrop"><section className="setup-modal setup-wizard">
-    <header className="setup-header"><h2>{step === 1 ? "Choose your Brawl ISO" : "Choose your Project+ SD card"}</h2><span className="setup-progress">Step {step} of 2</span></header>
-    <div className="setup-steps"><span className={step >= 1 ? "active" : ""} /><span className={step >= 2 ? "active" : ""} /></div>
-    <div className="setup-body">
-      <p>{step === 1 ? "Select your Super Smash Bros. Brawl ISO." : "Select your Project+ SD card image."}</p>
-      <button type="button" className={`setup-dropzone ${selectedPath ? "selected" : ""}`} disabled={selecting} onClick={() => void browse()}>
-        <span className="setup-drop-icon"><Icon name={selectedPath ? "check" : "plus"} /></span>
-        <strong>{selectedPath ? setupFileName(selectedPath) : selecting ? <>Checking<AnimatedDots /></> : "Drop a file here"}</strong>
-        <small>{selectedPath || (step === 1 ? "or click to select an ISO" : "or click to select an SD image")}</small>
-      </button>
-      {setupError && <p className="error">{setupError}</p>}
+    <div className="setup-stage-viewport" aria-live="polite">
+      {transition && renderStep(transition.from, true)}
+      {renderStep(step)}
     </div>
-    <footer className="setup-footer">
-      {step === 2 && <button className="text-button" disabled={selecting} onClick={() => setStep(1)}>Back</button>}
-      <button className="text-button" disabled={selecting} onClick={finish}>Skip</button>
-      {step === 2 && <button className="primary" disabled={selecting} onClick={finish}>Done</button>}
-    </footer>
   </section></div>;
 }
 
-export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOpenGravatar, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { user: User; settings: ClientSettings; onChange: (settings: ClientSettings) => void; onUpdateProfile: (changes: { displayName?: string; countryCode?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
-  const [section, setSection] = useState<"profile" | "netplay" | "controllers" | "graphics" | "game-files" | "debug">("netplay");
+export type SettingsSection = "profile" | "netplay" | "controllers" | "graphics" | "game-files" | "debug";
+
+export function SettingsDialog({ user, initialSection = "netplay", settings, onChange, onUpdateProfile, onOpenGravatar, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { user: User; initialSection?: SettingsSection; settings: ClientSettings; onChange: (settings: ClientSettings) => void; onUpdateProfile: (changes: { displayName?: string; countryCode?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
+  const [section, setSection] = useState<SettingsSection>(initialSection);
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
@@ -233,7 +276,7 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
           <div><h3>Netplay</h3></div>
           <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong></span><Icon name="chevron-right" className="settings-action-arrow" /></button>
           <label className="settings-toggle"><span><strong>Save replays</strong></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
-          <label className="settings-toggle"><span><strong>[P+] Disable Music</strong></span><input type="checkbox" checked={settings.disableProjectPlusMusic} onChange={(event) => onChange({ ...settings, disableProjectPlusMusic: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
+          <label className="settings-toggle"><span><strong>Disable Music (Brawl/P+)</strong></span><input type="checkbox" checked={settings.disableProjectPlusMusic} onChange={(event) => onChange({ ...settings, disableProjectPlusMusic: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Enable Deep Logging</strong></span><input type="checkbox" checked={settings.enableDeepLogging} onChange={(event) => onChange({ ...settings, enableDeepLogging: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
         </> : section === "controllers" ? <>
           <div><h3>Controllers</h3></div>
@@ -243,7 +286,7 @@ export function SettingsDialog({ user, settings, onChange, onUpdateProfile, onOp
           <div><h3>Graphics</h3></div>
           <label className="settings-toggle"><span><strong>Start in full screen</strong></span><input type="checkbox" checked={settings.startFullscreen} onChange={(event) => onChange({ ...settings, startFullscreen: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-select"><span><strong>Video backend</strong></span><span className="native-selector"><select value={settings.videoBackend} onChange={(event) => onChange({ ...settings, videoBackend: event.target.value as VideoBackend })}><option value="D3D">Direct3D 11</option><option value="D3D12">Direct3D 12</option><option value="Vulkan">Vulkan</option><option value="OGL">OpenGL</option></select><Icon name="chevron-down" /></span></label>
-          <label className="settings-select"><span><strong>Enhancements resolution</strong></span><span className="native-selector"><select value={settings.internalResolution} onChange={(event) => onChange({ ...settings, internalResolution: Number(event.target.value) })}>{Array.from({ length: 12 }, (_, index) => index + 1).map((scale) => <option value={scale} key={scale}>{scale}× Native</option>)}</select><Icon name="chevron-down" /></span></label>
+          <label className="settings-select"><span><strong>Enhancements resolution</strong></span><span className="native-selector"><select value={settings.internalResolution} onChange={(event) => onChange({ ...settings, internalResolution: Number(event.target.value) })}>{Array.from({ length: 12 }, (_, index) => index + 1).map((scale) => <option value={scale} key={scale}>{internalResolutionLabel(scale)}</option>)}</select><Icon name="chevron-down" /></span></label>
           <label className="settings-select"><span><strong>Aspect ratio</strong></span><span className="native-selector"><select value={settings.aspectRatio} onChange={(event) => onChange({ ...settings, aspectRatio: Number(event.target.value) as AspectRatio })}><option value={0}>Auto</option><option value={1}>16:9</option><option value={2}>4:3</option><option value={3}>Stretch</option><option value={4}>Project+ (19:15)</option><option value={5}>Project+ Widescreen (69:40)</option></select><Icon name="chevron-down" /></span></label>
         </> : section === "game-files" ? <>
           <div><h3>Game Files</h3></div>
@@ -340,7 +383,6 @@ function ProfileSettings({ user, onUpdate, onOpenGravatar, onError }: { user: Us
   return <>
     <div className="settings-profile-heading"><button type="button" className="settings-profile-avatar-link" aria-label="Open Gravatar profile" title="Manage profile picture on Gravatar" onClick={() => void openGravatar()}><UserAvatar user={user} className="settings-profile-avatar" /></button><div><h3>Profile</h3></div></div>
     <div className="settings-profile-fields">
-      <label>Username<input value={user.username} readOnly /></label>
       <label>Display name<input value={displayName} maxLength={32} onChange={(event) => { setDisplayName(event.target.value); setSaved(false); }} /></label>
       <label>Email<input type="email" value={user.email ?? ""} readOnly /></label>
       <label>Country<div className="native-selector"><select value={countryCode} onChange={(event) => { setCountryCode(event.target.value); setSaved(false); }}><option value="">Not set</option>{countries.map((country) => <option value={country.code} key={country.code}>{country.name}</option>)}</select><Icon name="chevron-down" /></div></label>

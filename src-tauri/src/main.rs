@@ -36,6 +36,26 @@ fn main() {
         }
         return;
     }
+    if arguments.get(1).map(String::as_str) == Some("--build-brawlback-ticket-from-launch-request")
+    {
+        let result = match (arguments.get(2), arguments.get(3)) {
+            (Some(input), Some(output)) if arguments.len() == 4 => {
+                brawlback_client_lib::build_managed_ticket_from_launch_request_file(
+                    std::path::Path::new(input),
+                    std::path::Path::new(output),
+                )
+            }
+            _ => Err(
+                "Usage: brawlback-client --build-brawlback-ticket-from-launch-request <request.json> <ticket.json>"
+                    .into(),
+            ),
+        };
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.get(1).map(String::as_str) == Some("--run-peer-ping") {
         let result = match (arguments.get(2), arguments.get(3)) {
             (Some(input), Some(output)) if arguments.len() == 4 => {

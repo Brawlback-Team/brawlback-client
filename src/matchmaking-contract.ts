@@ -4,6 +4,7 @@ export interface SessionProposal {
   input_delay_mode: LatencyMode;
   rollback_window_override?: number;
   frame_boundary: FrameBoundary;
+  disable_project_plus_music: boolean;
   controller_type: ControllerType;
   controller_tag?: string;
   controller_profile?: string;
@@ -13,6 +14,7 @@ export function buildSessionProposal(input: {
   inputDelayMode: LatencyMode;
   rollback: { rollback_window_override?: number };
   frameBoundary: FrameBoundary;
+  disableProjectPlusMusic: boolean;
   controllerType: ControllerType;
   controllerTag: { controller_tag?: string; controller_profile?: string };
 }): SessionProposal {
@@ -20,6 +22,7 @@ export function buildSessionProposal(input: {
     input_delay_mode: input.inputDelayMode,
     ...input.rollback,
     frame_boundary: input.frameBoundary,
+    disable_project_plus_music: input.disableProjectPlusMusic,
     controller_type: input.controllerType,
     ...input.controllerTag,
   };

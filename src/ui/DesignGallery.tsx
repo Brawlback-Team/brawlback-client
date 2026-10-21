@@ -5,7 +5,7 @@ import { AuthView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
 import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SetupCallbacks } from "./overlays";
 
-type Scenario = "play" | "replays" | "settings" | "setup-iso" | "setup-sd" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
+type Scenario = "play" | "replays" | "settings" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
 
 const self: User = { id: "designer", username: "designer", display_name: "Designer Preview", email: "designer@example.com", country_code: "JP" };
 const users: User[] = [
@@ -27,6 +27,7 @@ const challenge: IncomingChallenge = {
 };
 const setupFiles: SetupCallbacks = {
   selectFile: async () => null,
+  selectOtherGamesFolder: async () => null,
   validateFile: async (_kind, path) => path,
   subscribeFileDrop: async () => () => undefined,
 };
@@ -76,8 +77,8 @@ export function DesignGallery() {
     replayFolder: "Project+\\2026-10",
     replayFilter: "",
     replays: [
-      { path: "preview-1", folder: "Project+\\2026-10", fileName: "rp_261010_0005_18.bin", game: "Project+", gameKey: "project-plus", size: 3072, modifiedMs: Date.now(), recordedAt: "2026-10-10T00:05:18", playerCount: 2, characters: ["Mr. Game & Watch", "Wolf"] },
-      { path: "preview-2", folder: "Project+\\2026-10", fileName: "four_player_replay_with_a_very_long_filename.bin", game: "Project+", gameKey: "project-plus", size: 8192, modifiedMs: Date.now() - 60_000, playerCount: 4, characters: ["Mario", "Mewtwo", "Roy", "Knuckles"] },
+      { path: "preview-1", folder: "Project+\\2026-10", fileName: "rp_261010_0005_18.bin", game: "Project+", gameKey: "project-plus", size: 3072, modifiedMs: Date.now(), recordedAt: "2026-10-10T00:05:18", playerCount: 2, playerNames: ["XynTheSword", "NyxTheShield"], characters: ["Mr. Game & Watch", "Wolf"] },
+      { path: "preview-2", folder: "Project+\\2026-10", fileName: "four_player_replay_with_a_very_long_filename.bin", game: "Project+", gameKey: "project-plus", size: 8192, modifiedMs: Date.now() - 60_000, playerCount: 4, playerNames: ["Player One", "Player Two", "Player Three", "Player Four"], characters: ["Mario", "Mewtwo", "Roy", "Knuckles"] },
     ],
     replayLoading: false,
     gameOptions: games,
@@ -87,6 +88,7 @@ export function DesignGallery() {
     onPlayerMenuOpen: () => undefined,
     onSignOut: () => choose("sign-in"),
     onOpenSettings: () => choose("settings"),
+    onOpenProfile: () => choose("settings"),
     onDismissError: () => undefined,
     onSendChat: () => true,
     onQueueGameChange: () => undefined,
@@ -121,12 +123,13 @@ export function DesignGallery() {
     {auth ? <AuthView mode={authMode} error="" onModeChange={setAuthMode} onSubmit={async () => undefined} /> : <MainView {...mainProps} />}
     {scenario === "settings" && <SettingsDialog user={self} settings={settings} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "setup-sd" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
+    {scenario === "setup-sd" && <GameSetup settings={{ ...settings, projectPlusSdPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
+    {scenario === "setup-games" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
+    {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" displayName={self.display_name} settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
     {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
-    {scenario === "update" && <UpdateDialog update={{ version: "0.2.0", downloadUrl: "https://example.invalid/client.zip", sha256: "preview", size: 1, publishedAt: new Date().toISOString() }} phase="downloading" progress={{ downloaded: 62, total: 100 }} onDownload={() => undefined} />}
+    {scenario === "update" && <UpdateDialog update={{ version: "0.2.0", downloadUrl: "https://example.invalid/client.zip", sha256: "preview", size: 1, publishedAt: new Date().toISOString() }} currentVersion="0.1.9" phase="downloading" progress={{ downloaded: 62, total: 100 }} onDownload={() => undefined} />}
     <label className="design-gallery-picker">Preview<select value={scenario} onChange={(event) => choose(event.target.value as Scenario)}>
-      <option value="play">Play</option><option value="replays">Replays</option><option value="settings">Settings</option><option value="setup-iso">Setup: ISO</option><option value="setup-sd">Setup: SD</option><option value="create-lobby">Create lobby</option><option value="password-lobby">Private lobby</option><option value="challenge">Incoming challenge</option><option value="update">Client update</option><option value="sign-in">Sign in</option><option value="register">Register</option>
+      <option value="play">Play</option><option value="replays">Replays</option><option value="settings">Settings</option><option value="setup-iso">Setup: ISO</option><option value="setup-sd">Setup: SD</option><option value="setup-games">Setup: Games folder</option><option value="create-lobby">Create lobby</option><option value="password-lobby">Private lobby</option><option value="challenge">Incoming challenge</option><option value="update">Client update</option><option value="sign-in">Sign in</option><option value="register">Register</option>
     </select></label>
   </>;
 }

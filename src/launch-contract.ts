@@ -11,7 +11,6 @@ export function buildManagedLaunchRequest(
   return {
     assignment,
     saveReplays: settings.saveReplays,
-    disableProjectPlusMusic: settings.disableProjectPlusMusic,
     enableDeepLogging: settings.enableDeepLogging,
     enableNetplayReplays: settings.enableNetplayReplays,
     enableRandomInputs: settings.enableRandomInputs,

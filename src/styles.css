@@ -658,12 +658,17 @@ select:focus,
   letter-spacing: 0;
 }
 
-.player-filter {
+.player-filter,
+.game-lobby-filter {
   position: relative;
+}
+
+.player-filter {
   margin-block: var(--space-2xs);
 }
 
-.player-filter input {
+.player-filter input,
+.game-lobby-filter input {
   min-height: 32px;
   padding-inline: 28px 30px;
   font-size: var(--text-xs);
@@ -671,7 +676,8 @@ select:focus,
   background: transparent;
 }
 
-.player-filter > svg {
+.player-filter > svg,
+.game-lobby-filter > svg {
   position: absolute;
   z-index: 1;
   top: 50%;
@@ -683,7 +689,8 @@ select:focus,
   pointer-events: none;
 }
 
-.player-filter button {
+.player-filter button,
+.game-lobby-filter button {
   position: absolute;
   z-index: 1;
   top: 50%;
@@ -700,11 +707,13 @@ select:focus,
   color: var(--color-muted);
 }
 
-.player-filter button:hover {
+.player-filter button:hover,
+.game-lobby-filter button:hover {
   color: var(--color-ink);
 }
 
-.player-filter button svg {
+.player-filter button svg,
+.game-lobby-filter button svg {
   width: 12px;
   height: 12px;
 }
@@ -835,26 +844,6 @@ select:focus,
   object-fit: cover;
 }
 
-.presence-dot {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 9px;
-  height: 9px;
-  border: var(--rule-fine) solid var(--color-paper-3);
-  border-radius: var(--radius-pill);
-  background: var(--color-success);
-  transition: border-color var(--dur-hover) var(--ease-out);
-}
-
-.player-row:hover .presence-dot {
-  border-color: var(--color-paper-4);
-}
-
-.presence-dot.offline {
-  background: var(--color-neutral);
-}
-
 .replay-folders {
   margin-top: var(--space-lg);
 }
@@ -931,6 +920,24 @@ select:focus,
   padding: var(--space-3xs);
   color: var(--color-ink);
   cursor: default;
+}
+
+.profile-avatar-button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+}
+
+.profile-avatar-button:hover .player-avatar {
+  border-color: var(--color-accent);
+}
+
+.profile-avatar-button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .profile-player-copy {
@@ -1060,13 +1067,6 @@ select:focus,
   color: var(--color-muted);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-}
-
-.status-line > span {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-pill);
-  background: var(--color-success);
 }
 
 .chat-feed {
@@ -2221,8 +2221,43 @@ select:focus,
   overflow: hidden;
 }
 
+.setup-stage-viewport {
+  display: grid;
+  overflow: hidden;
+}
+
+.setup-stage {
+  min-width: 0;
+  grid-area: 1 / 1;
+}
+
+.setup-stage-exit {
+  animation: setup-stage-fade-out var(--dur-micro) var(--ease-in) both;
+  pointer-events: none;
+}
+
+.setup-stage-enter {
+  animation: setup-stage-fade-in var(--dur-micro) var(--ease-out) var(--dur-micro) both;
+}
+
+@keyframes setup-stage-fade-out {
+  to { opacity: 0; }
+}
+
+@keyframes setup-stage-fade-in {
+  from { opacity: 0; }
+}
+
 .setup-header {
+  align-items: flex-start;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: var(--space-2xs);
   padding: var(--space-md);
+}
+
+.setup-header h2 {
+  margin: 0;
 }
 
 .setup-progress {
@@ -2234,7 +2269,7 @@ select:focus,
 
 .setup-steps {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3xs);
   padding-inline: var(--space-md);
 }
@@ -2242,6 +2277,7 @@ select:focus,
 .setup-steps span {
   height: var(--rule-fine);
   background: var(--color-rule);
+  transition: background-color var(--dur-short) var(--ease-out);
 }
 
 .setup-steps span.active {
@@ -2842,6 +2878,7 @@ select:focus,
   .game-lobby-dialog,
   .settings-modal,
   .settings-page,
+  .setup-stage,
   .update-dialog-backdrop,
   .update-dialog,
   .app-toast {

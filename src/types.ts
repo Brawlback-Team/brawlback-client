@@ -56,6 +56,7 @@ export interface MatchFound {
   input_delay_mode: LatencyMode;
   rollback_window_override?: number;
   frame_boundary: FrameBoundary;
+  disable_project_plus_music: boolean;
 }
 
 export interface ChatMessage {

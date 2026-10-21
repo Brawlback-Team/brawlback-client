@@ -53,6 +53,7 @@ export interface MainViewProps {
   onPlayerMenuOpen: (player: User, x: number, y: number) => void;
   onSignOut: () => void;
   onOpenSettings: () => void;
+  onOpenProfile: () => void;
   onDismissError: () => void;
   onSendChat: (body: string) => boolean;
   onQueueGameChange: (game: GameId) => void;
@@ -107,9 +108,6 @@ function ChallengeBanner({ challenge, incoming, gameOptions, available, onRespon
 
 function Sidebar(props: MainViewProps) {
   const visibleUsers = props.filteredUsers.filter((player) => player.id !== props.user.id);
-  const selfIsListed = props.users.some((player) => player.id === props.user.id);
-  const visibleUserCount = props.users.filter((player) => player.id !== props.user.id).length;
-  const visibleOnlineCount = Math.max(0, props.onlineCount - (selfIsListed ? 1 : 0));
 
   return <aside className="sidebar">
     <div className="compact-brand">
@@ -120,7 +118,7 @@ function Sidebar(props: MainViewProps) {
       <button className={props.activeView === "replays" ? "active" : ""} onClick={() => props.onActiveViewChange("replays")}><Icon name="files" />Replays</button>
     </nav>
     {props.activeView === "lobby" ? <section className="player-list" aria-label="Online players">
-      <div className="player-list-heading"><span>PLAYERS</span><strong>{props.playerFilter ? visibleUsers.length : `${visibleUserCount}/${visibleOnlineCount}`}</strong></div>
+      <div className="player-list-heading"><span>PLAYERS</span><strong>{props.onlineCount} online</strong></div>
       <div className="player-filter">
         <Icon name="search" />
         <input value={props.playerFilter} onChange={(event) => props.onPlayerFilterChange(event.target.value)} placeholder="Find a player..." aria-label="Filter players by name" />
@@ -132,7 +130,7 @@ function Sidebar(props: MainViewProps) {
           event.preventDefault();
           props.onPlayerMenuOpen(player, event.clientX, event.clientY);
         }}>
-          <UserAvatar user={player}><span className="presence-dot" /></UserAvatar>
+          <UserAvatar user={player} />
           <div><strong><CountryFlag code={player.country_code} />{player.display_name}</strong></div>
         </div>)}
       </div>
@@ -150,7 +148,7 @@ function Sidebar(props: MainViewProps) {
         </span>
       </div>
       <div className="profile-player">
-        <UserAvatar user={props.user}><span className={`presence-dot ${props.connected ? "" : "offline"}`} /></UserAvatar>
+        <button type="button" className="profile-avatar-button" onClick={props.onOpenProfile} aria-label="Open profile settings" title="Profile settings"><UserAvatar user={props.user} /></button>
         <div className="profile-player-copy">
           <strong><CountryFlag code={props.user.country_code} />{props.user.display_name}</strong>
           <small>You</small>
@@ -177,7 +175,7 @@ function PlayView(props: MainViewProps) {
 
   return <>
     <section className="lobby">
-      <header><h2>Global lobby</h2><span className="status-line"><span />{props.onlineCount} online</span></header>
+      <header><h2>Global lobby</h2><span className="status-line">{props.onlineCount} online</span></header>
       <ErrorToast message={props.error} onDismiss={props.onDismissError} />
       <div className="chat-feed" ref={chatFeedRef}>
         {props.chat.length === 0 && <div className="empty"><strong>No messages yet</strong><span>Say hello while you wait for a match.</span></div>}
@@ -240,7 +238,7 @@ function MatchPanel(props: MainViewProps) {
 }
 
 function LobbyDirectory({ lobbies, gameOptions, filter, isGameAvailable, onFilterChange, onJoin }: { lobbies: GameLobbySummary[]; gameOptions: ReadonlyArray<GameOption>; filter: string; isGameAvailable: (game: string) => boolean; onFilterChange: (filter: string) => void; onJoin: (lobby: GameLobbySummary) => void }) {
-  return <><div className="game-lobby-filter"><input value={filter} onChange={(event) => onFilterChange(event.target.value)} placeholder="Filter lobbies" aria-label="Filter lobbies" /></div><div className="game-lobby-list">
+  return <><div className="game-lobby-filter"><Icon name="search" /><input value={filter} onChange={(event) => onFilterChange(event.target.value)} placeholder="Find a lobby..." aria-label="Filter lobbies by name or game" />{filter && <button type="button" onClick={() => onFilterChange("")} aria-label="Clear lobby filter"><Icon name="close" /></button>}</div><div className="game-lobby-list">
     {lobbies.length === 0 && <p className="game-lobby-empty">No open lobbies</p>}
     {lobbies.map((lobby) => <div className="game-lobby-row" key={lobby.id}><div><strong>{lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}{lobby.name}</strong><small>{lobby.game_name || gameName(lobby.game, gameOptions)} · {lobby.players}/{lobby.max_players}</small></div><button disabled={lobby.players >= lobby.max_players || !isGameAvailable(lobby.game)} onClick={() => onJoin(lobby)}>Join</button></div>)}
   </div></>;
@@ -253,8 +251,14 @@ function JoinedLobby({ lobby, gameOptions, user, onKick, onStart, onLeave }: { l
 }
 
 function replayTitle(replay: ReplayEntry) {
+  if (replay.playerNames.length > 0) return replay.playerNames.join(" VS ");
   if (replay.playerCount < 2) return "1 Player";
-  return replay.characters.length > 0 ? replay.characters.join(" vs ") : `${replay.playerCount} Players`;
+  return `${replay.playerCount} Players`;
+}
+
+function replaySize(size: number) {
+  if (size >= 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(size / 1024).toFixed(1)} KB`;
 }
 
 function ReplayView(props: MainViewProps) {
@@ -267,7 +271,7 @@ function ReplayView(props: MainViewProps) {
       {props.replays.map((replay) => <article className="replay-row" key={replay.path}>
         <div className="replay-game">{gameName(replay.gameKey, props.gameOptions)}</div>
         <div className="replay-characters" aria-label={replayTitle(replay)}>{replay.characters.map((character, index) => { const icon = stockIcon(character); return icon ? <img src={icon} alt={character} title={character} key={`${character}-${index}`} /> : null; })}</div>
-        <div className="replay-details"><strong title={replay.fileName}>{replayTitle(replay)}</strong><span>{new Date(replay.recordedAt ?? replay.modifiedMs).toLocaleString()} · {(replay.size / 1024).toFixed(1)} KB · {replay.fileName}</span></div>
+        <div className="replay-details"><strong title={replayTitle(replay)}>{replayTitle(replay)}</strong><span>{new Date(replay.recordedAt ?? replay.modifiedMs).toLocaleString()} - {replaySize(replay.size)}</span></div>
         <button aria-label={`Play ${replay.fileName}`} disabled={!props.isGameAvailable(replay.gameKey)} onClick={() => props.onPlayReplay(replay)}><Icon name="play" /></button>
       </article>)}
     </div>

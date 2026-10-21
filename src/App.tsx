@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
+import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
 import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, MatchProbe, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
 import {
   defaultSettings,
@@ -33,7 +33,7 @@ import {
 import {
   authenticateWithWorkOS,
   configureDolphin,
-  currentClientVersion,
+  clientRuntimeInfo,
   downloadClientUpdate,
   installClientUpdate,
   launchDolphinMatch,
@@ -42,7 +42,8 @@ import {
   loadClientState,
   openExternalUrl,
   refreshDolphinGameList,
-  resolveMatchFrameBoundary,
+  requestChallengeAttention,
+  resolveMatchSessionConfig,
   saveClientState,
   selectOtherGamesFolder,
   selectSetupFile,
@@ -54,13 +55,14 @@ import {
   subscribeDolphinStatus,
   subscribeFileDrop,
   testServerOverride,
+  testPlayerNumber,
   validateSetupFile,
   writeClientLog,
 } from "./services/native";
 import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
 import { MainView } from "./ui/MainView";
-import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SetupCallbacks } from "./ui/overlays";
+import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SettingsSection, type SetupCallbacks } from "./ui/overlays";
 
 let nextMessageKey = 0;
 function messageKey(): string {
@@ -81,6 +83,7 @@ function App() {
   const [dolphinGames, setDolphinGames] = useState<DolphinGame[]>([]);
   const [stateLoaded, setStateLoaded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("netplay");
   const [showSetup, setShowSetup] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [token, setToken] = useState("");
@@ -113,6 +116,7 @@ function App() {
   const [replayFilter, setReplayFilter] = useState("");
   const [replayLoading, setReplayLoading] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<ClientUpdate | null>(null);
+  const [runningClientVersion, setRunningClientVersion] = useState("");
   const [updatePhase, setUpdatePhase] = useState<ClientUpdatePhase>("prompt");
   const [updateProgress, setUpdateProgress] = useState<ClientUpdateProgress>({ downloaded: 0, total: 1 });
   const [updateError, setUpdateError] = useState("");
@@ -122,9 +126,17 @@ function App() {
   const customGameMapRef = useRef<Map<string, DolphinGame>>(new Map());
   const launchedMatchesRef = useRef<Set<string>>(new Set());
   const pendingMatchProbeRef = useRef<MatchProbe | null>(null);
+  const challengeAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     writeClientLog("app", "launcher started");
+    const challengeAudio = new Audio("/audio/brawlback-challenge.mp3");
+    challengeAudio.preload = "auto";
+    challengeAudioRef.current = challengeAudio;
+    return () => {
+      challengeAudio.pause();
+      challengeAudioRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
@@ -225,8 +237,8 @@ function App() {
   useEffect(() => {
     let disposed = false;
     const minimumBootDisplay = new Promise<void>((resolve) => window.setTimeout(resolve, 800));
-    const stateLoad = Promise.all([loadClientState(), testServerOverride()])
-      .then(async ([state, localServerOverride]) => {
+    const stateLoad = Promise.all([loadClientState(), testServerOverride(), testPlayerNumber()])
+      .then(async ([state, localServerOverride, localTestPlayer]) => {
         testServerOverrideRef.current = localServerOverride;
         const loadedSettings: ClientSettings = {
           serverUrl: localServerOverride ?? ([
@@ -270,16 +282,30 @@ function App() {
           setupComplete: state.settings?.setupComplete ?? defaultSettings.setupComplete,
         };
         settingsRef.current = loadedSettings;
+        let loadedToken = state.token ?? "";
+        let loadedUser = state.user ?? null;
+        if (localServerOverride) {
+          if (!localTestPlayer) throw new Error("The local test client is missing its player number");
+          const session = await createLocalTestSession(loadedSettings, localTestPlayer);
+          loadedToken = session.token;
+          loadedUser = session.user;
+        }
         setSettings(loadedSettings);
-        setToken(state.token ?? "");
-        setUser(state.user ?? null);
+        setToken(loadedToken);
+        setUser(loadedUser);
         localStorage.removeItem("brawlback.settings");
         const updateTimeout = new AbortController();
         const timeout = window.setTimeout(() => updateTimeout.abort(), 3000);
         try {
-          const version = await currentClientVersion();
-          const update = await checkForClientUpdate(loadedSettings.serverUrl, version, updateTimeout.signal);
-          if (!disposed) setAvailableUpdate(update);
+          const runtime = await clientRuntimeInfo();
+          const update = await checkForClientUpdate(loadedSettings.serverUrl, runtime.version, updateTimeout.signal);
+          if (!disposed) {
+            setRunningClientVersion(runtime.version);
+            setAvailableUpdate(update);
+            if (update && runtime.previousUpdateError) {
+              setUpdateError(`Previous update failed: ${runtime.previousUpdateError}`);
+            }
+          }
         } catch (reason) {
           if (!updateTimeout.signal.aborted) console.warn("Could not check for Brawlback updates", reason);
         } finally {
@@ -312,7 +338,9 @@ function App() {
       const persistedSettings = testServerOverrideRef.current
         ? { ...settings, serverUrl: defaultSettings.serverUrl }
         : settings;
-      void saveClientState({ settings: persistedSettings, token, user })
+      const persistedToken = testServerOverrideRef.current ? "" : token;
+      const persistedUser = testServerOverrideRef.current ? null : user;
+      void saveClientState({ settings: persistedSettings, token: persistedToken, user: persistedUser })
         .catch((reason) => setError(`Could not save local client settings: ${String(reason)}`));
     }, 100);
     return () => window.clearTimeout(saveTimer);
@@ -600,6 +628,16 @@ function App() {
     }
     if (event.type === "challenge_received") {
       setIncomingChallenge({ ...event, ping: measureChallengePing(event) });
+      const challengeAudio = challengeAudioRef.current;
+      if (challengeAudio) {
+        challengeAudio.currentTime = 0;
+        void challengeAudio.play().catch((reason) => {
+          writeClientLog("challenge", `could not play challenge alert: ${String(reason)}`);
+        });
+      }
+      void requestChallengeAttention().catch((reason) => {
+        writeClientLog("challenge", `could not request taskbar attention: ${String(reason)}`);
+      });
       return;
     }
     if (event.type === "challenge_sent") {
@@ -697,11 +735,12 @@ function App() {
 
   async function sessionProposal(game: string) {
     const customGame = customGameMapRef.current.get(game);
-    const frameBoundary = await resolveMatchFrameBoundary(game, customGame);
+    const sessionConfig = await resolveMatchSessionConfig(game, customGame);
     return buildSessionProposal({
       inputDelayMode: SAFE_LATENCY_MODE,
       rollback: rollbackWindowProposal(settingsRef.current),
-      frameBoundary,
+      frameBoundary: sessionConfig.frameBoundary,
+      disableProjectPlusMusic: settingsRef.current.disableProjectPlusMusic,
       controllerType: controllerTypeForSession(settingsRef.current),
       controllerTag: controllerTagSessionFields(settingsRef.current, game),
     });
@@ -963,11 +1002,12 @@ function App() {
   const replayFolders = useMemo(() => [...new Set(replays.map((entry) => entry.folder))].sort().reverse(), [replays]);
   const filteredReplays = useMemo(() => {
     const query = replayFilter.trim().toLocaleLowerCase();
-    return replays.filter((entry) => (!replayFolder || entry.folder === replayFolder) && (!query || entry.fileName.toLocaleLowerCase().includes(query) || entry.characters.some((character) => character.toLocaleLowerCase().includes(query))));
+    return replays.filter((entry) => (!replayFolder || entry.folder === replayFolder) && (!query || entry.fileName.toLocaleLowerCase().includes(query) || entry.playerNames.some((player) => player.toLocaleLowerCase().includes(query)) || entry.characters.some((character) => character.toLocaleLowerCase().includes(query))));
   }, [replays, replayFolder, replayFilter]);
 
   const setupCallbacks: SetupCallbacks = {
     selectFile: selectSetupFile,
+    selectOtherGamesFolder,
     validateFile: validateSetupFile,
     subscribeFileDrop,
   };
@@ -975,9 +1015,9 @@ function App() {
   const displayedError = formatErrorMessage(error);
 
   const overlays = <>
-    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
+    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} displayName={user?.display_name ?? "Player"} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
-    {user && showSettings && <SettingsDialog user={user} settings={settings} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
+    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
   </>;
 
@@ -986,7 +1026,7 @@ function App() {
   if (availableUpdate) {
     return <>
       <LoadingView />
-      <UpdateDialog update={availableUpdate} phase={updatePhase} progress={updateProgress} error={updateError} onDownload={() => void downloadUpdate()} />
+      <UpdateDialog update={availableUpdate} currentVersion={runningClientVersion} phase={updatePhase} progress={updateProgress} error={updateError} onDownload={() => void downloadUpdate()} />
     </>;
   }
 
@@ -1033,11 +1073,12 @@ function App() {
       onActiveViewChange={setActiveView}
       onPlayerFilterChange={setPlayerFilter}
       onPlayerMenuOpen={(player, x, y) => {
-        setChallengeGame(settings.projectPlusSdPath && settings.brawlIsoPath ? "project-plus" : "brawl");
+        setChallengeGame(queueGame);
         setPlayerMenu({ player, x, y });
       }}
       onSignOut={() => void signOut()}
-      onOpenSettings={() => setShowSettings(true)}
+      onOpenSettings={() => { setSettingsSection("netplay"); setShowSettings(true); }}
+      onOpenProfile={() => { setSettingsSection("profile"); setShowSettings(true); }}
       onDismissError={() => setError("")}
       onSendChat={submitChat}
       onQueueGameChange={setQueueGame}

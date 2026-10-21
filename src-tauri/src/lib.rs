@@ -67,6 +67,47 @@ fn write_client_log(category: String, message: String) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientRuntimeInfo {
+    version: &'static str,
+    executable_path: String,
+    previous_update_error: Option<String>,
+}
+
+#[tauri::command]
+fn client_runtime_info() -> Result<ClientRuntimeInfo, String> {
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Could not locate the running client: {error}"))?;
+    let install_directory = executable
+        .parent()
+        .ok_or_else(|| "Could not locate the client installation directory".to_string())?;
+    let update_error_path = install_directory.join(".brawlback-update-error.txt");
+    let previous_update_error = fs::read_to_string(&update_error_path)
+        .ok()
+        .and_then(|error| {
+            error
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(|line| line.chars().take(512).collect::<String>())
+        })
+        .filter(|error| !error.is_empty());
+    let info = ClientRuntimeInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        executable_path: executable.to_string_lossy().into_owned(),
+        previous_update_error,
+    };
+    append_client_log(
+        "app",
+        &format!(
+            "runtime version={} executable={}",
+            info.version, info.executable_path
+        ),
+    );
+    Ok(info)
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PeerPingResult {
@@ -183,13 +224,17 @@ fn run_peer_ping(
     let Ok(local_ip) = route_socket.local_addr().map(|address| address.ip()) else {
         return unavailable_with_reason("local route address unavailable");
     };
-    let Ok(socket) = UdpSocket::bind(SocketAddr::new(local_ip, 0)) else {
+    // Listen on every local interface so a peer on this machine can use the server-provided
+    // loopback endpoint while LAN and Internet peers can still reach the same socket. Advertise
+    // the routed interface address rather than the wildcard bind address.
+    let Ok(socket) = UdpSocket::bind(wildcard) else {
         return unavailable_with_reason("measurement socket bind failed");
     };
     let _ = socket.set_read_timeout(Some(Duration::from_millis(40)));
-    let Ok(local_endpoint) = socket.local_addr() else {
+    let Ok(bound_endpoint) = socket.local_addr() else {
         return unavailable_with_reason("measurement socket address unavailable");
     };
+    let local_endpoint = SocketAddr::new(local_ip, bound_endpoint.port());
 
     let registration = serde_json::json!({
         "type": "register",
@@ -753,7 +798,7 @@ async fn download_client_update(
 
 #[cfg(target_os = "windows")]
 const WINDOWS_CLIENT_UPDATER: &str = r#"
-param([switch]$Elevated)
+param([switch]$Elevated, [switch]$TestMode)
 $ErrorActionPreference = 'Stop'
 $configPath = Join-Path $PSScriptRoot 'update.json'
 $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
@@ -781,6 +826,9 @@ function Test-InstallWriteAccess {
 }
 
 function Start-InstalledClient {
+  if ($TestMode) {
+    return
+  }
   if (Test-Path -LiteralPath $targetExecutable -PathType Leaf) {
     Start-Process -FilePath $targetExecutable -WorkingDirectory $install
   }
@@ -791,22 +839,91 @@ function Remove-UpdateFiles {
   Remove-Item -LiteralPath $expanded -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function Move-DirectoryWithRetry {
+  param([string]$Source, [string]$Destination)
+
+  for ($attempt = 1; $attempt -le 20; $attempt++) {
+    try {
+      Move-Item -LiteralPath $Source -Destination $Destination
+      return
+    } catch {
+      if ($attempt -eq 20) {
+        throw
+      }
+      Start-Sleep -Milliseconds 250
+    }
+  }
+}
+
+function Copy-MissingTree {
+  param([string]$Source, [string]$Destination)
+
+  $sourceRoot = [System.IO.Path]::GetFullPath($Source).TrimEnd(
+    [System.IO.Path]::DirectorySeparatorChar,
+    [System.IO.Path]::AltDirectorySeparatorChar
+  ) + [System.IO.Path]::DirectorySeparatorChar
+  Get-ChildItem -LiteralPath $Source -Force -Recurse | ForEach-Object {
+    $fullPath = [System.IO.Path]::GetFullPath($_.FullName)
+    if (-not $fullPath.StartsWith($sourceRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+      throw "GameConfigs entry is outside the source directory: $fullPath"
+    }
+    $relative = $fullPath.Substring($sourceRoot.Length)
+    $target = Join-Path $Destination $relative
+    if ($_.PSIsContainer) {
+      New-Item -ItemType Directory -Path $target -Force | Out-Null
+    } elseif (-not (Test-Path -LiteralPath $target)) {
+      $parent = Split-Path -Parent $target
+      New-Item -ItemType Directory -Path $parent -Force | Out-Null
+      Copy-Item -LiteralPath $_.FullName -Destination $target
+    }
+  }
+}
+
 try {
-  if (-not $Elevated -and -not (Test-InstallWriteAccess)) {
+  if (-not $TestMode -and -not $Elevated -and -not (Test-InstallWriteAccess)) {
     $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Elevated'
     Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $arguments
     $handedOff = $true
     exit 0
   }
 
-  Wait-Process -Id ([int]$config.parentPid) -Timeout 30 -ErrorAction SilentlyContinue
+  if (-not $TestMode) {
+    Wait-Process -Id ([int]$config.parentPid) -Timeout 30 -ErrorAction SilentlyContinue
 
-  Get-CimInstance Win32_Process -Filter "Name = 'Dolphin.exe'" -ErrorAction SilentlyContinue |
-    Where-Object {
-      $_.ExecutablePath -and
-      [System.IO.Path]::GetFullPath($_.ExecutablePath).StartsWith($install + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)
-    } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    $remainingParent = Get-Process -Id ([int]$config.parentPid) -ErrorAction SilentlyContinue
+    if ($remainingParent) {
+      Stop-Process -Id $remainingParent.Id -Force -ErrorAction SilentlyContinue
+      Wait-Process -Id $remainingParent.Id -Timeout 5 -ErrorAction SilentlyContinue
+    }
+
+    $clientProcessName = [System.IO.Path]::GetFileNameWithoutExtension($executableName)
+    Get-Process -Name $clientProcessName -ErrorAction SilentlyContinue |
+      Where-Object {
+        try {
+          $_.Path -and
+          [System.IO.Path]::GetFullPath($_.Path).Equals($targetExecutable, [System.StringComparison]::OrdinalIgnoreCase)
+        } catch {
+          $false
+        }
+      } |
+      ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+
+    $dolphinProcesses = @(Get-Process -Name 'Dolphin' -ErrorAction SilentlyContinue |
+      Where-Object {
+        try {
+          $_.Path -and
+          [System.IO.Path]::GetFullPath($_.Path).StartsWith($install + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)
+        } catch {
+          $false
+        }
+      })
+    $dolphinProcesses | ForEach-Object {
+      Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+    }
+    $dolphinProcesses | ForEach-Object {
+      Wait-Process -Id $_.Id -Timeout 10 -ErrorAction SilentlyContinue
+    }
+  }
 
   if ((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath $preservedUser)) {
     throw 'A previous update transaction is still present in the installation directory'
@@ -830,7 +947,7 @@ try {
   $currentUser = Join-Path $currentDolphin 'user'
   try {
     if (Test-Path -LiteralPath $currentUser -PathType Container) {
-      Move-Item -LiteralPath $currentUser -Destination $preservedUser
+      Move-DirectoryWithRetry -Source $currentUser -Destination $preservedUser
     }
     if (Test-Path -LiteralPath $targetExecutable -PathType Leaf) {
       Move-Item -LiteralPath $targetExecutable -Destination (Join-Path $backup $executableName)
@@ -846,14 +963,22 @@ try {
     Move-Item -LiteralPath (Join-Path $payload 'GameConfigs') -Destination $currentGameConfigs
     $previousGameConfigs = Join-Path $backup 'GameConfigs'
     if (Test-Path -LiteralPath $previousGameConfigs -PathType Container) {
-      Get-ChildItem -LiteralPath $previousGameConfigs -Force | ForEach-Object {
-        $destination = Join-Path $currentGameConfigs $_.Name
-        if (-not (Test-Path -LiteralPath $destination)) {
-          Copy-Item -LiteralPath $_.FullName -Destination $destination -Recurse -Force
-        }
-      }
+      Copy-MissingTree -Source $previousGameConfigs -Destination $currentGameConfigs
     }
+    $payloadHash = (Get-FileHash -LiteralPath $payloadExecutable -Algorithm SHA256).Hash
     Move-Item -LiteralPath $payloadExecutable -Destination $targetExecutable
+    $archiveExecutable = Join-Path $payload 'Brawlback Client.exe'
+    if (Test-Path -LiteralPath $archiveExecutable -PathType Leaf) {
+      throw 'The update executable was not moved into the installation directory'
+    }
+    if (-not (Test-Path -LiteralPath $targetExecutable -PathType Leaf) -or
+        (Get-Item -LiteralPath $targetExecutable).Length -le 0) {
+      throw 'The installed update executable is missing or empty'
+    }
+    $installedHash = (Get-FileHash -LiteralPath $targetExecutable -Algorithm SHA256).Hash
+    if ($installedHash -ne $payloadHash) {
+      throw 'The installed update executable failed verification'
+    }
     if (Test-Path -LiteralPath $preservedUser -PathType Container) {
       $packagedUser = Join-Path $currentDolphin 'user'
       Remove-Item -LiteralPath $packagedUser -Recurse -Force -ErrorAction SilentlyContinue
@@ -1121,7 +1246,7 @@ fn default_aspect_ratio() -> u8 {
 }
 
 fn default_video_backend() -> String {
-    "D3D".into()
+    "Vulkan".into()
 }
 
 fn default_internal_resolution() -> u8 {
@@ -1274,6 +1399,7 @@ struct MatchAssignmentV1 {
     input_delay_mode: LatencyMode,
     rollback_window_override: Option<u32>,
     frame_boundary: u8,
+    disable_project_plus_music: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1376,9 +1502,9 @@ impl From<MatchAssignmentV1> for ManagedLaunchTicketV1 {
             video_backend: default_video_backend(),
             internal_resolution: default_internal_resolution(),
             frame_boundary: assignment.frame_boundary,
+            disable_project_plus_music: assignment.disable_project_plus_music,
             gecko_codes_path: String::new(),
             wii_save_data_bin_path: String::new(),
-            disable_project_plus_music: false,
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
             sd_card_path: String::new(),
@@ -1423,6 +1549,7 @@ struct ReplayEntry {
     modified_ms: u64,
     recorded_at: Option<String>,
     player_count: usize,
+    player_names: Vec<String>,
     characters: Vec<String>,
 }
 
@@ -1669,7 +1796,8 @@ mod managed_contract_tests {
             "test_solo": true,
             "game": "project-plus",
             "input_delay_mode": "safe",
-            "frame_boundary": 1
+            "frame_boundary": 1,
+            "disable_project_plus_music": true
         })
     }
 
@@ -1677,7 +1805,6 @@ mod managed_contract_tests {
         serde_json::json!({
             "assignment": assignment_json(),
             "saveReplays": true,
-            "disableProjectPlusMusic": false,
             "enableDeepLogging": false,
             "enableNetplayReplays": true,
             "enableRandomInputs": false,
@@ -1704,6 +1831,7 @@ mod managed_contract_tests {
         let request: ManagedLaunchRequest = serde_json::from_value(launch_command_request_json())
             .expect("deserialize the launch_dolphin request envelope");
         assert_eq!(request.assignment.frame_boundary, 1);
+        assert!(request.assignment.disable_project_plus_music);
         assert_eq!(request.assignment.contract_version, 1);
         assert!(request.enable_netplay_replays);
     }
@@ -1747,8 +1875,21 @@ mod managed_contract_tests {
     }
 
     #[test]
+    fn local_test_player_accepts_only_supported_seats() {
+        for player in 1..=4 {
+            let arguments = ["--test-player".to_string(), player.to_string()];
+            assert_eq!(test_player_number_from_args(arguments), Some(player));
+        }
+        for player in ["0", "5", "not-a-seat"] {
+            let arguments = ["--test-player".to_string(), player.to_string()];
+            assert_eq!(test_player_number_from_args(arguments), None);
+        }
+    }
+
+    #[test]
     fn native_settings_do_not_embed_a_server_endpoint() {
         assert!(ClientSettings::default().server_url.is_empty());
+        assert_eq!(ClientSettings::default().video_backend, "Vulkan");
     }
 
     #[test]
@@ -1865,7 +2006,7 @@ mod managed_contract_tests {
     }
 
     #[test]
-    fn session_fingerprint_covers_shared_but_not_local_delay_settings() {
+    fn session_fingerprint_covers_shared_settings_but_not_local_delay() {
         let assignment: MatchAssignmentV1 =
             serde_json::from_value(assignment_json()).expect("valid assignment");
         let mut first = ManagedLaunchTicketV1::from(assignment);
@@ -1879,6 +2020,13 @@ mod managed_contract_tests {
             managed_session_fingerprint(&first).expect("local-delay fingerprint"),
             first_hash
         );
+
+        first.disable_project_plus_music = !first.disable_project_plus_music;
+        assert_ne!(
+            managed_session_fingerprint(&first).expect("shared-music fingerprint"),
+            first_hash
+        );
+        first.disable_project_plus_music = !first.disable_project_plus_music;
 
         first.rollback_window_override = Some(4);
         assert_ne!(
@@ -2150,6 +2298,65 @@ fn replay_recorded_at(file_name: &str) -> Option<String> {
     ))
 }
 
+fn replay_player_names(file_name: &str) -> Vec<String> {
+    let stem = Path::new(file_name)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or(file_name);
+
+    let encoded_names = if let Some(replay_marker) = stem.rfind(" rp_") {
+        let before_replay = &stem[..replay_marker];
+        const EXPORTED_AT_LENGTH: usize = 20;
+        if before_replay.len() <= EXPORTED_AT_LENGTH {
+            return Vec::new();
+        }
+        let (names, exported_at) = before_replay.split_at(before_replay.len() - EXPORTED_AT_LENGTH);
+        let bytes = exported_at.as_bytes();
+        let timestamp_shape_matches = bytes.len() == EXPORTED_AT_LENGTH
+            && bytes[0] == b' '
+            && bytes[5] == b'-'
+            && bytes[8] == b'-'
+            && bytes[11] == b' '
+            && bytes[14] == b'_'
+            && bytes[17] == b'_'
+            && bytes.iter().enumerate().all(|(index, byte)| {
+                matches!(index, 0 | 5 | 8 | 11 | 14 | 17) || byte.is_ascii_digit()
+            });
+        if !timestamp_shape_matches {
+            return Vec::new();
+        }
+        names
+    } else if stem.ends_with("-p1")
+        || stem.ends_with("-p2")
+        || stem.ends_with("-p3")
+        || stem.ends_with("-p4")
+    {
+        return Vec::new();
+    } else if let Some((recording_id, names)) = stem.split_once(' ') {
+        let valid_recording_id = recording_id
+            .strip_suffix("-p1")
+            .or_else(|| recording_id.strip_suffix("-p2"))
+            .or_else(|| recording_id.strip_suffix("-p3"))
+            .or_else(|| recording_id.strip_suffix("-p4"))
+            .is_some_and(|match_id| {
+                match_id.len() == 32 && match_id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            });
+        if !valid_recording_id {
+            return Vec::new();
+        }
+        names
+    } else {
+        return Vec::new();
+    };
+
+    encoded_names
+        .split("_vs_")
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 #[cfg(test)]
 mod replay_tests {
     use super::*;
@@ -2196,6 +2403,24 @@ mod replay_tests {
             Some("2026-10-11T20:45:34".into())
         );
         assert_eq!(replay_recorded_at("replay.bin"), None);
+    }
+
+    #[test]
+    fn reads_display_names_from_native_and_netplay_replay_names() {
+        assert_eq!(
+            replay_player_names(
+                "XynTheSword_vs_NyxTheShield 2026-10-21 06_31_33 rp_261021_0630_29.bin"
+            ),
+            vec!["XynTheSword", "NyxTheShield"]
+        );
+        assert_eq!(
+            replay_player_names(
+                "e47be7adbbd9c2086967f6d6c8a923ec-p2 XynTheSword_vs_NyxTheShield.npr"
+            ),
+            vec!["XynTheSword", "NyxTheShield"]
+        );
+        assert!(replay_player_names("e47be7adbbd9c2086967f6d6c8a923ec-p2.npr").is_empty());
+        assert!(replay_player_names("rp_261021_0630_29.bin").is_empty());
     }
 
     #[test]
@@ -2321,7 +2546,7 @@ struct GameConfigManifest {
     save: Option<GameConfigSave>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ResolvedGameConfig {
     frame_boundary: Option<u8>,
     gecko_codes_path: Option<PathBuf>,
@@ -2575,17 +2800,29 @@ fn game_config_identity_for_match(
     }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MatchSessionConfig {
+    frame_boundary: u8,
+}
+
 #[tauri::command]
-fn resolve_match_frame_boundary(
+fn resolve_match_session_config(
     game: String,
     custom_game_id: String,
     custom_game_revision: u16,
-) -> Result<u8, String> {
+) -> Result<MatchSessionConfig, String> {
     let (game_id, revision) =
         game_config_identity_for_match(&game, &custom_game_id, custom_game_revision)?;
-    Ok(resolve_game_config(&game_id, revision)?
-        .and_then(|config| config.frame_boundary)
-        .unwrap_or(DEFAULT_FRAME_BOUNDARY))
+    let config = resolve_game_config(&game_id, revision)?;
+    Ok(match config {
+        Some(config) => MatchSessionConfig {
+            frame_boundary: config.frame_boundary.unwrap_or(DEFAULT_FRAME_BOUNDARY),
+        },
+        None => MatchSessionConfig {
+            frame_boundary: DEFAULT_FRAME_BOUNDARY,
+        },
+    })
 }
 
 #[cfg(test)]
@@ -2729,7 +2966,8 @@ mod game_config_tests {
             "game": "dolphin:PATH01:7",
             "input_delay_mode": "safe",
             "rollback_window_override": 5,
-            "frame_boundary": 2
+            "frame_boundary": 2,
+            "disable_project_plus_music": false
         }))
         .expect("construct managed assignment");
         let mut ticket = ManagedLaunchTicketV1::from(assignment);
@@ -3014,6 +3252,7 @@ fn list_replays() -> Result<Vec<ReplayEntry>, String> {
                 path: path.to_string_lossy().into_owned(),
                 folder,
                 recorded_at: replay_recorded_at(&file_name),
+                player_names: replay_player_names(&file_name),
                 file_name,
                 game,
                 game_key,
@@ -3069,6 +3308,24 @@ fn load_client_state() -> Result<ClientState, String> {
 #[tauri::command]
 fn test_server_override() -> Option<String> {
     test_server_override_from_args(std::env::args().skip(1))
+}
+
+#[tauri::command]
+fn test_player_number() -> Option<u8> {
+    test_player_number_from_args(std::env::args().skip(1))
+}
+
+fn test_player_number_from_args(arguments: impl IntoIterator<Item = String>) -> Option<u8> {
+    let mut arguments = arguments.into_iter();
+    while let Some(argument) = arguments.next() {
+        if argument == "--test-player" {
+            return arguments
+                .next()
+                .and_then(|value| value.parse::<u8>().ok())
+                .filter(|player| (1..=4).contains(player));
+        }
+    }
+    None
 }
 
 fn test_server_override_from_args(arguments: impl IntoIterator<Item = String>) -> Option<String> {
@@ -3199,7 +3456,6 @@ async fn refresh_dolphin_game_list(
 struct ManagedLaunchRequest {
     assignment: MatchAssignmentV1,
     save_replays: bool,
-    disable_project_plus_music: bool,
     enable_deep_logging: bool,
     enable_netplay_replays: bool,
     enable_random_inputs: bool,
@@ -3236,28 +3492,15 @@ pub fn validate_managed_launch_request_file(path: &Path) -> Result<(), String> {
     validate_managed_launch_request(&request)
 }
 
-#[tauri::command]
-fn launch_dolphin(
-    app: tauri::AppHandle,
-    process_state: State<'_, DolphinProcessState>,
+fn prepare_managed_launch_ticket(
     request: ManagedLaunchRequest,
-) -> Result<(), String> {
-    // Serialize the complete prepare/write/spawn transition. A second request must not publish an
-    // orphan ticket while another managed Dolphin is already active.
-    let mut active_match = process_state
-        .0
-        .lock()
-        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
-    if let Some(active) = active_match.as_ref() {
-        return Err(format!(
-            "Dolphin is already running for match {}",
-            active.id
-        ));
-    }
+    status_path: &Path,
+    replay_output_path: &Path,
+) -> Result<ManagedLaunchTicketV1, String> {
+    validate_managed_launch_request(&request)?;
     let ManagedLaunchRequest {
         assignment,
         save_replays,
-        disable_project_plus_music,
         enable_deep_logging,
         enable_netplay_replays,
         enable_random_inputs,
@@ -3277,12 +3520,9 @@ fn launch_dolphin(
         custom_game_revision,
         custom_game_platform,
     } = request;
-    validate_match_contract_version(assignment.contract_version)?;
-    if assignment.event_type != "match_found" {
-        return Err("The matchmaking assignment has an invalid event type".into());
-    }
     let mut ticket = ManagedLaunchTicketV1::from(assignment);
-    let executable = bundled_dolphin_path()?;
+    let (config_game_id, config_revision) =
+        game_config_identity_for_match(&ticket.game, &custom_game_id, custom_game_revision)?;
     if aspect_ratio > 5 {
         return Err("The selected aspect ratio is invalid".into());
     }
@@ -3303,13 +3543,18 @@ fn launch_dolphin(
     }
 
     let custom_game = ticket.game.starts_with("dolphin:");
+    // Built-in launchers identify a DOL rather than the selected game. Keep the matchmaking game
+    // identity in the managed ticket so every peer launches the same configuration.
+    if !custom_game {
+        ticket.game_id = config_game_id;
+        ticket.game_revision = config_revision;
+    }
     ticket.enable_deep_logging = enable_deep_logging;
     ticket.enable_netplay_replays = enable_netplay_replays;
     ticket.enable_random_inputs = enable_random_inputs;
     ticket.remote_ram_match = remote_ram_match;
-    ticket.disable_project_plus_music = disable_project_plus_music;
     ticket.aspect_ratio = aspect_ratio;
-    ticket.video_backend = video_backend.clone();
+    ticket.video_backend = video_backend;
     ticket.internal_resolution = internal_resolution;
     if latency_override_enabled {
         ticket.input_delay_override = Some(latency_override_delay);
@@ -3392,6 +3637,52 @@ fn launch_dolphin(
         );
     }
 
+    ticket.status_path = status_path.to_string_lossy().into_owned();
+    ticket.replay_output_path = replay_output_path.to_string_lossy().into_owned();
+    ticket.save_replays = save_replays;
+    ticket.start_fullscreen = start_fullscreen;
+    ticket.gamecube_memory_card_path = gamecube_memory_card_path;
+    ticket.wii_nand_path = wii_nand_path;
+    finalize_managed_launch_ticket(&mut ticket)?;
+    Ok(ticket)
+}
+
+pub fn build_managed_ticket_from_launch_request_file(
+    input_path: &Path,
+    output_path: &Path,
+) -> Result<(), String> {
+    let encoded = fs::read(input_path)
+        .map_err(|error| format!("Could not read {}: {error}", input_path.display()))?;
+    let request: ManagedLaunchRequest = serde_json::from_slice(&encoded)
+        .map_err(|error| format!("The launch_dolphin request is invalid: {error}"))?;
+    let directory = output_path
+        .parent()
+        .ok_or_else(|| "The ticket output path has no parent directory".to_string())?;
+    let status_path = output_path.with_extension("status.json");
+    let ticket = prepare_managed_launch_ticket(request, &status_path, directory)?;
+    publish_launch_ticket(output_path, &ticket)
+}
+
+#[tauri::command]
+fn launch_dolphin(
+    app: tauri::AppHandle,
+    process_state: State<'_, DolphinProcessState>,
+    request: ManagedLaunchRequest,
+) -> Result<(), String> {
+    // Serialize the complete prepare/write/spawn transition. A second request must not publish an
+    // orphan ticket while another managed Dolphin is already active.
+    let mut active_match = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
+    if let Some(active) = active_match.as_ref() {
+        return Err(format!(
+            "Dolphin is already running for match {}",
+            active.id
+        ));
+    }
+    let match_id = request.assignment.match_id.clone();
+    let player_id = request.assignment.player_id.clone();
     let ticket_dir = app
         .path()
         .app_cache_dir()
@@ -3402,25 +3693,16 @@ fn launch_dolphin(
     // ticket, so key the filename by both match and player rather than letting peers race on one
     // match-wide file.
     let launch_suffix = unique_launch_suffix()?;
-    let ticket_path = ticket_dir.join(format!(
-        "{}-{}-{launch_suffix}.json",
-        ticket.match_id, ticket.player_id
-    ));
+    let ticket_path = ticket_dir.join(format!("{}-{}-{launch_suffix}.json", match_id, player_id));
     let status_path = ticket_dir.join(format!(
         "{}-{}-{launch_suffix}.status.json",
-        ticket.match_id, ticket.player_id
+        match_id, player_id
     ));
-    ticket.status_path = status_path.to_string_lossy().into_owned();
-    ticket.replay_output_path = replay_root()?.to_string_lossy().into_owned();
-    ticket.save_replays = save_replays;
-    ticket.start_fullscreen = start_fullscreen;
-    ticket.gamecube_memory_card_path = gamecube_memory_card_path;
-    ticket.wii_nand_path = wii_nand_path;
+    let replay_output_path = replay_root()?;
+    let ticket = prepare_managed_launch_ticket(request, &status_path, &replay_output_path)?;
     let _ = fs::remove_file(&status_path);
-    finalize_managed_launch_ticket(&mut ticket)?;
     publish_launch_ticket(&ticket_path, &ticket)?;
-
-    let match_id = ticket.match_id.clone();
+    let executable = bundled_dolphin_path()?;
 
     let dolphin_log_dir = executable
         .parent()
@@ -3660,6 +3942,44 @@ fn stop_dolphin(
     Err("Dolphin did not close in time".into())
 }
 
+fn stop_active_dolphin_for_client_exit(app: &tauri::AppHandle) {
+    let active = app
+        .state::<DolphinProcessState>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|process| process.as_ref().cloned());
+    let Some(active) = active else {
+        return;
+    };
+
+    append_dolphin_lifecycle_log(
+        &active.lifecycle_log_path,
+        "Brawlback client is exiting; requesting Dolphin shutdown",
+    );
+    active.stop_request.store(STOP_LEAVE, Ordering::Release);
+    for _ in 0..120 {
+        let stopped = app
+            .state::<DolphinProcessState>()
+            .0
+            .lock()
+            .map(|process| {
+                process
+                    .as_ref()
+                    .is_none_or(|process| process.id != active.id)
+            })
+            .unwrap_or(true);
+        if stopped {
+            return;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    append_dolphin_lifecycle_log(
+        &active.lifecycle_log_path,
+        "Timed out waiting for Dolphin shutdown during client exit",
+    );
+}
+
 #[tauri::command]
 fn launch_replay(
     app: tauri::AppHandle,
@@ -3800,15 +4120,36 @@ fn launch_replay(
         &lifecycle_log,
         &format!("replay process spawned id={launch_id} pid={}", child.id()),
     );
+    let stop_request = Arc::new(AtomicU8::new(STOP_NONE));
     *active = Some(ActiveDolphinProcess {
         id: launch_id.clone(),
-        stop_request: Arc::new(AtomicU8::new(STOP_NONE)),
+        stop_request: Arc::clone(&stop_request),
         lifecycle_log_path: lifecycle_log.clone(),
     });
     drop(active);
 
     thread::spawn(move || {
-        let exit = child.wait().ok();
+        let exit = loop {
+            if stop_request.load(Ordering::Acquire) != STOP_NONE {
+                append_dolphin_lifecycle_log(
+                    &lifecycle_log,
+                    "client stop request observed; issuing OS process kill",
+                );
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => thread::sleep(Duration::from_millis(100)),
+                Err(error) => {
+                    append_dolphin_lifecycle_log(
+                        &lifecycle_log,
+                        &format!("replay process monitor failed error={error}"),
+                    );
+                    break None;
+                }
+            }
+        };
         append_dolphin_lifecycle_log(
             &lifecycle_log,
             &format!("replay process exited id={launch_id} status={exit:?}"),
@@ -3841,19 +4182,20 @@ fn launch_replay(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(DolphinProcessState::default())
         .manage(ClientUpdateState::default())
         .invoke_handler(tauri::generate_handler![
             load_client_state,
             test_server_override,
+            test_player_number,
             save_client_state,
             validate_setup_file,
             validate_save_path,
             configure_dolphin,
             refresh_dolphin_game_list,
-            resolve_match_frame_boundary,
+            resolve_match_session_config,
             launch_dolphin,
             stop_dolphin,
             list_replays,
@@ -3863,10 +4205,16 @@ pub fn run() {
             download_client_update,
             install_client_update,
             start_peer_ping,
+            client_runtime_info,
             write_client_log
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Brawlback client");
+        .build(tauri::generate_context!())
+        .expect("error while building Brawlback client");
+    app.run(|app, event| {
+        if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+            stop_active_dolphin_for_client_exit(app);
+        }
+    });
 }
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rand::RngCore;
