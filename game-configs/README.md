@@ -60,6 +60,12 @@ server refuses the match before Dolphin launches.
 Both peers must install the same config and adjacent assets. The matchmaking service does not
 transfer SD cards or save data.
 
+Random matchmaking only pairs players whose boot files are byte-identical. The client sends the
+SHA-256 of the file Dolphin boots; for a `.dol` or `.elf` launcher, the SHA-256 of its `sd_card`
+is prepended as a salt, so a launcher with a modified SD card queues separately. Digests are cached
+in `brawlback-file-hashes.json` beside the client and recomputed when a file's size or
+modification time changes.
+
 `codes.ini` uses Dolphin's normal game-INI syntax. Codes do not need separate enabled entries:
 
 ```ini

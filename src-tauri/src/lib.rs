@@ -855,6 +855,20 @@ function Move-DirectoryWithRetry {
   }
 }
 
+function Get-Sha256Hash {
+  param([string]$Path)
+
+  # Get-FileHash is unavailable when Windows PowerShell inherits PowerShell 7's PSModulePath.
+  $stream = [System.IO.File]::OpenRead($Path)
+  $sha256 = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    return [System.BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
+  } finally {
+    $sha256.Dispose()
+    $stream.Dispose()
+  }
+}
+
 function Copy-MissingTree {
   param([string]$Source, [string]$Destination)
 
@@ -965,7 +979,7 @@ try {
     if (Test-Path -LiteralPath $previousGameConfigs -PathType Container) {
       Copy-MissingTree -Source $previousGameConfigs -Destination $currentGameConfigs
     }
-    $payloadHash = (Get-FileHash -LiteralPath $payloadExecutable -Algorithm SHA256).Hash
+    $payloadHash = Get-Sha256Hash $payloadExecutable
     Move-Item -LiteralPath $payloadExecutable -Destination $targetExecutable
     $archiveExecutable = Join-Path $payload 'Brawlback Client.exe'
     if (Test-Path -LiteralPath $archiveExecutable -PathType Leaf) {
@@ -975,7 +989,7 @@ try {
         (Get-Item -LiteralPath $targetExecutable).Length -le 0) {
       throw 'The installed update executable is missing or empty'
     }
-    $installedHash = (Get-FileHash -LiteralPath $targetExecutable -Algorithm SHA256).Hash
+    $installedHash = Get-Sha256Hash $targetExecutable
     if ($installedHash -ne $payloadHash) {
       throw 'The installed update executable failed verification'
     }
@@ -2825,6 +2839,307 @@ fn resolve_match_session_config(
     })
 }
 
+const FILE_HASH_CACHE_NAME: &str = "brawlback-file-hashes.json";
+static FILE_HASH_CACHE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+#[derive(Clone, Serialize, Deserialize)]
+struct CachedFileHash {
+    size: u64,
+    modified_ns: u64,
+    sha256: String,
+}
+
+type FileHashCache = std::collections::BTreeMap<String, CachedFileHash>;
+
+fn file_hash_cache_path() -> Result<PathBuf, String> {
+    Ok(client_directory()?.join(FILE_HASH_CACHE_NAME))
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn decode_hex_digest(value: &str) -> Result<Vec<u8>, String> {
+    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("Invalid SHA-256 digest: {value}"));
+    }
+    (0..value.len())
+        .step_by(2)
+        .map(|index| {
+            u8::from_str_radix(&value[index..index + 2], 16).map_err(|error| error.to_string())
+        })
+        .collect()
+}
+
+fn sha256_file(path: &Path, salt: &[u8]) -> Result<[u8; 32], String> {
+    let mut file =
+        File::open(path).map_err(|error| format!("Could not hash {}: {error}", path.display()))?;
+    let mut hasher = Sha256::new();
+    hasher.update(salt);
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("Could not hash {}: {error}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().into())
+}
+
+/// Size and modification time identify an unchanged file without rereading it. A zero timestamp
+/// means the platform could not report one, so that file is never served from the cache.
+fn file_hash_stamp(path: &Path) -> Result<(u64, u64), String> {
+    let metadata = fs::metadata(path)
+        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    let modified_ns = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |value| value.as_nanos() as u64);
+    Ok((metadata.len(), modified_ns))
+}
+
+/// Disc images and SD cards are gigabytes, so their digests persist across client restarts.
+fn cached_file_sha256(cache_path: &Path, path: &Path) -> Result<String, String> {
+    let path = path
+        .canonicalize()
+        .map_err(|error| format!("Could not open {}: {error}", path.display()))?;
+    let key = path.to_string_lossy().into_owned();
+    let (size, modified_ns) = file_hash_stamp(&path)?;
+    let lock = FILE_HASH_CACHE_LOCK.get_or_init(|| Mutex::new(()));
+    let read_cache = || -> FileHashCache {
+        fs::read(cache_path)
+            .ok()
+            .and_then(|encoded| serde_json::from_slice(&encoded).ok())
+            .unwrap_or_default()
+    };
+    if modified_ns != 0 {
+        let _guard = lock
+            .lock()
+            .map_err(|_| "The file hash cache is unavailable".to_string())?;
+        if let Some(cached) = read_cache().get(&key) {
+            if cached.size == size && cached.modified_ns == modified_ns {
+                return Ok(cached.sha256.clone());
+            }
+        }
+    }
+
+    let sha256 = hex_digest(&sha256_file(&path, &[])?);
+    // A file rewritten while it was being read has no trustworthy digest to remember.
+    if modified_ns != 0 && file_hash_stamp(&path)? == (size, modified_ns) {
+        let _guard = lock
+            .lock()
+            .map_err(|_| "The file hash cache is unavailable".to_string())?;
+        let mut cache = read_cache();
+        cache.retain(|cached_path, _| Path::new(cached_path).is_file());
+        cache.insert(
+            key,
+            CachedFileHash {
+                size,
+                modified_ns,
+                sha256: sha256.clone(),
+            },
+        );
+        if let Ok(encoded) = serde_json::to_vec_pretty(&cache) {
+            if let Err(error) = write_file_atomic(cache_path, &encoded) {
+                append_client_log("hash", &format!("could not save file hash cache: {error}"));
+            }
+        }
+    }
+    Ok(sha256)
+}
+
+fn is_launcher_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("dol") || value.eq_ignore_ascii_case("elf"))
+}
+
+/// Matchmaking identity of the file Dolphin boots. A disc image is its plain SHA-256. A launcher
+/// only loads code from its SD card, so the SD card's digest is prepended as a salt; the same
+/// launcher with a different SD card is a different game.
+fn game_file_hash(
+    cache_path: &Path,
+    launch_path: &Path,
+    sd_card_path: Option<&Path>,
+) -> Result<String, String> {
+    if !is_launcher_file(launch_path) {
+        return cached_file_sha256(cache_path, launch_path);
+    }
+    let salt = match sd_card_path {
+        Some(sd_card_path) => decode_hex_digest(&cached_file_sha256(cache_path, sd_card_path)?)?,
+        None => Vec::new(),
+    };
+    Ok(hex_digest(&sha256_file(launch_path, &salt)?))
+}
+
+fn bundled_launcher_path(file_name: &str) -> Result<PathBuf, String> {
+    let dolphin = bundled_dolphin_path()?;
+    let path = dolphin
+        .parent()
+        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
+        .join("User")
+        .join("Launcher")
+        .join(file_name);
+    if !path.is_file() {
+        return Err(format!(
+            "{file_name} was not found in the bundled Dolphin user folder"
+        ));
+    }
+    Ok(path)
+}
+
+/// Mirrors the boot selection in Dolphin's managed launch: the file it starts and the SD card it
+/// mounts for each matchmaking game.
+fn launched_game_files(
+    game: &str,
+    project_plus_sd_path: &str,
+    custom_game_path: &str,
+    custom_game_id: &str,
+    custom_game_revision: u16,
+) -> Result<(PathBuf, Option<PathBuf>), String> {
+    match game {
+        "project-plus" => {
+            let sd_card = PathBuf::from(project_plus_sd_path);
+            validate_project_plus_sd_path(&sd_card)?;
+            Ok((
+                bundled_launcher_path("Project+ Netplay Launcher.dol")?,
+                Some(sd_card),
+            ))
+        }
+        "brawl" => {
+            let sd_card = resolve_game_config("ID-vBrawl Netplay Launcher", 0)?
+                .and_then(|config| config.sd_card_path)
+                .ok_or_else(|| "The bundled vBrawl SD card is missing".to_string())?;
+            Ok((
+                bundled_launcher_path("vBrawl Netplay Launcher.dol")?,
+                Some(sd_card),
+            ))
+        }
+        value if value.starts_with("dolphin:") => {
+            validate_game_config_identity(custom_game_id)?;
+            if custom_game_path.is_empty() || !Path::new(custom_game_path).is_file() {
+                return Err("The selected custom game is missing from Dolphin's game list".into());
+            }
+            let sd_card = resolve_game_config(custom_game_id, custom_game_revision)?
+                .and_then(|config| config.sd_card_path);
+            Ok((PathBuf::from(custom_game_path), sd_card))
+        }
+        _ => Err("The selected matchmaking game is invalid".into()),
+    }
+}
+
+#[tauri::command]
+async fn resolve_game_hash(
+    game: String,
+    project_plus_sd_path: String,
+    custom_game_path: String,
+    custom_game_id: String,
+    custom_game_revision: u16,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (launch_path, sd_card_path) = launched_game_files(
+            &game,
+            &project_plus_sd_path,
+            &custom_game_path,
+            &custom_game_id,
+            custom_game_revision,
+        )?;
+        game_file_hash(
+            &file_hash_cache_path()?,
+            &launch_path,
+            sd_card_path.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| format!("Game file hashing failed: {error}"))?
+}
+
+#[cfg(test)]
+mod game_hash_tests {
+    use super::*;
+
+    fn test_root(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("brawlback-game-hash-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("create hash fixture");
+        root
+    }
+
+    #[test]
+    fn disc_images_hash_their_bytes_and_ignore_the_sd_card() {
+        let root = test_root("disc");
+        let cache = root.join("cache.json");
+        let iso = root.join("game.iso");
+        let sd = root.join("sd.raw");
+        fs::write(&iso, b"disc image").expect("write disc");
+        fs::write(&sd, b"sd card").expect("write SD");
+
+        let expected = format!("{:x}", Sha256::digest(b"disc image"));
+        assert_eq!(game_file_hash(&cache, &iso, None).unwrap(), expected);
+        assert_eq!(game_file_hash(&cache, &iso, Some(&sd)).unwrap(), expected);
+        fs::remove_dir_all(root).expect("remove hash fixture");
+    }
+
+    #[test]
+    fn launchers_are_salted_with_the_sd_card_digest() {
+        let root = test_root("launcher");
+        let cache = root.join("cache.json");
+        let launcher = root.join("Launcher.DOL");
+        let first_sd = root.join("first.raw");
+        let second_sd = root.join("second.raw");
+        fs::write(&launcher, b"launcher code").expect("write launcher");
+        fs::write(&first_sd, b"first sd").expect("write first SD");
+        fs::write(&second_sd, b"second sd").expect("write second SD");
+
+        let mut salted = Sha256::digest(b"first sd").to_vec();
+        salted.extend_from_slice(b"launcher code");
+        let first = game_file_hash(&cache, &launcher, Some(&first_sd)).unwrap();
+        assert_eq!(first, format!("{:x}", Sha256::digest(&salted)));
+        assert_ne!(
+            first,
+            game_file_hash(&cache, &launcher, Some(&second_sd)).unwrap()
+        );
+        assert_eq!(
+            game_file_hash(&cache, &launcher, None).unwrap(),
+            format!("{:x}", Sha256::digest(b"launcher code"))
+        );
+        fs::remove_dir_all(root).expect("remove hash fixture");
+    }
+
+    #[test]
+    fn cached_digests_are_reused_until_the_file_changes() {
+        let root = test_root("cache");
+        let cache = root.join("cache.json");
+        let iso = root.join("game.iso");
+        fs::write(&iso, b"original").expect("write disc");
+        let original = cached_file_sha256(&cache, &iso).unwrap();
+
+        // Prove the cache is consulted by planting a sentinel digest for the unchanged file.
+        let mut entries: FileHashCache =
+            serde_json::from_slice(&fs::read(&cache).expect("read cache")).expect("decode cache");
+        assert_eq!(entries.len(), 1);
+        entries
+            .values_mut()
+            .for_each(|entry| entry.sha256 = "0".repeat(64));
+        fs::write(&cache, serde_json::to_vec(&entries).unwrap()).expect("plant sentinel");
+        assert_eq!(cached_file_sha256(&cache, &iso).unwrap(), "0".repeat(64));
+
+        fs::write(&iso, b"modified and longer").expect("rewrite disc");
+        let changed = cached_file_sha256(&cache, &iso).unwrap();
+        assert_eq!(
+            changed,
+            format!("{:x}", Sha256::digest(b"modified and longer"))
+        );
+        assert_ne!(changed, original);
+        fs::remove_dir_all(root).expect("remove hash fixture");
+    }
+}
+
 #[cfg(test)]
 mod game_config_tests {
     use super::*;
@@ -3103,21 +3418,8 @@ fn validate_project_plus_sd(path: &Path) -> Result<(), String> {
         ));
     }
 
-    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0_u8; 1024 * 1024];
-    loop {
-        let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    let actual_hash = hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    // Cached so the matchmaking game hash can reuse this digest instead of rereading the image.
+    let actual_hash = cached_file_sha256(&file_hash_cache_path()?, path)?;
     if !actual_hash.eq_ignore_ascii_case(&manifest.sha256) {
         return Err(format!("This SD card does not match {}", manifest.name));
     }
@@ -4196,6 +4498,7 @@ pub fn run() {
             configure_dolphin,
             refresh_dolphin_game_list,
             resolve_match_session_config,
+            resolve_game_hash,
             launch_dolphin,
             stop_dolphin,
             list_replays,

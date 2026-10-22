@@ -145,6 +145,20 @@ export function resolveMatchSessionConfig(game: string, customGame?: DolphinGame
   });
 }
 
+/**
+ * SHA-256 of the file Dolphin will boot for `game`, salted with the SD card for launchers.
+ * The server only matches queued players whose hashes are identical.
+ */
+export function resolveGameHash(game: string, settings: ClientSettings, customGame?: DolphinGame): Promise<string> {
+  return invoke<string>("resolve_game_hash", {
+    game,
+    projectPlusSdPath: settings.projectPlusSdPath,
+    customGamePath: customGame?.path ?? "",
+    customGameId: customGame?.gameId ?? "",
+    customGameRevision: customGame?.revision ?? 0,
+  });
+}
+
 export function stopDolphinMatch(matchId: string, retry: boolean): Promise<void> {
   return invoke("stop_dolphin", { matchId, retry });
 }
