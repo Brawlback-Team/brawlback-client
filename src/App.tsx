@@ -53,6 +53,7 @@ import {
   readGameConfig,
   refreshDolphinGameList,
   requestChallengeAttention,
+  resolveGameHash,
   resolveMatchSessionConfig,
   saveClientState,
   saveGameConfig,
@@ -147,6 +148,7 @@ function App() {
   const dolphinGamesRef = useRef<DolphinGame[]>([]);
   const launchedMatchesRef = useRef<Set<string>>(new Set());
   const pendingMatchProbeRef = useRef<MatchProbe | null>(null);
+  const queueAttemptRef = useRef(0);
   const challengeAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -796,6 +798,11 @@ function App() {
   }
 
   async function toggleQueue() {
+    if (queueState === "verifying") {
+      queueAttemptRef.current += 1;
+      setQueueState("idle");
+      return;
+    }
     if (queueState === "searching" || queueState === "checking") {
       pendingMatchProbeRef.current = null;
       send({ action: "queue_leave" });
@@ -805,11 +812,23 @@ function App() {
     if (reportUnavailable(queueGame)) return;
     setMatch(null);
     setLaunchState("idle");
+    // The first hash of a large disc image can take a while; a cancel bumps the attempt so a late
+    // result is discarded instead of queueing.
+    const attempt = ++queueAttemptRef.current;
+    setQueueState("verifying");
     try {
-      writeClientLog("matchmaking", `joining queue game=${queueGame} players=${partySize} maximum_ping_ms=${settingsRef.current.maximumMatchPingMs}`);
-      send(buildQueueJoinRequest(queueGame, partySize, await sessionProposal(queueGame)));
+      const gameHash = await resolveGameHash(queueGame, settingsRef.current, customGameMapRef.current.get(queueGame));
+      const proposal = await sessionProposal(queueGame);
+      if (attempt !== queueAttemptRef.current) return;
+      writeClientLog("matchmaking", `joining queue game=${queueGame} hash=${gameHash.slice(0, 12)} players=${partySize} maximum_ping_ms=${settingsRef.current.maximumMatchPingMs}`);
+      if (!send(buildQueueJoinRequest(queueGame, gameHash, partySize, proposal))) {
+        setQueueState("idle");
+        return;
+      }
     } catch (reason) {
+      if (attempt !== queueAttemptRef.current) return;
       setError(String(reason));
+      setQueueState("idle");
       return;
     }
     setQueueState("searching");

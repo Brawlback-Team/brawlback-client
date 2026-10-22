@@ -143,7 +143,8 @@ try {
     controllerTag: {},
   }));
   clients.forEach(({ socket }, index) => socket.send(JSON.stringify(
-    matchmaking.buildQueueJoinRequest(matchmakingGame, playerCount, proposals[index]),
+    // Every simulated peer runs the same game files, so they share one matchmaking hash.
+    matchmaking.buildQueueJoinRequest(matchmakingGame, "ab".repeat(32), playerCount, proposals[index]),
   )));
 
   const probes = await Promise.all(probePromises);

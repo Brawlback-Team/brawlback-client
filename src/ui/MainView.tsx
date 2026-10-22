@@ -201,11 +201,11 @@ function ChatComposer({ coolingDown, onSend }: { coolingDown: boolean; onSend: (
 function MatchPanel(props: MainViewProps) {
   const [latencyOpen, setLatencyOpen] = useState(false);
   const unavailableDuringGame = Boolean(props.match) || ["connecting", "launching", "started"].includes(props.launchState);
-  const queueActive = props.queueState === "searching" || props.queueState === "checking";
+  const queueActive = props.queueState === "verifying" || props.queueState === "searching" || props.queueState === "checking";
   const latencyDisabled = queueActive || Boolean(props.gameLobby);
   return <aside className="match-panel">
     <section className="matchmaking-section">
-      <h2>{props.launchState === "launching" ? <>Starting game<AnimatedDots /></> : props.launchState === "connecting" ? <>Connecting<AnimatedDots /></> : props.launchState === "started" ? "Game started" : props.queueState === "matched" ? "Match ready" : props.queueState === "checking" ? <>Checking connection<AnimatedDots /></> : props.queueState === "searching" ? <>Searching<AnimatedDots /></> : "Play"}</h2>
+      <h2>{props.launchState === "launching" ? <>Starting game<AnimatedDots /></> : props.launchState === "connecting" ? <>Connecting<AnimatedDots /></> : props.launchState === "started" ? "Game started" : props.queueState === "matched" ? "Match ready" : props.queueState === "checking" ? <>Checking connection<AnimatedDots /></> : props.queueState === "verifying" ? <>Verifying game files<AnimatedDots /></> : props.queueState === "searching" ? <>Searching<AnimatedDots /></> : "Play"}</h2>
       {!props.match ? <>
         <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={queueActive || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
         <label>Players<div className="native-selector"><select value={props.partySize} disabled={queueActive || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>

@@ -92,9 +92,10 @@ const proposal = matchmaking.buildSessionProposal({
   controllerType: "gamecube",
   controllerTag: { controller_tag: "P1", controller_profile: "001122" },
 });
-assert.deepEqual(matchmaking.buildQueueJoinRequest("project-plus", 2, proposal), {
+assert.deepEqual(matchmaking.buildQueueJoinRequest("project-plus", "ab".repeat(32), 2, proposal), {
   action: "queue_join",
   game: "project-plus",
+  game_hash: "ab".repeat(32),
   mode: "unranked",
   players: 2,
   input_delay_mode: "safe",
