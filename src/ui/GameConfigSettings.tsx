@@ -500,7 +500,7 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
 
   return <div className="game-config-editor">
     <header className="game-config-editor-header">
-      <button type="button" className="text-button" onClick={onClose} disabled={busy === "saving" || busy === "deleting"}>Back to games</button>
+      <button type="button" className="text-button" onClick={onClose} disabled={busy === "saving" || busy === "deleting"}>Back to configs</button>
       <h3>{initial.name || (initial.folder ? initial.gameId : "New game config")}</h3>
       {draft.readOnly && <p className="settings-hint">This config ships with Brawlback and is replaced by updates, so it can't be edited here.</p>}
     </header>
