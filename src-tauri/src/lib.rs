@@ -855,6 +855,20 @@ function Move-DirectoryWithRetry {
   }
 }
 
+function Get-Sha256Hash {
+  param([string]$Path)
+
+  # Get-FileHash is unavailable when Windows PowerShell inherits PowerShell 7's PSModulePath.
+  $stream = [System.IO.File]::OpenRead($Path)
+  $sha256 = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    return [System.BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
+  } finally {
+    $sha256.Dispose()
+    $stream.Dispose()
+  }
+}
+
 function Copy-MissingTree {
   param([string]$Source, [string]$Destination)
 
@@ -965,7 +979,7 @@ try {
     if (Test-Path -LiteralPath $previousGameConfigs -PathType Container) {
       Copy-MissingTree -Source $previousGameConfigs -Destination $currentGameConfigs
     }
-    $payloadHash = (Get-FileHash -LiteralPath $payloadExecutable -Algorithm SHA256).Hash
+    $payloadHash = Get-Sha256Hash $payloadExecutable
     Move-Item -LiteralPath $payloadExecutable -Destination $targetExecutable
     $archiveExecutable = Join-Path $payload 'Brawlback Client.exe'
     if (Test-Path -LiteralPath $archiveExecutable -PathType Leaf) {
@@ -975,7 +989,7 @@ try {
         (Get-Item -LiteralPath $targetExecutable).Length -le 0) {
       throw 'The installed update executable is missing or empty'
     }
-    $installedHash = (Get-FileHash -LiteralPath $targetExecutable -Algorithm SHA256).Hash
+    $installedHash = Get-Sha256Hash $targetExecutable
     if ($installedHash -ne $payloadHash) {
       throw 'The installed update executable failed verification'
     }
