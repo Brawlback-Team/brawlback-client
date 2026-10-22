@@ -1,7 +1,19 @@
 {
-  "schema_version": 1,
-  "game_id": "project-plus",
+  "schema_version": 2,
+  "type": "brawl_mod",
+  "name": "Project+",
+  "key": "project-plus",
+  "game_id": "ID-Project+ Netplay Launcher",
   "revision": 0,
+  "launcher": {
+    "bundled": "Project+ Netplay Launcher.dol"
+  },
+  "base_disc": ["RSBE01"],
   "frame_boundary": "vi_begin_field",
-  "gecko_codes": "codes.ini"
+  "sd_card": {
+    "user_file": "project_plus_sd"
+  },
+  "gecko_codes": "codes.ini",
+  "controller_tags": true,
+  "replay_folder": "Project+"
 }

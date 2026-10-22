@@ -55,7 +55,7 @@ const settings = {
   latencyOverrideEnabled: false, latencyOverrideDelay: 1, latencyOverrideRollback: 5,
   maximumMatchPingMs: 300,
   brawlIsoPath: testBrawlIso, projectPlusSdPath: projectPlusSdPath ?? testProjectPlusSd,
-  otherGamesPath: "", setupComplete: true,
+  otherGamesPath: "", extraGameFiles: [], setupComplete: true,
 };
 
 function eventInbox() {

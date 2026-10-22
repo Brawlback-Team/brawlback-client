@@ -16,6 +16,16 @@ use std::{
 };
 use tauri::{Emitter, Manager, State};
 
+mod game_config;
+mod game_titles;
+
+use game_config::{
+    validate_game_config_identity, GameConfigCatalog, GameConfigCatalogView, GameConfigDocument,
+    GameConfigRoots, GameConfigSource, GameConfigUserFile, ResolvedGameConfig, ResolvedSdCard,
+    SaveGameConfigRequest, DEFAULT_FRAME_BOUNDARY,
+};
+use game_titles::GameTitlePage;
+
 static CLIENT_LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn append_client_log(category: &str, message: &str) {
@@ -1213,6 +1223,9 @@ struct ClientSettings {
     project_plus_sd_path: String,
     #[serde(default)]
     other_games_path: String,
+    /// Individual discs the player added, such as one chosen while importing a game config.
+    #[serde(default)]
+    extra_game_files: Vec<String>,
     #[serde(default)]
     setup_complete: bool,
 }
@@ -1346,6 +1359,7 @@ impl Default for ClientSettings {
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
             other_games_path: String::new(),
+            extra_game_files: Vec::new(),
             setup_complete: false,
         }
     }
@@ -1445,6 +1459,14 @@ struct ManagedLaunchTicketV1 {
     start_fullscreen: bool,
     gamecube_memory_card_path: String,
     wii_nand_path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    base_disc_path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    replay_game_name: String,
+    /// Identifies a player-selected SD card whose bytes differ per player but must match a shared
+    /// manifest. It feeds the session fingerprint and is not part of the ticket.
+    #[serde(skip)]
+    sd_card_identity: Option<String>,
     #[serde(default)]
     session_fingerprint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1518,6 +1540,9 @@ impl From<MatchAssignmentV1> for ManagedLaunchTicketV1 {
             start_fullscreen: false,
             gamecube_memory_card_path: String::new(),
             wii_nand_path: String::new(),
+            base_disc_path: String::new(),
+            replay_game_name: String::new(),
+            sd_card_identity: None,
             session_fingerprint: String::new(),
             replay_input_path: None,
             stress_test: None,
@@ -1654,11 +1679,6 @@ fn managed_session_fingerprint(ticket: &ManagedLaunchTicketV1) -> Result<String,
                 .len(),
         )
     };
-    let project_plus_sd_identity = if ticket.game == "project-plus" {
-        Some(project_plus_sd_manifest()?.sha256.to_ascii_lowercase())
-    } else {
-        None
-    };
     let shared = serde_json::json!({
         "contract": 1,
         "game": ticket.game,
@@ -1673,7 +1693,7 @@ fn managed_session_fingerprint(ticket: &ManagedLaunchTicketV1) -> Result<String,
         "gecko_codes_sha256": hash_small_file(&ticket.gecko_codes_path)?,
         "wii_save_sha256": hash_small_file(&ticket.wii_save_data_bin_path)?,
         "sd_size": sd_size,
-        "project_plus_sd_sha256": project_plus_sd_identity,
+        "project_plus_sd_sha256": ticket.sd_card_identity,
         "save_mode": if !ticket.gamecube_memory_card_path.is_empty() {
             "gamecube_memory_card"
         } else if !ticket.wii_nand_path.is_empty() {
@@ -1767,6 +1787,9 @@ pub fn build_managed_ticket_file(input_path: &Path, output_path: &Path) -> Resul
         .map_err(|error| format!("Could not read {}: {error}", input_path.display()))?;
     let mut ticket: ManagedLaunchTicketV1 = serde_json::from_slice(&encoded)
         .map_err(|error| format!("The managed launch request is invalid: {error}"))?;
+    if let Some(config) = load_game_configs()?.by_key(&ticket.game)? {
+        ticket.sd_card_identity = sd_card_identity(config)?;
+    }
     finalize_managed_launch_ticket(&mut ticket)?;
     publish_launch_ticket(output_path, &ticket)
 }
@@ -1815,7 +1838,7 @@ mod managed_contract_tests {
             "internalResolution": 1,
             "latencyOverrideEnabled": false,
             "latencyOverrideDelay": 1,
-            "brawlIsoPath": "fixtures/brawl.iso",
+            "baseDiscPath": "fixtures/brawl.iso",
             "projectPlusSdPath": "fixtures/sd.raw",
             "gamecubeMemoryCardPath": "",
             "wiiNandPath": "",
@@ -2065,12 +2088,11 @@ fn netplay_replay_metadata(path: &Path) -> Option<(String, usize)> {
     Some((game_key, players))
 }
 
-fn replay_game_name(game_key: &str) -> String {
-    match game_key {
-        "project-plus" => "Project+".into(),
-        "brawl" => "Brawl".into(),
-        _ => game_key.into(),
-    }
+fn replay_game_name(catalog: Option<&GameConfigCatalog>, game_key: &str) -> String {
+    catalog
+        .and_then(|catalog| catalog.by_key(game_key).ok().flatten())
+        .and_then(|config| config.name.clone().or_else(|| config.replay_folder.clone()))
+        .unwrap_or_else(|| game_key.into())
 }
 
 fn decompress_lz11(encoded: &[u8]) -> Option<Vec<u8>> {
@@ -2453,6 +2475,8 @@ struct ManagedReplayLaunchTicketV1 {
     project_plus_sd_path: String,
     sd_card_path: String,
     game_path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    base_disc_path: String,
     replay_path: String,
     status_path: String,
     aspect_ratio: u8,
@@ -2494,68 +2518,6 @@ fn validate_replay_launch_ticket(ticket: &ManagedReplayLaunchTicketV1) -> Result
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[repr(u8)]
-#[serde(rename_all = "snake_case")]
-enum GameConfigFrameBoundary {
-    BrawlHook = 0,
-    ViBeginField = 1,
-    ViEndField = 2,
-    ViNewField = 3,
-    ViPreNewField = 4,
-    ViPreSiPoll = 5,
-}
-
-impl GameConfigFrameBoundary {
-    const fn as_ticket_value(self) -> u8 {
-        self as u8
-    }
-}
-
-const DEFAULT_FRAME_BOUNDARY: u8 = GameConfigFrameBoundary::ViPreSiPoll.as_ticket_value();
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum GameConfigSaveType {
-    GamecubeMemoryCard,
-    WiiNand,
-    WiiDataBin,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GameConfigSave {
-    #[serde(rename = "type")]
-    kind: GameConfigSaveType,
-    path: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GameConfigManifest {
-    schema_version: u32,
-    game_id: String,
-    revision: u16,
-    #[serde(default)]
-    frame_boundary: Option<GameConfigFrameBoundary>,
-    #[serde(default)]
-    gecko_codes: Option<String>,
-    #[serde(default)]
-    sd_card: Option<String>,
-    #[serde(default)]
-    save: Option<GameConfigSave>,
-}
-
-#[derive(Clone, Debug)]
-struct ResolvedGameConfig {
-    frame_boundary: Option<u8>,
-    gecko_codes_path: Option<PathBuf>,
-    sd_card_path: Option<PathBuf>,
-    gamecube_memory_card_path: Option<PathBuf>,
-    wii_nand_path: Option<PathBuf>,
-    wii_save_data_bin_path: Option<PathBuf>,
-}
-
 fn game_data_nand_path(game_id: &str, revision: u16) -> Result<PathBuf, String> {
     let encoded_id = game_id
         .as_bytes()
@@ -2575,229 +2537,176 @@ fn game_data_nand_path(game_id: &str, revision: u16) -> Result<PathBuf, String> 
     Ok(path)
 }
 
-fn validate_game_config_identity(game_id: &str) -> Result<(), String> {
-    if game_id.is_empty()
-        || game_id.len() > 96
-        || !game_id
-            .bytes()
-            .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+fn bundled_launcher_directory() -> Result<PathBuf, String> {
+    Ok(bundled_dolphin_path()?
+        .parent()
+        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
+        .join("User")
+        .join("Launcher"))
+}
+
+fn game_config_roots() -> Result<GameConfigRoots, String> {
+    #[allow(unused_mut)]
+    let mut roots =
+        GameConfigRoots::in_directory(&client_directory()?, bundled_launcher_directory().ok());
+    // `tauri dev` runs from target/debug, where a hand-copied GameConfigs falls behind the
+    // repository. Debug builds read the repository's configs so they always match the source.
+    #[cfg(debug_assertions)]
     {
-        return Err("game_id must contain 1-96 printable ASCII characters".into());
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../game-configs");
+        if source.is_dir() {
+            roots.bundled = source;
+        }
+    }
+    Ok(roots)
+}
+
+fn load_game_configs() -> Result<GameConfigCatalog, String> {
+    GameConfigCatalog::load(&game_config_roots()?)
+}
+
+/// The file Dolphin boots for a matchmaking game, its identity, and the config that adjusts it.
+struct LaunchGame {
+    game_path: PathBuf,
+    game_id: String,
+    revision: u16,
+    config: Option<ResolvedGameConfig>,
+}
+
+/// Game-list discs (`dolphin:` keys) boot the disc the player selected; every other key boots the
+/// launcher of the config that declares it.
+fn resolve_launch_game(
+    catalog: &GameConfigCatalog,
+    game: &str,
+    disc_path: &str,
+    disc_game_id: &str,
+    disc_revision: u16,
+) -> Result<LaunchGame, String> {
+    if game.starts_with("dolphin:") {
+        validate_game_config_identity(disc_game_id)?;
+        if disc_path.is_empty() || !Path::new(disc_path).is_file() {
+            return Err("The selected game is missing from Dolphin's game list".into());
+        }
+        return Ok(LaunchGame {
+            game_path: PathBuf::from(disc_path),
+            game_id: disc_game_id.into(),
+            revision: disc_revision,
+            config: catalog.by_identity(disc_game_id, disc_revision)?.cloned(),
+        });
+    }
+    let config = catalog
+        .by_key(game)?
+        .ok_or_else(|| format!("No game config is installed for \"{game}\""))?
+        .clone();
+    let game_path = config
+        .launcher_path
+        .clone()
+        .ok_or_else(|| format!("The game config for \"{game}\" has no launcher"))?;
+    Ok(LaunchGame {
+        game_path,
+        game_id: config.game_id.clone(),
+        revision: config.revision,
+        config: Some(config),
+    })
+}
+
+/// Ticket paths contributed by a game config. Matches and replays share these.
+#[derive(Default)]
+struct ConfigLaunchPaths {
+    gecko_codes_path: String,
+    sd_card_path: String,
+    base_disc_path: String,
+    wii_save_data_bin_path: String,
+    replay_game_name: String,
+    sd_card_identity: Option<String>,
+}
+
+/// A launcher's base disc comes from Dolphin's game list, which identified it by ID. An
+/// uncompressed image is checked again here; Dolphin validates compressed formats when it boots.
+fn validate_base_disc(path: &Path, accepted_ids: &[String]) -> Result<(), String> {
+    if !path.is_file() {
+        return Err(format!(
+            "This game needs one of these discs in your Dolphin game list: {}",
+            accepted_ids.join(", ")
+        ));
+    }
+    let uncompressed = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| {
+            value.eq_ignore_ascii_case("iso") || value.eq_ignore_ascii_case("gcm")
+        });
+    if uncompressed {
+        let mut disc_id = [0_u8; 6];
+        File::open(path)
+            .and_then(|mut file| file.read_exact(&mut disc_id))
+            .map_err(|_| "The selected base disc is not a valid disc image".to_string())?;
+        let disc_id = String::from_utf8_lossy(&disc_id);
+        if !accepted_ids.iter().any(|accepted| *accepted == disc_id) {
+            return Err(format!(
+                "The selected base disc is {disc_id}, but this game needs one of: {}",
+                accepted_ids.join(", ")
+            ));
+        }
     }
     Ok(())
 }
 
-fn resolve_game_config_asset(
-    config_directory: &Path,
-    relative_path: &str,
-    description: &str,
-    expect_directory: bool,
-) -> Result<PathBuf, String> {
-    let relative = Path::new(relative_path);
-    if relative_path.trim().is_empty()
-        || relative.is_absolute()
-        || relative.components().any(|component| {
-            matches!(
-                component,
-                std::path::Component::ParentDir
-                    | std::path::Component::RootDir
-                    | std::path::Component::Prefix(_)
-            )
-        })
-    {
-        return Err(format!(
-            "{description} must be a relative path inside its game-config folder"
-        ));
-    }
-
-    let canonical_directory = config_directory.canonicalize().map_err(|error| {
-        format!(
-            "Could not resolve game-config folder {}: {error}",
-            config_directory.display()
-        )
-    })?;
-    let candidate = config_directory.join(relative);
-    let canonical_candidate = candidate.canonicalize().map_err(|error| {
-        format!(
-            "Could not resolve {description} {}: {error}",
-            candidate.display()
-        )
-    })?;
-    if !canonical_candidate.starts_with(&canonical_directory) {
-        return Err(format!(
-            "{description} must remain inside its game-config folder"
-        ));
-    }
-    if expect_directory && !canonical_candidate.is_dir() {
-        return Err(format!("{description} is not a directory"));
-    }
-    if !expect_directory && !canonical_candidate.is_file() {
-        return Err(format!("{description} is not a file"));
-    }
-    Ok(canonical_candidate)
+/// Player-selected SD cards are verified against a shared manifest during setup, so peers compare
+/// that manifest's digest rather than their own copies.
+fn sd_card_identity(config: &ResolvedGameConfig) -> Result<Option<String>, String> {
+    Ok(match config.sd_card {
+        Some(ResolvedSdCard::UserFile(GameConfigUserFile::ProjectPlusSd)) => {
+            Some(project_plus_sd_manifest()?.sha256.to_ascii_lowercase())
+        }
+        _ => None,
+    })
 }
 
-fn resolve_game_config_from_root(
-    root: &Path,
-    game_id: &str,
-    revision: u16,
-) -> Result<Option<ResolvedGameConfig>, String> {
-    validate_game_config_identity(game_id)?;
-    if !root.exists() {
-        return Ok(None);
+fn config_launch_paths(
+    config: &ResolvedGameConfig,
+    project_plus_sd_path: &str,
+    base_disc_path: &str,
+    gamecube_memory_card_path: &mut String,
+    wii_nand_path: &mut String,
+) -> Result<ConfigLaunchPaths, String> {
+    let path_string = |path: &PathBuf| path.to_string_lossy().into_owned();
+    let mut paths = ConfigLaunchPaths {
+        gecko_codes_path: config
+            .gecko_codes_path
+            .as_ref()
+            .map(path_string)
+            .unwrap_or_default(),
+        replay_game_name: config.replay_folder.clone().unwrap_or_default(),
+        ..ConfigLaunchPaths::default()
+    };
+    match &config.sd_card {
+        Some(ResolvedSdCard::File(path)) => paths.sd_card_path = path_string(path),
+        Some(ResolvedSdCard::UserFile(GameConfigUserFile::ProjectPlusSd)) => {
+            validate_project_plus_sd_path(Path::new(project_plus_sd_path))?;
+            paths.sd_card_path = project_plus_sd_path.into();
+        }
+        None => {}
     }
-    if !root.is_dir() {
-        return Err(format!(
-            "GameConfigs is not a directory: {}",
-            root.display()
-        ));
+    paths.sd_card_identity = sd_card_identity(config)?;
+    if !config.base_disc.is_empty() {
+        validate_base_disc(Path::new(base_disc_path), &config.base_disc)?;
+        paths.base_disc_path = base_disc_path.into();
     }
-
-    let mut manifests = Vec::new();
-    for entry in
-        fs::read_dir(root).map_err(|error| format!("Could not read {}: {error}", root.display()))?
-    {
-        let entry = entry.map_err(|error| {
-            format!("Could not inspect an entry in {}: {error}", root.display())
-        })?;
-        if entry
-            .file_type()
-            .map_err(|error| format!("Could not inspect {}: {error}", entry.path().display()))?
-            .is_dir()
-        {
-            let manifest = entry.path().join("game.json");
-            if manifest.is_file() {
-                manifests.push(manifest);
-            }
-        }
+    if let Some(path) = &config.gamecube_memory_card_path {
+        *gamecube_memory_card_path = path_string(path);
+        wii_nand_path.clear();
     }
-    manifests.sort();
-
-    let mut resolved = None;
-    for manifest_path in manifests {
-        let bytes = fs::read(&manifest_path).map_err(|error| {
-            format!(
-                "Could not read game config {}: {error}",
-                manifest_path.display()
-            )
-        })?;
-        let manifest: GameConfigManifest = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("Invalid game config {}: {error}", manifest_path.display()))?;
-        if manifest.schema_version != 1 {
-            return Err(format!(
-                "Unsupported schema_version {} in {}",
-                manifest.schema_version,
-                manifest_path.display()
-            ));
-        }
-        validate_game_config_identity(&manifest.game_id)
-            .map_err(|error| format!("Invalid {}: {error}", manifest_path.display()))?;
-        if manifest.game_id != game_id || manifest.revision != revision {
-            continue;
-        }
-        if resolved.is_some() {
-            return Err(format!(
-                "More than one game config matches {game_id} revision {revision}"
-            ));
-        }
-
-        let directory = manifest_path
-            .parent()
-            .ok_or_else(|| format!("Invalid game config path: {}", manifest_path.display()))?;
-        let sd_card_path = manifest
-            .sd_card
-            .as_deref()
-            .map(|path| resolve_game_config_asset(directory, path, "SD card image", false))
-            .transpose()?;
-        let gecko_codes_path = manifest
-            .gecko_codes
-            .as_deref()
-            .map(|path| resolve_game_config_asset(directory, path, "Gecko code file", false))
-            .transpose()?;
-        if let Some(path) = &sd_card_path {
-            let valid_extension = path
-                .extension()
-                .and_then(|value| value.to_str())
-                .is_some_and(|value| {
-                    value.eq_ignore_ascii_case("raw") || value.eq_ignore_ascii_case("img")
-                });
-            if !valid_extension {
-                return Err("A game-config SD card must be a .raw or .img file".into());
-            }
-        }
-
-        let mut gamecube_memory_card_path = None;
-        let mut wii_nand_path = None;
-        let mut wii_save_data_bin_path = None;
-        if let Some(save) = manifest.save {
-            match save.kind {
-                GameConfigSaveType::GamecubeMemoryCard => {
-                    gamecube_memory_card_path = Some(resolve_game_config_asset(
-                        directory,
-                        &save.path,
-                        "GameCube memory card",
-                        false,
-                    )?);
-                }
-                GameConfigSaveType::WiiNand => {
-                    wii_nand_path = Some(resolve_game_config_asset(
-                        directory,
-                        &save.path,
-                        "Wii NAND folder",
-                        true,
-                    )?);
-                }
-                GameConfigSaveType::WiiDataBin => {
-                    let path = resolve_game_config_asset(
-                        directory,
-                        &save.path,
-                        "Wii data.bin save",
-                        false,
-                    )?;
-                    if !path
-                        .extension()
-                        .and_then(|value| value.to_str())
-                        .is_some_and(|value| value.eq_ignore_ascii_case("bin"))
-                    {
-                        return Err("A game-config Wii data.bin save must be a .bin file".into());
-                    }
-                    wii_save_data_bin_path = Some(path);
-                }
-            }
-        }
-
-        resolved = Some(ResolvedGameConfig {
-            frame_boundary: manifest
-                .frame_boundary
-                .map(GameConfigFrameBoundary::as_ticket_value),
-            gecko_codes_path,
-            sd_card_path,
-            gamecube_memory_card_path,
-            wii_nand_path,
-            wii_save_data_bin_path,
-        });
+    if let Some(path) = &config.wii_nand_path {
+        *wii_nand_path = path_string(path);
+        gamecube_memory_card_path.clear();
     }
-    Ok(resolved)
-}
-
-fn resolve_game_config(game_id: &str, revision: u16) -> Result<Option<ResolvedGameConfig>, String> {
-    resolve_game_config_from_root(&client_directory()?.join("GameConfigs"), game_id, revision)
-}
-
-fn game_config_identity_for_match(
-    game: &str,
-    custom_game_id: &str,
-    custom_game_revision: u16,
-) -> Result<(String, u16), String> {
-    match game {
-        "project-plus" => Ok(("project-plus".into(), 0)),
-        "brawl" => Ok(("ID-vBrawl Netplay Launcher".into(), 0)),
-        value if value.starts_with("dolphin:") => {
-            validate_game_config_identity(custom_game_id)?;
-            Ok((custom_game_id.into(), custom_game_revision))
-        }
-        _ => Err("The selected matchmaking game is invalid".into()),
+    if let Some(path) = &config.wii_save_data_bin_path {
+        paths.wii_save_data_bin_path = path_string(path);
+        *wii_nand_path = path_string(&game_data_nand_path(&config.game_id, config.revision)?);
+        gamecube_memory_card_path.clear();
     }
+    Ok(paths)
 }
 
 #[derive(Debug, Serialize)]
@@ -2812,88 +2721,246 @@ fn resolve_match_session_config(
     custom_game_id: String,
     custom_game_revision: u16,
 ) -> Result<MatchSessionConfig, String> {
-    let (game_id, revision) =
-        game_config_identity_for_match(&game, &custom_game_id, custom_game_revision)?;
-    let config = resolve_game_config(&game_id, revision)?;
-    Ok(match config {
-        Some(config) => MatchSessionConfig {
-            frame_boundary: config.frame_boundary.unwrap_or(DEFAULT_FRAME_BOUNDARY),
-        },
-        None => MatchSessionConfig {
-            frame_boundary: DEFAULT_FRAME_BOUNDARY,
-        },
+    let catalog = load_game_configs()?;
+    let config = catalog.for_game(&game, &custom_game_id, custom_game_revision)?;
+    if config.is_none() && !game.starts_with("dolphin:") {
+        return Err(format!("No game config is installed for \"{game}\""));
+    }
+    Ok(MatchSessionConfig {
+        frame_boundary: config
+            .and_then(|config| config.frame_boundary)
+            .unwrap_or(DEFAULT_FRAME_BOUNDARY),
     })
 }
 
+#[tauri::command]
+async fn list_game_configs() -> Result<GameConfigCatalogView, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let roots = game_config_roots()?;
+        Ok(GameConfigCatalog::load(&roots)?.view(&roots))
+    })
+    .await
+    .map_err(|error| format!("Game-config listing failed: {error}"))?
+}
+
+#[tauri::command]
+async fn read_game_config(
+    source: GameConfigSource,
+    folder: String,
+) -> Result<GameConfigDocument, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_config::read_document(&game_config_roots()?, source, &folder)
+    })
+    .await
+    .map_err(|error| format!("Game-config read failed: {error}"))?
+}
+
+#[tauri::command]
+async fn save_game_config(request: SaveGameConfigRequest) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_config::save_user_config(&game_config_roots()?, &request)
+    })
+    .await
+    .map_err(|error| format!("Game-config save failed: {error}"))?
+}
+
+#[tauri::command]
+async fn delete_game_config(folder: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_config::delete_user_config(&game_config_roots()?, &folder)
+    })
+    .await
+    .map_err(|error| format!("Game-config deletion failed: {error}"))?
+}
+
+#[tauri::command]
+async fn import_game_config(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_config::import_user_config(&game_config_roots()?, Path::new(path.trim()))
+    })
+    .await
+    .map_err(|error| format!("Game-config import failed: {error}"))?
+}
+
+#[tauri::command]
+async fn export_game_config(folder: String, destination: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut destination = PathBuf::from(destination.trim());
+        if !destination
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        {
+            destination.as_mut_os_string().push(".json");
+        }
+        game_config::export_user_config(&game_config_roots()?, &folder, &destination)
+    })
+    .await
+    .map_err(|error| format!("Game-config export failed: {error}"))?
+}
+
+#[tauri::command]
+async fn search_game_titles(query: String, page: usize) -> Result<GameTitlePage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache_path = client_directory()?
+            .join(game_titles::CACHE_DIRECTORY)
+            .join(game_titles::CACHE_FILE);
+        game_titles::search_cached(&cache_path, &query, page)
+    })
+    .await
+    .map_err(|error| format!("Game title search failed: {error}"))?
+}
+
 #[cfg(test)]
-mod game_config_tests {
+mod game_launch_tests {
     use super::*;
 
-    #[test]
-    fn generic_boundary_defaults_to_pre_si_poll() {
-        assert_eq!(DEFAULT_FRAME_BOUNDARY, 5);
-        assert_eq!(GameConfigFrameBoundary::ViBeginField.as_ticket_value(), 1);
-        assert_eq!(GameConfigFrameBoundary::ViPreSiPoll.as_ticket_value(), 5);
-    }
-
-    #[test]
-    fn built_in_games_use_stable_game_config_identities() {
-        assert_eq!(
-            game_config_identity_for_match("project-plus", "", 0).unwrap(),
-            ("project-plus".into(), 0)
-        );
-        assert_eq!(
-            game_config_identity_for_match("brawl", "", 0).unwrap(),
-            ("ID-vBrawl Netplay Launcher".into(), 0)
-        );
-        assert_eq!(
-            game_config_identity_for_match("dolphin:GALE01:2", "GALE01", 2).unwrap(),
-            ("GALE01".into(), 2)
-        );
-    }
-
     fn test_root(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "brawlback-game-config-{name}-{}",
+        let root = std::env::temp_dir().join(format!(
+            "brawlback-game-launch-{name}-{}",
             std::process::id()
-        ))
+        ));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
+    fn write_manifest(directory: &Path, manifest: serde_json::Value) {
+        fs::create_dir_all(directory).expect("create config folder");
+        fs::write(
+            directory.join("game.json"),
+            serde_json::to_vec(&manifest).expect("encode manifest"),
+        )
+        .expect("write manifest");
     }
 
     #[test]
-    fn resolves_matching_config_and_adjacent_assets() {
-        let root = test_root("valid");
-        let game = root.join("test-game");
-        let nand = game.join("nand");
-        fs::create_dir_all(&nand).expect("create test NAND");
-        fs::write(game.join("sd.raw"), b"sd").expect("write test SD");
+    fn launchers_resolve_by_key_and_discs_by_identity() {
+        let root = test_root("resolve");
+        let roots = GameConfigRoots::in_directory(&root, Some(root.join("Launcher")));
+        fs::create_dir_all(root.join("Launcher")).expect("create launcher folder");
         fs::write(
-            game.join("game.json"),
-            r#"{
-                "schema_version": 1,
-                "game_id": "TEST01",
-                "revision": 2,
-                "frame_boundary": "vi_end_field",
-                "gecko_codes": "codes.ini",
-                "sd_card": "sd.raw",
-                "save": { "type": "wii_nand", "path": "nand" }
-            }"#,
+            root.join("Launcher").join("vBrawl Netplay Launcher.dol"),
+            b"dol",
         )
-        .expect("write test manifest");
-        fs::write(
-            game.join("codes.ini"),
-            "[Gecko]\n$Test Code\n04000000 60000000\n",
-        )
-        .expect("write test Gecko codes");
+        .expect("write launcher");
+        write_manifest(
+            &roots.bundled.join("brawl"),
+            serde_json::json!({
+                "schema_version": 2,
+                "type": "brawl_mod",
+                "key": "brawl",
+                "game_id": "ID-vBrawl Netplay Launcher",
+                "revision": 0,
+                "launcher": { "bundled": "vBrawl Netplay Launcher.dol" },
+                "frame_boundary": "vi_begin_field"
+            }),
+        );
+        write_manifest(
+            &roots.bundled.join("disc"),
+            serde_json::json!({ "schema_version": 1, "game_id": "GALE01", "revision": 2 }),
+        );
+        let disc = root.join("melee.iso");
+        fs::write(&disc, b"GALE01").expect("write disc");
+        let catalog = GameConfigCatalog::load(&roots).expect("load catalog");
 
-        let config = resolve_game_config_from_root(&root, "TEST01", 2)
-            .expect("resolve config")
-            .expect("matching config");
-        assert_eq!(config.frame_boundary, Some(2));
-        assert!(config.gecko_codes_path.is_some_and(|path| path.is_file()));
-        assert!(config.sd_card_path.is_some_and(|path| path.is_file()));
-        assert!(config.wii_nand_path.is_some_and(|path| path.is_dir()));
-        assert!(config.gamecube_memory_card_path.is_none());
-        fs::remove_dir_all(root).expect("remove test config");
+        let brawl = resolve_launch_game(&catalog, "brawl", "", "", 0).expect("brawl");
+        assert!(brawl.game_path.ends_with("vBrawl Netplay Launcher.dol"));
+        assert_eq!(
+            (brawl.game_id.as_str(), brawl.revision),
+            ("ID-vBrawl Netplay Launcher", 0)
+        );
+        assert_eq!(
+            brawl.config.and_then(|config| config.frame_boundary),
+            Some(1)
+        );
+
+        let custom = resolve_launch_game(
+            &catalog,
+            "dolphin:GALE01:2:0:0:0:0",
+            &disc.to_string_lossy(),
+            "GALE01",
+            2,
+        )
+        .expect("custom disc");
+        assert_eq!(custom.game_path, disc);
+        assert!(custom.config.is_some());
+        assert!(resolve_launch_game(&catalog, "dolphin:GALE01:2", "", "GALE01", 2).is_err());
+
+        let missing = resolve_launch_game(&catalog, "project-plus", "", "", 0)
+            .err()
+            .expect("unconfigured key");
+        assert!(missing.contains("No game config is installed"), "{missing}");
+        fs::remove_dir_all(root).expect("remove fixture");
+    }
+
+    #[test]
+    fn config_paths_apply_user_sd_cards_and_base_discs() {
+        let root = test_root("paths");
+        fs::create_dir_all(&root).expect("create fixture");
+        let brawl = root.join("brawl.iso");
+        let melee = root.join("melee.iso");
+        let sd = root.join("Project+.raw");
+        fs::write(&brawl, b"RSBE01 disc").expect("write Brawl");
+        fs::write(&melee, b"GALE01 disc").expect("write Melee");
+        fs::write(&sd, b"sd").expect("write SD");
+        let config = ResolvedGameConfig {
+            key: Some("project-plus".into()),
+            name: None,
+            game_id: "ID-Project+ Netplay Launcher".into(),
+            revision: 0,
+            launcher_path: None,
+            base_disc: vec!["RSBE01".into(), "RSBP01".into()],
+            frame_boundary: None,
+            gecko_codes_path: None,
+            sd_card: Some(ResolvedSdCard::UserFile(GameConfigUserFile::ProjectPlusSd)),
+            gamecube_memory_card_path: None,
+            wii_nand_path: None,
+            wii_save_data_bin_path: None,
+            replay_folder: Some("Project+".into()),
+        };
+
+        let mut memory_card = "card.raw".to_string();
+        let mut nand = String::new();
+        let paths = config_launch_paths(
+            &config,
+            &sd.to_string_lossy(),
+            &brawl.to_string_lossy(),
+            &mut memory_card,
+            &mut nand,
+        )
+        .expect("apply config");
+        assert_eq!(paths.sd_card_path, sd.to_string_lossy());
+        assert_eq!(paths.base_disc_path, brawl.to_string_lossy());
+        assert_eq!(paths.replay_game_name, "Project+");
+        assert_eq!(
+            paths.sd_card_identity,
+            Some(
+                project_plus_sd_manifest()
+                    .unwrap()
+                    .sha256
+                    .to_ascii_lowercase()
+            )
+        );
+        assert_eq!(memory_card, "card.raw");
+
+        let wrong_disc = config_launch_paths(
+            &config,
+            &sd.to_string_lossy(),
+            &melee.to_string_lossy(),
+            &mut memory_card,
+            &mut nand,
+        )
+        .err()
+        .expect("wrong base disc");
+        assert!(wrong_disc.contains("GALE01"), "{wrong_disc}");
+        assert!(config_launch_paths(
+            &config,
+            "",
+            &brawl.to_string_lossy(),
+            &mut memory_card,
+            &mut nand
+        )
+        .is_err());
+        fs::remove_dir_all(root).expect("remove fixture");
     }
 
     #[test]
@@ -2929,10 +2996,20 @@ mod game_config_tests {
         // Game-config paths deliberately use forward slashes. Path::join must interpret those
         // portable manifest paths correctly while the resolved absolute paths remain native to
         // the host OS (backslashes on Windows, forward slashes on Unix).
-        let config = resolve_game_config_from_root(&root.join("Game Configs"), "PATH01", 7)
+        let roots = GameConfigRoots {
+            bundled: root.join("Game Configs"),
+            user: root.join("User Game Configs"),
+            launchers: None,
+        };
+        let catalog = GameConfigCatalog::load(&roots).expect("load Unicode game configs");
+        let config = catalog
+            .by_identity("PATH01", 7)
             .expect("resolve Unicode game config")
-            .expect("matching Unicode game config");
-        let resolved_sd = config.sd_card_path.expect("resolved SD path");
+            .expect("matching Unicode game config")
+            .clone();
+        let Some(ResolvedSdCard::File(resolved_sd)) = config.sd_card else {
+            panic!("resolved SD path");
+        };
         let resolved_codes = config.gecko_codes_path.expect("resolved Gecko path");
         let resolved_nand = config.wii_nand_path.expect("resolved NAND path");
         assert_eq!(resolved_sd, sd.canonicalize().expect("canonical SD path"));
@@ -3013,30 +3090,8 @@ mod game_config_tests {
         assert!(Path::new(&decoded.status_path).ends_with("session status.json"));
         assert!(Path::new(&decoded.replay_output_path).ends_with("リプレイ files"));
 
-        fs::remove_dir_all(test_root("unicode-paths")).expect("remove Unicode path fixture");
-    }
-
-    #[test]
-    fn rejects_assets_outside_the_config_directory() {
-        let root = test_root("escape");
-        let game = root.join("test-game");
-        fs::create_dir_all(&game).expect("create test config");
-        fs::write(root.join("outside.raw"), b"sd").expect("write outside asset");
-        fs::write(
-            game.join("game.json"),
-            r#"{
-                "schema_version": 1,
-                "game_id": "TEST01",
-                "revision": 0,
-                "sd_card": "../outside.raw"
-            }"#,
-        )
-        .expect("write test manifest");
-
-        let error = resolve_game_config_from_root(&root, "TEST01", 0)
-            .expect_err("parent traversal must be rejected");
-        assert!(error.contains("relative path"));
-        fs::remove_dir_all(root).expect("remove test config");
+        fs::remove_dir_all(root.parent().expect("fixture root"))
+            .expect("remove Unicode path fixture");
     }
 }
 
@@ -3190,6 +3245,8 @@ fn replay_root() -> Result<PathBuf, String> {
 fn list_replays() -> Result<Vec<ReplayEntry>, String> {
     let root = replay_root()?;
     fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    // Replays stay listable without configs; they just fall back to their raw keys and folders.
+    let catalog = load_game_configs().ok();
     let mut entries = Vec::new();
     let mut pending = vec![root.clone()];
     while let Some(directory) = pending.pop() {
@@ -3233,18 +3290,18 @@ fn list_replays() -> Result<Vec<ReplayEntry>, String> {
                 };
                 (
                     game_key.clone(),
-                    replay_game_name(&game_key),
+                    replay_game_name(catalog.as_ref(), &game_key),
                     ReplayMetadata {
                         characters: Vec::new(),
                         player_count,
                     },
                 )
             } else {
-                let game_key = match folder_game.as_str() {
-                    "Project+" => "project-plus".into(),
-                    "Brawl" => "brawl".into(),
-                    _ => folder_game.to_ascii_lowercase(),
-                };
+                let game_key = catalog
+                    .as_ref()
+                    .and_then(|catalog| catalog.by_replay_folder(&folder_game))
+                    .and_then(|config| config.key.clone())
+                    .unwrap_or_else(|| folder_game.to_ascii_lowercase());
                 (game_key, folder_game, replay_metadata(&path))
             };
             entries.push(ReplayEntry {
@@ -3383,6 +3440,7 @@ async fn refresh_dolphin_game_list(
     app: tauri::AppHandle,
     other_games_path: String,
     brawl_iso_path: String,
+    extra_game_files: Vec<String>,
 ) -> Result<Vec<DolphinGame>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let executable = bundled_dolphin_path()?;
@@ -3407,6 +3465,13 @@ async fn refresh_dolphin_game_list(
         }
         if !brawl_iso_path.is_empty() {
             command.arg("--brawlback-game-file").arg(&brawl_iso_path);
+        }
+        // A moved or deleted disc drops out of the list instead of failing the whole refresh.
+        for file in extra_game_files
+            .iter()
+            .filter(|file| Path::new(file).is_file())
+        {
+            command.arg("--brawlback-game-file").arg(file);
         }
         let mut child = command
             .spawn()
@@ -3466,7 +3531,7 @@ struct ManagedLaunchRequest {
     internal_resolution: u8,
     latency_override_enabled: bool,
     latency_override_delay: u32,
-    brawl_iso_path: String,
+    base_disc_path: String,
     project_plus_sd_path: String,
     gamecube_memory_card_path: String,
     wii_nand_path: String,
@@ -3511,7 +3576,7 @@ fn prepare_managed_launch_ticket(
         internal_resolution,
         latency_override_enabled,
         latency_override_delay,
-        brawl_iso_path,
+        base_disc_path,
         project_plus_sd_path,
         mut gamecube_memory_card_path,
         mut wii_nand_path,
@@ -3521,8 +3586,6 @@ fn prepare_managed_launch_ticket(
         custom_game_platform,
     } = request;
     let mut ticket = ManagedLaunchTicketV1::from(assignment);
-    let (config_game_id, config_revision) =
-        game_config_identity_for_match(&ticket.game, &custom_game_id, custom_game_revision)?;
     if aspect_ratio > 5 {
         return Err("The selected aspect ratio is invalid".into());
     }
@@ -3542,13 +3605,6 @@ fn prepare_managed_launch_ticket(
         return Err("The negotiated rollback window is invalid".into());
     }
 
-    let custom_game = ticket.game.starts_with("dolphin:");
-    // Built-in launchers identify a DOL rather than the selected game. Keep the matchmaking game
-    // identity in the managed ticket so every peer launches the same configuration.
-    if !custom_game {
-        ticket.game_id = config_game_id;
-        ticket.game_revision = config_revision;
-    }
     ticket.enable_deep_logging = enable_deep_logging;
     ticket.enable_netplay_replays = enable_netplay_replays;
     ticket.enable_random_inputs = enable_random_inputs;
@@ -3559,71 +3615,37 @@ fn prepare_managed_launch_ticket(
     if latency_override_enabled {
         ticket.input_delay_override = Some(latency_override_delay);
     }
-    if custom_game {
-        if custom_game_path.is_empty() || !Path::new(&custom_game_path).is_file() {
-            return Err("The selected custom game is missing from Dolphin's game list".into());
-        }
-        ticket.game_path = custom_game_path;
-        ticket.game_id = custom_game_id;
-        ticket.game_revision = custom_game_revision;
+
+    // Every peer derives the boot file and its identity from the same game key, so they launch the
+    // same configuration. Launchers keep the default Wii platform; discs report their own.
+    let launch = resolve_launch_game(
+        &load_game_configs()?,
+        &ticket.game,
+        &custom_game_path,
+        &custom_game_id,
+        custom_game_revision,
+    )?;
+    if ticket.game.starts_with("dolphin:") {
         ticket.game_platform = custom_game_platform;
-        if let Some(config) = resolve_game_config(&ticket.game_id, ticket.game_revision)? {
-            ticket.gecko_codes_path = config
-                .gecko_codes_path
-                .map(|path| path.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if let Some(path) = config.sd_card_path {
-                ticket.sd_card_path = path.to_string_lossy().into_owned();
-            }
-            if let Some(path) = config.gamecube_memory_card_path {
-                gamecube_memory_card_path = path.to_string_lossy().into_owned();
-                wii_nand_path.clear();
-            }
-            if let Some(path) = config.wii_nand_path {
-                wii_nand_path = path.to_string_lossy().into_owned();
-                gamecube_memory_card_path.clear();
-            }
-            if let Some(path) = config.wii_save_data_bin_path {
-                ticket.wii_save_data_bin_path = path.to_string_lossy().into_owned();
-                wii_nand_path = game_data_nand_path(&ticket.game_id, ticket.game_revision)?
-                    .to_string_lossy()
-                    .into_owned();
-                gamecube_memory_card_path.clear();
-            }
-        }
-    } else {
-        validate_brawl_iso(Path::new(&brawl_iso_path))?;
     }
-    if ticket.game == "brawl" {
-        let config = resolve_game_config("ID-vBrawl Netplay Launcher", 0)?
-            .ok_or_else(|| "The bundled vBrawl Netplay Launcher config is missing".to_string())?;
-        ticket.gecko_codes_path = config
-            .gecko_codes_path
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        ticket.sd_card_path = config
-            .sd_card_path
-            .ok_or_else(|| "The bundled vBrawl SD card is missing".to_string())?
-            .to_string_lossy()
-            .into_owned();
-        if let Some(path) = config.wii_nand_path {
-            wii_nand_path = path.to_string_lossy().into_owned();
-            gamecube_memory_card_path.clear();
-        }
+    ticket.game_path = launch.game_path.to_string_lossy().into_owned();
+    ticket.game_id = launch.game_id;
+    ticket.game_revision = launch.revision;
+    if let Some(config) = &launch.config {
+        let paths = config_launch_paths(
+            config,
+            &project_plus_sd_path,
+            &base_disc_path,
+            &mut gamecube_memory_card_path,
+            &mut wii_nand_path,
+        )?;
+        ticket.gecko_codes_path = paths.gecko_codes_path;
+        ticket.sd_card_path = paths.sd_card_path;
+        ticket.base_disc_path = paths.base_disc_path;
+        ticket.wii_save_data_bin_path = paths.wii_save_data_bin_path;
+        ticket.replay_game_name = paths.replay_game_name;
+        ticket.sd_card_identity = paths.sd_card_identity;
     }
-    if ticket.game == "project-plus" {
-        validate_project_plus_sd_path(Path::new(&project_plus_sd_path))?;
-    }
-    ticket.brawl_iso_path = if custom_game {
-        String::new()
-    } else {
-        brawl_iso_path
-    };
-    ticket.project_plus_sd_path = if ticket.game == "project-plus" {
-        project_plus_sd_path
-    } else {
-        String::new()
-    };
     if !gamecube_memory_card_path.is_empty() {
         validate_save_path("gamecube".into(), gamecube_memory_card_path.clone())?;
     }
@@ -3991,7 +4013,7 @@ fn launch_replay(
     video_backend: String,
     internal_resolution: u8,
     disable_project_plus_music: bool,
-    brawl_iso_path: String,
+    base_disc_path: String,
     project_plus_sd_path: String,
     custom_game_path: String,
     custom_game_id: String,
@@ -4015,38 +4037,25 @@ fn launch_replay(
     if !(1..=12).contains(&internal_resolution) {
         return Err("The selected internal resolution is invalid".into());
     }
-    let custom_game = game.starts_with("dolphin:");
-    if !custom_game {
-        validate_brawl_iso(Path::new(&brawl_iso_path))?;
-    }
-    if game == "project-plus" {
-        validate_project_plus_sd_path(Path::new(&project_plus_sd_path))?;
-    } else if game != "brawl" && !custom_game {
-        return Err("This replay is not inside a supported game folder".into());
-    }
-    if custom_game && !Path::new(&custom_game_path).is_file() {
-        return Err("The selected custom game is missing from Dolphin's game list".into());
-    }
-
-    let mut sd_card_path = String::new();
+    let launch = resolve_launch_game(
+        &load_game_configs()?,
+        &game,
+        &custom_game_path,
+        &custom_game_id,
+        custom_game_revision,
+    )?;
     let mut gamecube_memory_card_path = String::new();
     let mut wii_nand_path = String::new();
-    if custom_game {
-        if custom_game_id.is_empty() {
-            return Err("The selected custom game has no Dolphin game ID".into());
-        }
-        if let Some(config) = resolve_game_config(&custom_game_id, custom_game_revision)? {
-            if let Some(path) = config.sd_card_path {
-                sd_card_path = path.to_string_lossy().into_owned();
-            }
-            if let Some(path) = config.gamecube_memory_card_path {
-                gamecube_memory_card_path = path.to_string_lossy().into_owned();
-            }
-            if let Some(path) = config.wii_nand_path {
-                wii_nand_path = path.to_string_lossy().into_owned();
-            }
-        }
-    }
+    let paths = match &launch.config {
+        Some(config) => config_launch_paths(
+            config,
+            &project_plus_sd_path,
+            &base_disc_path,
+            &mut gamecube_memory_card_path,
+            &mut wii_nand_path,
+        )?,
+        None => ConfigLaunchPaths::default(),
+    };
 
     let root = replay_root()?
         .canonicalize()
@@ -4072,29 +4081,67 @@ fn launch_replay(
     let ticket_path = ticket_dir.join(format!("{launch_id}.json"));
     let status_path = ticket_dir.join(format!("{launch_id}.status.json"));
     let _ = fs::remove_file(&status_path);
-    let ticket = ManagedReplayLaunchTicketV1 {
-        schema_version: 1,
-        mode: if is_npr { "netplay_replay" } else { "replay" },
-        match_id: launch_id.clone(),
-        game: if is_bin {
-            replay_game_name(&game)
-        } else {
-            game
-        },
-        brawl_iso_path,
-        project_plus_sd_path,
-        sd_card_path,
-        game_path: custom_game_path,
-        replay_path: replay.to_string_lossy().into_owned(),
-        status_path: status_path.to_string_lossy().into_owned(),
-        aspect_ratio,
-        video_backend: video_backend.clone(),
-        internal_resolution,
-        disable_project_plus_music,
-        start_fullscreen,
-        gamecube_memory_card_path,
-        wii_nand_path,
-        save_replays: false,
+    let replay_path = replay.to_string_lossy().into_owned();
+    let status_path_text = status_path.to_string_lossy().into_owned();
+    let ticket = if is_bin {
+        // In-game replays play through Dolphin's built-in Brawl replay mode, which boots the base
+        // disc itself and only accepts the replay folders it knows.
+        let replay_game = launch
+            .config
+            .as_ref()
+            .and_then(|config| config.replay_folder.clone())
+            .ok_or_else(|| "This game does not support in-game replays".to_string())?;
+        let user_sd_card = launch
+            .config
+            .as_ref()
+            .is_some_and(|config| matches!(config.sd_card, Some(ResolvedSdCard::UserFile(_))));
+        ManagedReplayLaunchTicketV1 {
+            schema_version: 1,
+            mode: "replay",
+            match_id: launch_id.clone(),
+            game: replay_game,
+            brawl_iso_path: paths.base_disc_path,
+            project_plus_sd_path: if user_sd_card {
+                paths.sd_card_path
+            } else {
+                String::new()
+            },
+            sd_card_path: String::new(),
+            game_path: String::new(),
+            base_disc_path: String::new(),
+            replay_path,
+            status_path: status_path_text,
+            aspect_ratio,
+            video_backend: video_backend.clone(),
+            internal_resolution,
+            disable_project_plus_music,
+            start_fullscreen,
+            gamecube_memory_card_path: String::new(),
+            wii_nand_path: String::new(),
+            save_replays: false,
+        }
+    } else {
+        ManagedReplayLaunchTicketV1 {
+            schema_version: 1,
+            mode: "netplay_replay",
+            match_id: launch_id.clone(),
+            game,
+            brawl_iso_path: String::new(),
+            project_plus_sd_path: String::new(),
+            sd_card_path: paths.sd_card_path,
+            game_path: launch.game_path.to_string_lossy().into_owned(),
+            base_disc_path: paths.base_disc_path,
+            replay_path,
+            status_path: status_path_text,
+            aspect_ratio,
+            video_backend: video_backend.clone(),
+            internal_resolution,
+            disable_project_plus_music,
+            start_fullscreen,
+            gamecube_memory_card_path,
+            wii_nand_path,
+            save_replays: false,
+        }
     };
     validate_replay_launch_ticket(&ticket)?;
     publish_launch_ticket(&ticket_path, &ticket)?;
@@ -4196,6 +4243,13 @@ pub fn run() {
             configure_dolphin,
             refresh_dolphin_game_list,
             resolve_match_session_config,
+            list_game_configs,
+            read_game_config,
+            save_game_config,
+            delete_game_config,
+            search_game_titles,
+            import_game_config,
+            export_game_config,
             launch_dolphin,
             stop_dolphin,
             list_replays,
