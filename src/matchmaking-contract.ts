@@ -30,8 +30,9 @@ export function buildSessionProposal(input: {
 
 export function buildQueueJoinRequest(
   game: string,
+  gameHash: string,
   players: 2 | 4,
   proposal: SessionProposal,
 ) {
-  return { action: "queue_join" as const, game, mode: "unranked" as const, players, ...proposal };
+  return { action: "queue_join" as const, game, game_hash: gameHash, mode: "unranked" as const, players, ...proposal };
 }
