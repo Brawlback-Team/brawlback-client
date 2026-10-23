@@ -77,14 +77,14 @@
   --color-neutral: oklch(53% 0.04 275);
   --color-rule: oklch(28% 0.035 275);
   --color-rule-2: oklch(39% 0.045 275);
-  --color-accent: oklch(70% 0.16 275);
+  --color-accent: oklch(67% 0.16 275);
   --color-accent-soft: oklch(27% 0.09 275);
   --color-accent-ink: oklch(98% 0.012 275);
-  --color-focus: oklch(68% 0.19 275);
+  --color-focus: oklch(50% 0.2 275);
   --color-danger: oklch(72% 0.17 22);
   --color-danger-soft: oklch(23% 0.055 22);
   --color-danger-ink: oklch(96% 0.018 22);
-  --color-success: oklch(78% 0.13 158);
+  --color-success: oklch(85% 0.3 275);
   --color-overlay: oklch(7% 0.02 275 / 82%);
   --color-logo: oklch(62% 0.2 275);
 
