@@ -3466,10 +3466,14 @@ fn bundled_dolphin_path() -> Result<PathBuf, String> {
     let directory = client
         .parent()
         .ok_or_else(|| "Could not determine the client executable directory".to_string())?;
+    #[cfg(target_os = "windows")]
     let dolphin = directory.join("Dolphin").join("Dolphin.exe");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let dolphin = directory.join("Dolphin").join("Dolphin.AppImage");
+
     if !dolphin.is_file() {
         return Err(format!(
-            "Bundled Dolphin.exe is missing from {}",
+            "Bundled Dolphin is missing from {}",
             directory.join("Dolphin").display()
         ));
     }
