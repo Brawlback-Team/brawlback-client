@@ -4,7 +4,7 @@ import { defaultLobbyName, internalResolutionLabel, normalizeBrawlTag, setupFile
 import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, GameLobbySummary, VideoBackend } from "../types";
 import type { User } from "../types";
 import { countries } from "../countries";
-import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, UserAvatar } from "./shared";
+import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, UserAvatar, ThemeToggle, } from "./shared";
 
 export function CreateLobbyDialog({ defaultGame, displayName, settings, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; displayName: string; settings: ClientSettings; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
@@ -275,6 +275,7 @@ export function SettingsDialog({ user, initialSection = "netplay", settings, onC
         {section === "profile" ? <ProfileSettings user={user} onUpdate={onUpdateProfile} onOpenGravatar={onOpenGravatar} onError={setActionError} /> : section === "netplay" ? <>
           <div><h3>Netplay</h3></div>
           <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong></span><Icon name="chevron-right" className="settings-action-arrow" /></button>
+          <ThemeToggle />
           <label className="settings-toggle"><span><strong>Save replays</strong></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Disable Music (Brawl/P+)</strong></span><input type="checkbox" checked={settings.disableProjectPlusMusic} onChange={(event) => onChange({ ...settings, disableProjectPlusMusic: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Enable Deep Logging</strong></span><input type="checkbox" checked={settings.enableDeepLogging} onChange={(event) => onChange({ ...settings, enableDeepLogging: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>

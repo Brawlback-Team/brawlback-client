@@ -63,3 +63,68 @@
   --z-modal: 60;
   --z-challenge: 80;
 }
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --color-paper: oklch(98% 0.006 190);
+  --color-paper-2: oklch(95.5% 0.009 190);
+  --color-paper-3: oklch(92% 0.012 190);
+  --color-paper-4: oklch(87.5% 0.016 190);
+  --color-ink: oklch(23% 0.018 190);
+  --color-ink-2: oklch(38% 0.022 190);
+  --color-muted: oklch(49% 0.023 190);
+  --color-neutral: oklch(57% 0.022 190);
+  --color-rule: oklch(87% 0.014 190);
+  --color-rule-2: oklch(77% 0.02 185);
+  --color-accent: oklch(53% 0.14 166);
+  --color-accent-soft: oklch(92% 0.045 170);
+  --color-accent-ink: oklch(99% 0.005 170);
+  --color-focus: oklch(55% 0.16 166);
+  --color-danger: oklch(55% 0.17 22);
+  --color-danger-soft: oklch(95% 0.025 22);
+  --color-danger-ink: oklch(35% 0.12 22);
+  --color-success: oklch(48% 0.12 158);
+  --color-overlay: oklch(20% 0.012 190 / 82%);
+
+  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, sans-serif;
+  --font-body: "Geist Variable", Geist, ui-sans-serif, sans-serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.563rem;
+  --text-2xl: 1.953rem;
+  --text-display: clamp(3.5rem, 7vw, 6.5rem);
+
+  --space-3xs: 0.25rem;
+  --space-2xs: 0.5rem;
+  --space-xs: 0.75rem;
+  --space-sm: 1rem;
+  --space-md: 1.5rem;
+  --space-lg: 2rem;
+  --space-xl: 3rem;
+  --space-2xl: 4.5rem;
+
+  --rule-hair: 1px;
+  --rule-fine: 2px;
+  --radius-card: 0;
+  --radius-input: 2px;
+  --radius-soft: 4px;
+  --radius-pill: 999px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-sine: cubic-bezier(0.37, 0, 0.63, 1);
+  --dur-micro: 120ms;
+  --dur-short: 180ms;
+  --dur-hover: 200ms;
+  --dur-long: 320ms;
+
+  --shadow-overlay: 0 24px 80px oklch(5% 0.01 190 / 18%);
+  --z-dropdown: 20;
+  --z-toast: 40;
+  --z-modal: 60;
+  --z-challenge: 80;
+}

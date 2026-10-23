@@ -145,3 +145,33 @@ export function ErrorToast({ message, onDismiss }: { message: string; onDismiss:
     <button type="button" onClick={onDismiss} aria-label="Dismiss message"><Icon name="close" /></button>
   </div>;
 }
+
+export function ThemeToggle() {
+  const [theme, setTheme] = useState<"dark" | "light">(
+    () => localStorage.getItem("brawlback-theme") === "light"
+      ? "light"
+      : "dark"
+  );
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    localStorage.setItem("brawlback-theme", theme);
+  }, [theme]);
+
+  return (
+    <label className="settings-toggle">
+      <span>Light mode</span>
+      <input
+        type="checkbox"
+        checked={theme === "light"}
+        onChange={(event) =>
+          setTheme(event.target.checked ? "light" : "dark")
+        }
+      />
+      <span className="settings-toggle-track" aria-hidden="true">
+        <span />
+      </span>
+    </label>
+  );
+}

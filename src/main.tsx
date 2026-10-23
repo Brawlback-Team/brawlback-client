@@ -8,6 +8,14 @@ import { DesignGallery } from "./ui/DesignGallery";
 import "./theme/tokens.css";
 import "./styles.css";
 
+const theme =
+  localStorage.getItem("brawlback-theme") === "light"
+    ? "light"
+    : "dark";
+
+document.documentElement.dataset.theme = theme;
+document.documentElement.style.colorScheme = theme;
+
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 
 createRoot(document.getElementById("root")!).render(
