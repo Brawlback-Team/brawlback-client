@@ -4,7 +4,7 @@ import { defaultLobbyName, internalResolutionLabel, normalizeBrawlTag, setupFile
 import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, GameLobbySummary, VideoBackend } from "../types";
 import type { User } from "../types";
 import { countries } from "../countries";
-import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, UserAvatar } from "./shared";
+import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, UserAvatar, ThemeToggle, } from "./shared";
 
 export function CreateLobbyDialog({ defaultGame, displayName, settings, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; displayName: string; settings: ClientSettings; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
@@ -388,6 +388,7 @@ function ProfileSettings({ user, onUpdate, onOpenGravatar, onError }: { user: Us
       <label>Country<div className="native-selector"><select value={countryCode} onChange={(event) => { setCountryCode(event.target.value); setSaved(false); }}><option value="">Not set</option>{countries.map((country) => <option value={country.code} key={country.code}>{country.name}</option>)}</select><Icon name="chevron-down" /></div></label>
     </div>
     <div className="settings-profile-save"><button className="primary" disabled={saving || !displayName.trim() || (displayName.trim() === user.display_name && countryCode === (user.country_code ?? ""))} onClick={() => void save()}>{saving ? <>Saving<AnimatedDots /></> : saved ? "Saved" : "Save profile"}</button></div>
+    <div className="settings-profile-theme"><ThemeToggle /></div>
   </>;
 }
 
