@@ -65,7 +65,7 @@
   --z-challenge: 80;
 }
 :root[data-theme="blurple"] {
-  color-scheme: blurple;
+  color-scheme: dark;
 
   --color-paper: oklch(13% 0.025 275);
   --color-paper-2: oklch(16% 0.03 275);
@@ -191,6 +191,72 @@
   --dur-long: 320ms;
 
   --shadow-overlay: 0 24px 80px oklch(5% 0.01 190 / 18%);
+  --z-dropdown: 20;
+  --z-toast: 40;
+  --z-modal: 60;
+  --z-challenge: 80;
+}
+:root[data-theme="highContrast"] {
+  color-scheme: dark;
+
+  --color-paper: oklch(0% 0 0);
+  --color-paper-2: oklch(10% 0 0);
+  --color-paper-3: oklch(17% 0 0);
+  --color-paper-4: oklch(25% 0 0);
+  --color-ink: oklch(100% 0 0);
+  --color-ink-2: oklch(92% 0 0);
+  --color-muted: oklch(82% 0 0);
+  --color-neutral: oklch(72% 0 0);
+  --color-rule: oklch(48% 0 0);
+  --color-rule-2: oklch(68% 0 0);
+  --color-accent: oklch(92% 0.19 105);
+  --color-accent-soft: oklch(28% 0.075 105);
+  --color-accent-ink: oklch(10% 0.025 105);
+  --color-focus: oklch(96% 0.2 105);
+  --color-danger: oklch(76% 0.21 25);
+  --color-danger-soft: oklch(25% 0.09 25);
+  --color-danger-ink: oklch(100% 0 0);
+  --color-success: oklch(84% 0.18 150);
+  --color-overlay: oklch(0% 0 0 / 94%);
+  --color-logo: oklch(92% 0.19 105);
+
+  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, sans-serif;
+  --font-body: "Geist Variable", Geist, ui-sans-serif, sans-serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.563rem;
+  --text-2xl: 1.953rem;
+  --text-display: clamp(3.5rem, 7vw, 6.5rem);
+
+  --space-3xs: 0.25rem;
+  --space-2xs: 0.5rem;
+  --space-xs: 0.75rem;
+  --space-sm: 1rem;
+  --space-md: 1.5rem;
+  --space-lg: 2rem;
+  --space-xl: 3rem;
+  --space-2xl: 4.5rem;
+
+  --rule-hair: 1px;
+  --rule-fine: 2px;
+  --radius-card: 0;
+  --radius-input: 2px;
+  --radius-soft: 4px;
+  --radius-pill: 999px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-sine: cubic-bezier(0.37, 0, 0.63, 1);
+  --dur-micro: 120ms;
+  --dur-short: 180ms;
+  --dur-hover: 200ms;
+  --dur-long: 320ms;
+
+  --shadow-overlay: 0 24px 80px oklch(0% 0 0 / 90%);
   --z-dropdown: 20;
   --z-toast: 40;
   --z-modal: 60;

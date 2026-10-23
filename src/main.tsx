@@ -11,7 +11,7 @@ import "./styles.css";
 const savedTheme = localStorage.getItem("brawlback-theme");
 
 const theme =
-  savedTheme === "blurple" || savedTheme === "light"
+  savedTheme === "blurple" || savedTheme === "light" || savedTheme === "highContrast"
     ? savedTheme
     : "dark";
 
