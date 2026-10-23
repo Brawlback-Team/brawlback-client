@@ -1,6 +1,6 @@
 import { useState } from "react";
-import brawlbackLogo from "../assets/brawlback-logomark.svg";
-import brawlbackFullLogo from "../assets/brawlback-full-logo.svg";
+import BrawlbackLogo from "../assets/brawlback-logomark.svg?react";
+import BrawlbackFullLogo from "../assets/brawlback-full-logo.svg?react";
 import type { AuthMode } from "../app-model";
 import { AnimatedDots } from "./shared";
 
@@ -10,7 +10,7 @@ export function LoadingView() {
 
 export function LoginTransition({ fading }: { fading: boolean }) {
   return <div className={`login-transition${fading ? " fading" : ""}`} role="status" aria-label="Loading" aria-live="polite">
-    <div className="login-transition-logo"><img src={brawlbackLogo} alt="" /></div>
+    <div className="login-transition-logo"><BrawlbackLogo aria-hidden="true" /></div>
   </div>;
 }
 
@@ -37,7 +37,7 @@ export function AuthView({ mode, error, onModeChange, onSubmit, children }: Auth
 
   return <main className="auth-shell">
     <section className="brand-panel">
-      <h1 className="brand-full-logo"><img src={brawlbackFullLogo} alt="Brawlback" /></h1>
+      <h1 className="brand-full-logo"><BrawlbackFullLogo role="img" aria-label="Brawlback" /></h1>
       <p className="brand-deck">Rollback play for Wii and GameCube.</p>
     </section>
     <section className="auth-panel">

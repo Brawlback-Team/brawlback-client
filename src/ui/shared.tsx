@@ -147,31 +147,34 @@ export function ErrorToast({ message, onDismiss }: { message: string; onDismiss:
 }
 
 export function ThemeToggle() {
-  const [theme, setTheme] = useState<"dark" | "light">(
-    () => localStorage.getItem("brawlback-theme") === "light"
-      ? "light"
-      : "dark"
-  );
+  const [theme, setTheme] = useState<"dark" | "green" | "light">(() => {
+    const savedTheme = localStorage.getItem("brawlback-theme");
+    return savedTheme === "green" || savedTheme === "light"
+      ? savedTheme
+      : "dark";
+  });
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
+    document.documentElement.style.colorScheme =
+      theme === "light" ? "light" : "dark";
     localStorage.setItem("brawlback-theme", theme);
   }, [theme]);
 
   return (
-    <label className="settings-toggle">
-      <span>Light mode</span>
-      <input
-        type="checkbox"
-        checked={theme === "light"}
+    <label className="settings-theme-select">
+      <span>Theme</span>
+      <select
+        value={theme}
         onChange={(event) =>
-          setTheme(event.target.checked ? "light" : "dark")
+          setTheme(event.target.value as "dark" | "green" | "light")
         }
-      />
-      <span className="settings-toggle-track" aria-hidden="true">
-        <span />
-      </span>
+        aria-label="Choose color theme"
+      >
+        <option value="dark">Dark</option>
+        <option value="green">Green</option>
+        <option value="light">Light</option>
+      </select>
     </label>
   );
 }

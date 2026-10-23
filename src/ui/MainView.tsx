@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import brawlbackFullLogo from "../assets/brawlback-full-logo.svg";
+import BrawlbackFullLogo from "../assets/brawlback-full-logo.svg?react";
 import {
   gameName,
   type ActiveView,
@@ -111,7 +111,7 @@ function Sidebar(props: MainViewProps) {
 
   return <aside className="sidebar">
     <div className="compact-brand">
-      <img className="compact-brand-logo" src={brawlbackFullLogo} alt="Brawlback" />
+      <BrawlbackFullLogo className="compact-brand-logo" role="img" aria-label="Brawlback" />
     </div>
     <nav className="main-nav" aria-label="Main views">
       <button className={props.activeView === "lobby" ? "active" : ""} onClick={() => props.onActiveViewChange("lobby")}><Icon name="gamepad" />Play</button>

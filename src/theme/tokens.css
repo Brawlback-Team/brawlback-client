@@ -20,6 +20,7 @@
   --color-danger-ink: oklch(96% 0.018 22);
   --color-success: oklch(78% 0.13 158);
   --color-overlay: oklch(7% 0.012 190 / 82%);
+  --color-logo: oklch(85% 0.1542 166);
 
   --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, sans-serif;
   --font-body: "Geist Variable", Geist, ui-sans-serif, sans-serif;
@@ -63,8 +64,8 @@
   --z-modal: 60;
   --z-challenge: 80;
 }
-:root[data-theme="light"] {
-  color-scheme: light;
+:root[data-theme="green"] {
+  color-scheme: green;
 
   --color-paper: oklch(98% 0.006 190);
   --color-paper-2: oklch(95.5% 0.009 190);
@@ -85,6 +86,73 @@
   --color-danger-ink: oklch(35% 0.12 22);
   --color-success: oklch(48% 0.12 158);
   --color-overlay: oklch(20% 0.012 190 / 82%);
+  --color-logo: oklch(55% 0.1542 166);
+
+  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, sans-serif;
+  --font-body: "Geist Variable", Geist, ui-sans-serif, sans-serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.563rem;
+  --text-2xl: 1.953rem;
+  --text-display: clamp(3.5rem, 7vw, 6.5rem);
+
+  --space-3xs: 0.25rem;
+  --space-2xs: 0.5rem;
+  --space-xs: 0.75rem;
+  --space-sm: 1rem;
+  --space-md: 1.5rem;
+  --space-lg: 2rem;
+  --space-xl: 3rem;
+  --space-2xl: 4.5rem;
+
+  --rule-hair: 1px;
+  --rule-fine: 2px;
+  --radius-card: 0;
+  --radius-input: 2px;
+  --radius-soft: 4px;
+  --radius-pill: 999px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-sine: cubic-bezier(0.37, 0, 0.63, 1);
+  --dur-micro: 120ms;
+  --dur-short: 180ms;
+  --dur-hover: 200ms;
+  --dur-long: 320ms;
+
+  --shadow-overlay: 0 24px 80px oklch(5% 0.01 190 / 18%);
+  --z-dropdown: 20;
+  --z-toast: 40;
+  --z-modal: 60;
+  --z-challenge: 80;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --color-paper:   oklch(97% 0.004 90);
+  --color-paper-2: oklch(95% 0.005 90);
+  --color-paper-3: oklch(92% 0.006 90);
+  --color-paper-4: oklch(88% 0.008 90);
+  --color-ink: oklch(17.5% 0.004 145);
+  --color-ink-2: oklch(26.5% 0.009 145);
+  --color-muted: oklch(42.5% 0.012 110);
+  --color-neutral: oklch(50.5% 0.013 110);
+  --color-rule: oklch(86.5% 0.010 102);
+  --color-rule-2: oklch(77.5% 0.015 110);
+  --color-accent: oklch(53.5% 0.135 151);
+  --color-accent-soft: oklch(93.5% 0.030 153);
+  --color-accent-ink: oklch(100% 0 0);
+  --color-focus: oklch(48.5% 0.135 151);
+  --color-danger: oklch(53.5% 0.195 28);
+  --color-danger-soft: oklch(93.5% 0.035 25);
+  --color-danger-ink: oklch(37.5% 0.125 25);
+  --color-success: oklch(50.5% 0.125 151);
+  --color-overlay: oklch(17.5% 0.004 145 / 62%);
+  --color-logo: oklch(55% 0.1542 166);
 
   --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, sans-serif;
   --font-body: "Geist Variable", Geist, ui-sans-serif, sans-serif;
