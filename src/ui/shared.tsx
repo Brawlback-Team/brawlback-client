@@ -165,3 +165,37 @@ export function ErrorToast({ message, onDismiss }: { message: string; onDismiss:
     <button type="button" onClick={onDismiss} aria-label="Dismiss message"><Icon name="close" /></button>
   </div>;
 }
+
+export function ThemeToggle() {
+  const [theme, setTheme] = useState<"dark" | "blurple" | "light" | "highContrast">(() => {
+    const savedTheme = localStorage.getItem("brawlback-theme");
+    return savedTheme === "blurple" || savedTheme === "light" || savedTheme === "highContrast"
+      ? savedTheme
+      : "dark";
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme =
+      theme === "light" ? "light" : "dark";
+    localStorage.setItem("brawlback-theme", theme);
+  }, [theme]);
+
+  return (
+    <label className="settings-theme-select">
+      <span>Theme</span>
+      <select
+        value={theme}
+        onChange={(event) =>
+          setTheme(event.target.value as "dark" | "blurple" | "light" | "highContrast")
+        }
+        aria-label="Choose color theme"
+      >
+        <option value="dark">Dark</option>
+        <option value="blurple">Blurple</option>
+        <option value="light">Light</option>
+        <option value="highContrast">High Contrast</option>
+      </select>
+    </label>
+  );
+}

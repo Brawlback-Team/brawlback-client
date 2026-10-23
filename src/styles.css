@@ -368,13 +368,15 @@ select:focus,
   display: block;
   flex: none;
   background: transparent;
+  color: var(--color-logo)
 }
 
-.brand-logo img {
+.brand-logo svg {
   width: 100%;
   height: 100%;
   display: block;
   object-fit: contain;
+  color: var(--color-logo)
 }
 
 .brand-logo-large {
@@ -389,10 +391,11 @@ select:focus,
   margin: 0;
 }
 
-.brand-full-logo img {
+.brand-full-logo svg {
   width: 100%;
   height: auto;
   display: block;
+  color: var(--color-logo);
 }
 
 .brand-logo-small,
@@ -428,11 +431,12 @@ select:focus,
     login-logo-hover 1.2s var(--ease-sine) -300ms infinite;
 }
 
-.login-transition-logo img {
+.login-transition-logo svg {
   width: 100%;
   height: 100%;
   display: block;
   object-fit: contain;
+  color: var(--color-logo)
 }
 
 @keyframes login-logo-hover {
@@ -580,12 +584,13 @@ select:focus,
 }
 
 .compact-brand-logo,
-.compact-brand img {
+.compact-brand svg {
   display: block;
   width: 100%;
   max-width: 192px;
   height: auto;
   margin-inline: auto;
+  color: var(--color-logo)
 }
 
 .main-nav {
