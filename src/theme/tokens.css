@@ -64,29 +64,29 @@
   --z-modal: 60;
   --z-challenge: 80;
 }
-:root[data-theme="green"] {
-  color-scheme: green;
+:root[data-theme="blurple"] {
+  color-scheme: blurple;
 
-  --color-paper: oklch(98% 0.006 190);
-  --color-paper-2: oklch(95.5% 0.009 190);
-  --color-paper-3: oklch(92% 0.012 190);
-  --color-paper-4: oklch(87.5% 0.016 190);
-  --color-ink: oklch(23% 0.018 190);
-  --color-ink-2: oklch(38% 0.022 190);
-  --color-muted: oklch(49% 0.023 190);
-  --color-neutral: oklch(57% 0.022 190);
-  --color-rule: oklch(87% 0.014 190);
-  --color-rule-2: oklch(77% 0.02 185);
-  --color-accent: oklch(53% 0.14 166);
-  --color-accent-soft: oklch(92% 0.045 170);
-  --color-accent-ink: oklch(99% 0.005 170);
-  --color-focus: oklch(55% 0.16 166);
-  --color-danger: oklch(55% 0.17 22);
-  --color-danger-soft: oklch(95% 0.025 22);
-  --color-danger-ink: oklch(35% 0.12 22);
-  --color-success: oklch(48% 0.12 158);
-  --color-overlay: oklch(20% 0.012 190 / 82%);
-  --color-logo: oklch(55% 0.1542 166);
+  --color-paper: oklch(13% 0.025 275);
+  --color-paper-2: oklch(16% 0.03 275);
+  --color-paper-3: oklch(20% 0.035 275);
+  --color-paper-4: oklch(24% 0.04 275);
+  --color-ink: oklch(96% 0.012 275);
+  --color-ink-2: oklch(82% 0.025 275);
+  --color-muted: oklch(68% 0.035 275);
+  --color-neutral: oklch(53% 0.04 275);
+  --color-rule: oklch(28% 0.035 275);
+  --color-rule-2: oklch(39% 0.045 275);
+  --color-accent: oklch(52% 0.2 275);
+  --color-accent-soft: oklch(27% 0.09 275);
+  --color-accent-ink: oklch(98% 0.012 275);
+  --color-focus: oklch(68% 0.19 275);
+  --color-danger: oklch(72% 0.17 22);
+  --color-danger-soft: oklch(23% 0.055 22);
+  --color-danger-ink: oklch(96% 0.018 22);
+  --color-success: oklch(78% 0.13 158);
+  --color-overlay: oklch(7% 0.02 275 / 82%);
+  --color-logo: oklch(52% 0.2 275);
 
   --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, sans-serif;
   --font-body: "Geist Variable", Geist, ui-sans-serif, sans-serif;

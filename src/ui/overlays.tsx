@@ -275,7 +275,6 @@ export function SettingsDialog({ user, initialSection = "netplay", settings, onC
         {section === "profile" ? <ProfileSettings user={user} onUpdate={onUpdateProfile} onOpenGravatar={onOpenGravatar} onError={setActionError} /> : section === "netplay" ? <>
           <div><h3>Netplay</h3></div>
           <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}><Icon name="settings" className="settings-action-icon" /><span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong></span><Icon name="chevron-right" className="settings-action-arrow" /></button>
-          <ThemeToggle />
           <label className="settings-toggle"><span><strong>Save replays</strong></span><input type="checkbox" checked={settings.saveReplays} onChange={(event) => onChange({ ...settings, saveReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Disable Music (Brawl/P+)</strong></span><input type="checkbox" checked={settings.disableProjectPlusMusic} onChange={(event) => onChange({ ...settings, disableProjectPlusMusic: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Enable Deep Logging</strong></span><input type="checkbox" checked={settings.enableDeepLogging} onChange={(event) => onChange({ ...settings, enableDeepLogging: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
@@ -389,6 +388,7 @@ function ProfileSettings({ user, onUpdate, onOpenGravatar, onError }: { user: Us
       <label>Country<div className="native-selector"><select value={countryCode} onChange={(event) => { setCountryCode(event.target.value); setSaved(false); }}><option value="">Not set</option>{countries.map((country) => <option value={country.code} key={country.code}>{country.name}</option>)}</select><Icon name="chevron-down" /></div></label>
     </div>
     <div className="settings-profile-save"><button className="primary" disabled={saving || !displayName.trim() || (displayName.trim() === user.display_name && countryCode === (user.country_code ?? ""))} onClick={() => void save()}>{saving ? <>Saving<AnimatedDots /></> : saved ? "Saved" : "Save profile"}</button></div>
+    <div className="settings-profile-theme"><ThemeToggle /></div>
   </>;
 }
 
