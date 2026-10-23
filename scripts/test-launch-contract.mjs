@@ -92,10 +92,11 @@ const proposal = matchmaking.buildSessionProposal({
   controllerType: "gamecube",
   controllerTag: { controller_tag: "P1", controller_profile: "001122" },
 });
-assert.deepEqual(matchmaking.buildQueueJoinRequest("project-plus", "ab".repeat(32), 2, proposal), {
+assert.deepEqual(matchmaking.buildQueueJoinRequest("project-plus", { gameHash: "ab".repeat(32), acceptedGameHashes: ["cd".repeat(32)] }, 2, proposal), {
   action: "queue_join",
   game: "project-plus",
   game_hash: "ab".repeat(32),
+  accepted_game_hashes: ["cd".repeat(32)],
   mode: "unranked",
   players: 2,
   input_delay_mode: "safe",
@@ -201,5 +202,23 @@ assert.match(missingDisc.reason, /RSBE01/);
 assert.match(appModel.gameAvailability(definitions[0], ready, gameList).reason, /invalid game config: mod\.dol/);
 assert.equal(appModel.gameAvailability(undefined, ready, gameList).available, false);
 assert.deepEqual(appModel.controllerTagSessionFields(ready, false), { controller_tag: "", controller_profile: "" });
+
+// Known-good discs: pasted MD5s are split, lowercased, deduplicated, and capped like the server.
+const hashA = "d18726e6dfdc8bdbdad540b561051087";
+const hashB = "52ce7160ced2505ad5e397477d0ea4fe";
+assert.equal(appModel.isDiscHash(hashA), true);
+assert.equal(appModel.isDiscHash(hashA.toUpperCase()), false);
+assert.equal(appModel.isDiscHash("ab".repeat(32)), false);
+assert.deepEqual(appModel.addKnownGoodHashes([hashA], ` ${hashB.toUpperCase()},
+${hashA} `), [hashA, hashB]);
+assert.throws(() => appModel.addKnownGoodHashes([], "NOT-a-hash"), /NOT-a-hash is not a disc hash/);
+const fullList = Array.from({ length: appModel.MAX_KNOWN_GOOD_HASHES }, (_, index) => index.toString(16).padStart(32, "0"));
+assert.throws(() => appModel.addKnownGoodHashes(fullList, hashA), /at most 32/);
+
+// A config's known-good discs describe a launcher's base disc or a game config's own disc.
+assert.equal(appModel.configDiscPath(catalog.configs[0].manifest, gameList, ""), appModel.resolveBaseDisc(brawlDiscs, gameList, ""));
+assert.equal(appModel.configDiscPath(catalog.configs[1].manifest, gameList, ""), undefined);
+assert.equal(appModel.configDiscPath(catalog.configs[2].manifest, gameList, ""), "D:/Games/Melee.iso");
+assert.equal(appModel.configDiscPath(catalog.configs[2].manifest, [], ""), undefined);
 
 console.log("Launch contract tests passed.");

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  addKnownGoodHashes,
   BRAWL_DISC_IDS,
+  BRAWL_KNOWN_GOOD_HASHES,
   gameConfigTypeLabels,
   gameIdFromQuery,
+  isBrawlDiscId,
   launcherGameId,
   resolveBaseDisc,
   setupFileName,
@@ -29,11 +32,14 @@ export interface GameConfigCallbacks {
   save: (request: SaveGameConfigRequest) => Promise<string>;
   remove: (folder: string) => Promise<void>;
   selectFile: (kind: GameConfigFileKind) => Promise<string | null>;
-  searchTitles: (query: string, page: number) => Promise<GameTitlePage>;
+  /** Titles whose IDs are in `preferred` come first. */
+  searchTitles: (query: string, page: number, preferred: ReadonlyArray<string>) => Promise<GameTitlePage>;
   importConfig: (path: string) => Promise<string>;
   /** Resolves to where the config was written, or null when the player cancels. */
-  exportConfig: (folder: string, suggestedName: string) => Promise<string | null>;
+  exportConfig: (folder: string, suggestedName: string, withFiles: boolean) => Promise<string | null>;
   selectImport: () => Promise<string | null>;
+  /** The MD5 of the disc a saved user config boots or chain-loads on this computer. */
+  hashConfig: (folder: string) => Promise<string>;
   subscribeDragDrop: (handlers: FileDragHandlers) => Promise<() => void>;
 }
 
@@ -77,6 +83,7 @@ interface Draft {
   controllerTags: boolean;
   replayFolder: string;
   geckoCodes: string;
+  knownGoodHashes: string[];
 }
 
 const frameBoundaries: ReadonlyArray<readonly [FrameBoundaryName | "", string]> = [
@@ -125,13 +132,14 @@ function emptyDraft(): Draft {
     controllerTags: false,
     replayFolder: "",
     geckoCodes: "",
+    knownGoodHashes: [],
   };
 }
 
 function draftFromDocument(document: GameConfigDocument): Draft {
   const { manifest } = document;
   const launcher = manifest.launcher;
-  return {
+  const draft: Draft = {
     folder: document.folder,
     readOnly: document.source === "bundled",
     category: document.category,
@@ -144,7 +152,8 @@ function draftFromDocument(document: GameConfigDocument): Draft {
     launcherFile: launcher && "path" in launcher ? { existing: launcher.path } : {},
     key: manifest.key ?? "",
     baseDiscMode: baseDiscMode(manifest.base_disc ?? []),
-    baseDiscIds: manifest.base_disc ?? [],
+    // Only Other discs lists its discs; the other modes start it empty.
+    baseDiscIds: baseDiscMode(manifest.base_disc ?? []) === "custom" ? manifest.base_disc ?? [] : [],
     frameBoundary: manifest.frame_boundary ?? "",
     sdKind: manifest.sd_card === undefined ? "none" : typeof manifest.sd_card === "string" ? "file" : "project_plus_sd",
     sdFile: typeof manifest.sd_card === "string" ? { existing: manifest.sd_card } : {},
@@ -153,7 +162,11 @@ function draftFromDocument(document: GameConfigDocument): Draft {
     controllerTags: Boolean(manifest.controller_tags),
     replayFolder: manifest.replay_folder ?? "",
     geckoCodes: document.geckoCodes,
+    knownGoodHashes: manifest.known_good_hashes ?? [],
   };
+  // The draft holds only the hashes the player added; saving adds Brawl's back.
+  if (usesBrawlHashes(draft)) draft.knownGoodHashes = draft.knownGoodHashes.filter((hash) => !BRAWL_KNOWN_GOOD_HASHES.includes(hash));
+  return draft;
 }
 
 function slotPath(slot: FileSlot): string | undefined {
@@ -186,6 +199,22 @@ function effectiveBoot(draft: Draft): BootKind {
   return draft.category === "game" ? "disc" : draft.boot;
 }
 
+/** The discs a draft's known-good hashes describe: the disc it boots, or the base discs its launcher loads. */
+function draftDiscIds(draft: Draft): string[] {
+  if (effectiveBoot(draft) === "disc") return draft.gameId ? [draft.gameId] : [];
+  return draft.baseDiscMode === "brawl" ? [...BRAWL_DISC_IDS] : draft.baseDiscMode === "custom" ? draft.baseDiscIds : [];
+}
+
+/** Brawl's known-good ISOs are NTSC (RSBE01) discs, so a Brawl mod lists them when it uses RSBE01. */
+function usesBrawlHashes(draft: Draft): boolean {
+  return draft.category === "brawl_mod" && draftDiscIds(draft).includes("RSBE01");
+}
+
+/** Other regions' discs have their own hashes, which the player adds. */
+function addsOwnHashes(draft: Draft): boolean {
+  return draftDiscIds(draft).some((id) => id !== "RSBE01");
+}
+
 function launcherIdentity(draft: Draft): { gameId: string; revision: number } {
   if (effectiveBoot(draft) === "disc") return { gameId: draft.gameId.trim(), revision: draft.revision };
   const fileName = draft.boot === "bundled" ? draft.bundledLauncher : slotName(draft.launcherFile);
@@ -199,9 +228,14 @@ function requestFromDraft(draft: Draft): SaveGameConfigRequest {
   const { gameId, revision } = launcherIdentity(draft);
   if (!draft.name.trim()) throw new Error("Give the game a name");
   if (!gameId) throw new Error(boot === "disc" ? "Choose the game this config applies to" : "Choose a launcher");
+  if (boot === "disc" && brawlMod !== isBrawlDiscId(gameId)) {
+    throw new Error(brawlMod ? `${gameId} is not a Brawl disc; set it up as a Game` : `${gameId} is a Brawl disc; set it up as a Brawl mod`);
+  }
   if (boot !== "disc" && draft.baseDiscMode === "custom" && draft.baseDiscIds.length === 0) {
     throw new Error("Add at least one base disc, or set Base disc to None");
   }
+  const otherDisc = boot !== "disc" && draft.baseDiscMode === "custom" ? draft.baseDiscIds.find((id) => !isBrawlDiscId(id)) : undefined;
+  if (otherDisc) throw new Error(`${otherDisc} is not a Brawl disc; remove it from the base discs`);
   const launcher = boot === "disc"
     ? null
     : boot === "bundled"
@@ -229,6 +263,11 @@ function requestFromDraft(draft: Draft): SaveGameConfigRequest {
     save: draft.saveKind === "none" ? null : { type: draft.saveKind, file: slotInput(draft.saveFile) },
     controllerTags: brawlMod && draft.controllerTags,
     replayFolder: brawlMod ? draft.replayFolder.trim() || null : null,
+    // Known-good hashes describe discs, so a launcher without a base disc has none.
+    knownGoodHashes: [...new Set([
+      ...(usesBrawlHashes(draft) ? BRAWL_KNOWN_GOOD_HASHES : []),
+      ...(addsOwnHashes(draft) ? draft.knownGoodHashes : []),
+    ])],
   };
 }
 
@@ -338,7 +377,7 @@ export function GameConfigSettings({ catalog, dolphinGames, callbacks, settings,
     }
   }
 
-  if (draft) return <GameConfigEditor initial={draft} catalog={catalog} dolphinGames={dolphinGames} callbacks={callbacks} onClose={() => setDraft(null)} />;
+  if (draft) return <GameConfigEditor initial={draft} catalog={catalog} dolphinGames={dolphinGames} settings={settings} callbacks={callbacks} onClose={() => setDraft(null)} />;
   if (setupQueue.length > 0) {
     return <ImportSetup
       key={setupQueue[0].folder}
@@ -375,7 +414,7 @@ export function GameConfigSettings({ catalog, dolphinGames, callbacks, settings,
       <Icon name="files" className="game-config-dropzone-icon" />
       <span>
         <strong aria-live="polite">{importing ? <>Importing<AnimatedDots /></> : dragging ? "Release to import" : "Drop a game config here"}</strong>
-        <small>An exported .json, a config folder, or its game.json. Shared configs import into your configs.</small>
+        <small>An exported .json or .zip, a config folder, or its game.json. Shared configs import into your configs.</small>
       </span>
       <button type="button" className="text-button" disabled={importing} onClick={() => void browseImport()}>Browse</button>
     </div>
@@ -394,14 +433,19 @@ export function GameConfigSettings({ catalog, dolphinGames, callbacks, settings,
   </>;
 }
 
-function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }: { initial: Draft; catalog: GameConfigCatalog; dolphinGames: ReadonlyArray<DolphinGame>; callbacks: GameConfigCallbacks; onClose: () => void }) {
+function GameConfigEditor({ initial, catalog, dolphinGames, settings, callbacks, onClose }: { initial: Draft; catalog: GameConfigCatalog; dolphinGames: ReadonlyArray<DolphinGame>; settings: SetupPaths; callbacks: GameConfigCallbacks; onClose: () => void }) {
   const [draft, setDraft] = useState(initial);
   const [advancedOpen, setAdvancedOpen] = useState(Boolean(initial.key || initial.replayFolder));
-  const [busy, setBusy] = useState<"saving" | "deleting" | "exporting" | GameConfigFileKind | null>(null);
+  const [busy, setBusy] = useState<"saving" | "deleting" | "exporting" | "hashing" | GameConfigFileKind | null>(null);
   const [notice, setNotice] = useState("");
+  const [hashInput, setHashInput] = useState("");
   // Export writes the saved config, so it waits until edits are saved.
   const unsaved = JSON.stringify(draft) !== JSON.stringify(initial);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Only a Brawl mod's own launcher, SD card image, and save travel with it; a Dolphin launcher and
+  // the Project+ SD card are every player's own.
+  const hasOwnFiles = initial.category === "brawl_mod" && (initial.boot === "file" || initial.sdKind === "file" || initial.saveKind !== "none");
+  const [exportWithFiles, setExportWithFiles] = useState(false);
   const [error, setError] = useState("");
   const update = (changes: Partial<Draft>) => setDraft((current) => ({ ...current, ...changes }));
   const disabled = draft.readOnly || busy !== null;
@@ -413,7 +457,34 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
     .filter((game) => game.gameId === gameId)
     .map((game) => game.revision))].sort((left, right) => left - right);
   const inGameList = (gameId: string) => dolphinGames.some((game) => game.gameId === gameId);
+  // The player's own games lead every title search.
+  const ownedIds = [...new Set(dolphinGames.map((game) => game.gameId))];
+  const searchOwnedFirst = (query: string, page: number) => callbacks.searchTitles(query, page, ownedIds);
   const [baseDiscTitles, setBaseDiscTitles] = useState<Record<string, string>>({});
+  // Dolphin can only hash the player's own disc: the one the saved config uses on this computer.
+  const ownsDisc = boot === "disc"
+    ? dolphinGames.some((game) => game.gameId === draft.gameId && game.revision === draft.revision)
+    : Boolean(resolveBaseDisc(draftDiscIds(draft), dolphinGames, settings.brawlIsoPath));
+  const discsChanged = JSON.stringify(draftDiscIds(draft)) !== JSON.stringify(draftDiscIds(initial)) || draft.revision !== initial.revision;
+  const hashBlocked = !ownsDisc
+    ? boot === "disc" ? `${draft.gameId || "This game"} revision ${draft.revision} isn't in your Dolphin game list` : "None of the base discs are in your Dolphin game list"
+    : !draft.folder || discsChanged
+      ? "Save the config, then add your disc"
+      : undefined;
+
+  // A Brawl mod's disc is Brawl: GameTDB's regions, plus modded ISOs in the player's game list.
+  async function searchBrawlTitles(query: string): Promise<GameTitlePage> {
+    const listed = (await callbacks.searchTitles("RSB", 0, ownedIds)).entries.filter((entry) => isBrawlDiscId(entry.id));
+    const titles = new Map(listed.map((entry) => [entry.id, entry]));
+    for (const game of dolphinGames) {
+      if (isBrawlDiscId(game.gameId) && !titles.has(game.gameId)) titles.set(game.gameId, { id: game.gameId, title: game.name });
+    }
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const entries = [...titles.values()]
+      .filter((entry) => terms.every((term) => `${entry.id} ${entry.title}`.toLowerCase().includes(term)))
+      .sort((left, right) => Number(inGameList(right.id)) - Number(inGameList(left.id)));
+    return { entries, total: entries.length, page: 0, pageCount: 1 };
+  }
 
   function chooseDiscGame(title: GameTitle) {
     const revisions = gameListRevisions(title.id);
@@ -434,6 +505,35 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
       if (selected) apply(selected);
     } catch (reason) {
       setError(String(reason));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function addPastedHashes() {
+    setError("");
+    try {
+      update({ knownGoodHashes: addKnownGoodHashes(draft.knownGoodHashes, hashInput) });
+      setHashInput("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+
+  async function addOwnHash() {
+    if (!draft.folder) return;
+    setError("");
+    setNotice("");
+    setBusy("hashing");
+    try {
+      const hash = await callbacks.hashConfig(draft.folder);
+      if (draft.knownGoodHashes.includes(hash)) {
+        setNotice("Your hash is already listed");
+      } else {
+        update({ knownGoodHashes: addKnownGoodHashes(draft.knownGoodHashes, hash) });
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(null);
     }
@@ -464,7 +564,7 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
     setNotice("");
     setBusy("exporting");
     try {
-      const destination = await callbacks.exportConfig(draft.folder, initial.name || draft.folder);
+      const destination = await callbacks.exportConfig(draft.folder, initial.name || draft.folder, hasOwnFiles && exportWithFiles);
       if (destination) setNotice(`Exported to ${destination}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -524,7 +624,10 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
           label="Game"
           value={draft.gameId ? `${draft.gameTitle ? `${draft.gameTitle} · ` : ""}${draft.gameId}` : undefined}
           placeholder={brawlMod ? "Search for Brawl or a modded Brawl ISO" : "Search Wii and GameCube titles"}
-          search={callbacks.searchTitles}
+          search={brawlMod ? (query) => searchBrawlTitles(query) : searchOwnedFirst}
+          unavailable={brawlMod
+            ? (id) => isBrawlDiscId(id) ? undefined : "Not a Brawl disc"
+            : (id) => isBrawlDiscId(id) ? "Set up Brawl as a Brawl mod" : undefined}
           inGameList={inGameList}
           disabled={disabled}
           onSelect={chooseDiscGame}
@@ -541,7 +644,7 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
       {boot === "file" && fileRow("Launcher file", draft.launcherFile, "launcher", (path) => update({ launcherFile: { ...draft.launcherFile, chosen: path } }))}
       {boot !== "disc" && <>
         {identity.gameId && <p className="settings-hint">Dolphin identifies this launcher as {identity.gameId}. Players queue under {draft.key.trim() || `config:${identity.gameId}:0`}.</p>}
-        <label className="settings-select"><span><strong>Base disc</strong></span><span className="native-selector"><select value={draft.baseDiscMode} onChange={(event) => update({ baseDiscMode: event.target.value as BaseDiscMode })}>
+        <label className="settings-select"><span><strong>Base disc</strong></span><span className="native-selector"><select value={draft.baseDiscMode} onChange={(event) => update({ baseDiscMode: event.target.value as BaseDiscMode, baseDiscIds: event.target.value === "custom" && initial.baseDiscMode === "custom" ? initial.baseDiscIds : [] })}>
           <option value="none">None</option>
           <option value="brawl">Super Smash Bros. Brawl (any region)</option>
           <option value="custom">Other discs</option>
@@ -555,8 +658,9 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
           </ul>}
           {!draft.readOnly && <GameTitlePicker
             label="Add a base disc"
-            placeholder="Add a base disc"
-            search={callbacks.searchTitles}
+            placeholder="Add a Brawl disc"
+            search={(query) => searchBrawlTitles(query)}
+            unavailable={(id) => isBrawlDiscId(id) ? undefined : "Not a Brawl disc"}
             inGameList={inGameList}
             disabled={disabled || draft.baseDiscIds.length >= 16}
             onSelect={(title) => {
@@ -564,7 +668,7 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
               if (!draft.baseDiscIds.includes(title.id)) update({ baseDiscIds: [...draft.baseDiscIds, title.id] });
             }}
           />}
-          <small>Players can boot this launcher with any of these discs.</small>
+          <small>Players can boot this launcher with any of these Brawl discs.</small>
         </div>}
       </>}
 
@@ -575,7 +679,7 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
       {brawlMod && <label className="settings-select"><span><strong>SD card</strong></span><span className="native-selector"><select value={draft.sdKind} onChange={(event) => update({ sdKind: event.target.value as SdKind })}>
         <option value="none">None</option>
         <option value="file">An image on this computer</option>
-        <option value="project_plus_sd">The player's Project+ SD card</option>
+        {initial.sdKind === "project_plus_sd" && <option value="project_plus_sd">The player's Project+ SD card</option>}
       </select><Icon name="chevron-down" /></span></label>}
       {brawlMod && draft.sdKind === "file" && fileRow("SD card image", draft.sdFile, "sd_card", (path) => update({ sdFile: { ...draft.sdFile, chosen: path } }))}
 
@@ -584,9 +688,33 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
       </select><Icon name="chevron-down" /></span></label>
       {draft.saveKind !== "none" && fileRow(saveKinds.find(([value]) => value === draft.saveKind)![1], draft.saveFile, draft.saveKind, (path) => update({ saveFile: { ...draft.saveFile, chosen: path } }))}
 
-      {brawlMod && <label className="settings-toggle"><span><strong>Brawl controller tags</strong><small>Send each player's Brawl name tag and controls</small></span><input type="checkbox" checked={draft.controllerTags} onChange={(event) => update({ controllerTags: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>}
+      {brawlMod && <label className="settings-toggle"><span><strong>Brawl controller tags</strong><small>Brings each player's custom controller tag and its button layout into the match</small></span><input type="checkbox" checked={draft.controllerTags} onChange={(event) => update({ controllerTags: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>}
 
       <label className="game-config-field game-config-codes"><span>Gecko codes</span><textarea value={draft.geckoCodes} spellCheck={false} rows={8} placeholder={"$Code name\n04000000 60000000"} onChange={(event) => update({ geckoCodes: event.target.value })} /><small>Every code is enabled and the host shares this exact set with every player.</small></label>
+
+      {draftDiscIds(draft).length > 0 && <div className="game-config-field"><span>Known-good discs</span>
+        {(usesBrawlHashes(draft) || (addsOwnHashes(draft) && draft.knownGoodHashes.length > 0)) && <ul className="game-config-hashes" aria-label="Known-good disc hashes">
+          {usesBrawlHashes(draft) && BRAWL_KNOWN_GOOD_HASHES.map((hash) => <li key={hash}><code>{hash}</code></li>)}
+          {addsOwnHashes(draft) && draft.knownGoodHashes.filter((hash) => !usesBrawlHashes(draft) || !BRAWL_KNOWN_GOOD_HASHES.includes(hash)).map((hash) => <li key={hash}>
+            <code>{hash}</code>
+            {!draft.readOnly && <button type="button" aria-label={`Remove ${hash}`} disabled={disabled} onClick={() => update({ knownGoodHashes: draft.knownGoodHashes.filter((candidate) => candidate !== hash) })}><Icon name="close" /></button>}
+          </li>)}
+        </ul>}
+        {usesBrawlHashes(draft) && <small>The known-good Super Smash Bros. Brawl (NTSC) ISOs are listed for you.{addsOwnHashes(draft) ? " Other regions' discs have their own hashes; add them below." : ""}</small>}
+        {addsOwnHashes(draft) && !draft.readOnly && <div className="game-config-hash-add">
+          <input value={hashInput} aria-label="Hashes to add" placeholder="Paste MD5 hashes" spellCheck={false} disabled={disabled}
+            onChange={(event) => setHashInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              if (hashInput.trim()) addPastedHashes();
+            }} />
+          <button type="button" className="text-button" disabled={disabled || !hashInput.trim()} onClick={addPastedHashes}>Add</button>
+          <button type="button" className="text-button" disabled={disabled || Boolean(hashBlocked)} title={hashBlocked ?? (boot === "disc" ? "Hashes this game's disc from your Dolphin game list" : "Hashes the base disc this launcher loads on this computer")} onClick={() => void addOwnHash()}>{busy === "hashing" ? <>Hashing<AnimatedDots /></> : "Add my disc"}</button>
+        </div>}
+        {addsOwnHashes(draft) && !draft.readOnly && hashBlocked && <small>Add my disc: {hashBlocked}.</small>}
+        <small>MD5s of {boot === "disc" ? "this game's disc" : "the base discs"} as Dolphin's Verify tab and Redump list them. Players with different listed discs can match; others only match an identical disc.{addsOwnHashes(draft) ? " Hashing a disc reads all of it once." : ""}</small>
+      </div>}
 
       {brawlMod && <div className="game-lobby-advanced">
         <button type="button" className="matchmaking-disclosure" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((open) => !open)}><Icon name="chevron-right" />Advanced</button>
@@ -598,9 +726,10 @@ function GameConfigEditor({ initial, catalog, dolphinGames, callbacks, onClose }
     </fieldset>
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="game-config-notice" role="status"><Icon name="check" />{notice}</p>}
+    {!draft.readOnly && draft.folder && hasOwnFiles && <label className="settings-toggle"><span><strong>Bundle files on export</strong><small>Exports a .zip with this config's launcher, SD card, and save, so players don't choose their own</small></span><input type="checkbox" checked={exportWithFiles} disabled={busy !== null} onChange={(event) => setExportWithFiles(event.target.checked)} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>}
     {!draft.readOnly && <footer className="game-config-footer">
       {draft.folder && <button type="button" className="danger" disabled={busy !== null} onClick={() => void remove()} onBlur={() => setConfirmDelete(false)}>{busy === "deleting" ? <>Deleting<AnimatedDots /></> : confirmDelete ? "Confirm delete" : "Delete"}</button>}
-      {draft.folder && <button type="button" className="secondary" disabled={busy !== null || unsaved} title={unsaved ? "Save your changes before exporting" : "Save this config as one .json file to share"} onClick={() => void exportConfig()}>{busy === "exporting" ? <>Exporting<AnimatedDots /></> : "Export"}</button>}
+      {draft.folder && <button type="button" className="secondary" disabled={busy !== null || unsaved} title={unsaved ? "Save your changes before exporting" : hasOwnFiles && exportWithFiles ? "Save this config and its files as one .zip to share" : "Save this config as one .json file to share"} onClick={() => void exportConfig()}>{busy === "exporting" ? <>Exporting<AnimatedDots /></> : "Export"}</button>}
       <button type="button" className="primary" disabled={busy !== null} onClick={() => void save()}>{busy === "saving" ? <>Saving<AnimatedDots /></> : "Save config"}</button>
     </footer>}
   </div>;
@@ -710,7 +839,17 @@ function ImportSetup({ document, remaining, dolphinGames, settings, callbacks, o
 }
 
 /** A searchable, paginated dropdown over GameTDB's Wii and GameCube titles. */
-function GameTitlePicker({ label, value, placeholder, search, inGameList, disabled = false, onSelect }: { label: string; value?: string; placeholder: string; search: (query: string, page: number) => Promise<GameTitlePage>; inGameList: (id: string) => boolean; disabled?: boolean; onSelect: (title: GameTitle) => void }) {
+function GameTitlePicker({ label, value, placeholder, search, unavailable, inGameList, disabled = false, onSelect }: {
+  label: string;
+  value?: string;
+  placeholder: string;
+  search: (query: string, page: number) => Promise<GameTitlePage>;
+  /** Why a title can't be chosen here, or undefined when it can. */
+  unavailable?: (id: string) => string | undefined;
+  inGameList: (id: string) => boolean;
+  disabled?: boolean;
+  onSelect: (title: GameTitle) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -756,6 +895,7 @@ function GameTitlePicker({ label, value, placeholder, search, inGameList, disabl
   // (as disc IDs' maker codes do) or nothing in GameTDB matches it.
   const offerTypedId = typedId && result && !loading && (/\d/.test(typedId) || result.total === 0) &&
     !result.entries.some((entry) => entry.id === typedId);
+  const typedIdReason = typedId ? unavailable?.(typedId) : undefined;
   const pageCount = result?.pageCount ?? 1;
 
   return <div className="title-picker" ref={container} onKeyDown={(event) => {
@@ -771,12 +911,15 @@ function GameTitlePicker({ label, value, placeholder, search, inGameList, disabl
       <div className="game-picker-search"><Icon name="search" /><input autoFocus value={query} placeholder="Search by title or game ID" aria-label={`${label}: search titles`} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></div>
       {error && <p className="error" role="alert">{error}</p>}
       <ul className="game-picker-list title-picker-list" role="listbox" aria-label={label} aria-busy={loading}>
-        {result?.entries.map((entry) => <li key={entry.id}><button type="button" role="option" aria-selected={false} onClick={() => choose(entry)}>
-          <span><strong>{entry.title}</strong><small>{entry.id}</small></span>
-          {inGameList(entry.id) && <span className="title-picker-owned">In your games</span>}
-        </button></li>)}
-        {offerTypedId && <li><button type="button" role="option" aria-selected={false} onClick={() => choose({ id: typedId, title: "" })}>
-          <span><strong>Use game ID {typedId}</strong><small>For a title GameTDB does not list</small></span>
+        {result?.entries.map((entry) => {
+          const reason = unavailable?.(entry.id);
+          return <li key={entry.id}><button type="button" role="option" aria-selected={false} aria-disabled={Boolean(reason)} disabled={Boolean(reason)} onClick={() => choose(entry)}>
+            <span><strong>{entry.title}</strong><small>{reason ? `${entry.id} · ${reason}` : entry.id}</small></span>
+            {!reason && inGameList(entry.id) && <span className="title-picker-owned">In your games</span>}
+          </button></li>;
+        })}
+        {offerTypedId && <li><button type="button" role="option" aria-selected={false} aria-disabled={Boolean(typedIdReason)} disabled={Boolean(typedIdReason)} onClick={() => choose({ id: typedId, title: "" })}>
+          <span><strong>Use game ID {typedId}</strong><small>{typedIdReason ?? "For a title GameTDB does not list"}</small></span>
         </button></li>}
         {!result && loading && <li className="game-picker-empty">Loading GameTDB titles<AnimatedDots /></li>}
         {result && result.total === 0 && !offerTypedId && <li className="game-picker-empty">No matching titles</li>}

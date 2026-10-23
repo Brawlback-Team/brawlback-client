@@ -2126,6 +2126,32 @@ select:focus,
   height: 20px;
 }
 
+.export-lock-backdrop {
+  /* Above every dialog, toast, and challenge, so nothing behind it can be reached. */
+  z-index: calc(var(--z-challenge) + 3);
+  cursor: progress;
+}
+
+.export-lock {
+  width: min(420px, 92vw);
+}
+
+.export-lock h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.export-lock footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.export-lock p {
+  margin: 0;
+  color: var(--color-ink-2);
+  font-size: var(--text-sm);
+}
+
 .update-dialog-backdrop {
   z-index: calc(var(--z-challenge) + 2);
   animation: update-backdrop-in 300ms var(--ease-out) both;
@@ -3255,6 +3281,15 @@ div.game-config-field > small {
   font-size: var(--text-xs);
 }
 
+.title-picker-list button:disabled {
+  color: var(--color-muted);
+  cursor: not-allowed;
+}
+
+.title-picker-list button:disabled strong {
+  color: inherit;
+}
+
 .title-picker-owned {
   flex: none;
   padding: var(--space-3xs) var(--space-2xs);
@@ -3330,6 +3365,69 @@ div.game-config-field > small {
 .game-config-advanced {
   display: grid;
   gap: var(--space-sm);
+}
+
+.game-config-hashes {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.game-config-hashes li {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: var(--space-3xs) var(--space-3xs) var(--space-3xs) var(--space-xs);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-input);
+  background: var(--color-paper-3);
+}
+
+.game-config-hashes code {
+  min-width: 0;
+  color: var(--color-ink);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: var(--text-xs);
+  /* Fits a full 64-character hash on one line in the settings dialog. */
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.game-config-hashes button {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-muted);
+}
+
+.game-config-hashes button:hover:not(:disabled) {
+  background: var(--color-paper-4);
+  color: var(--color-ink);
+}
+
+.game-config-hashes svg {
+  width: 14px;
+  height: 14px;
+}
+
+.game-config-hash-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.game-config-hash-add input {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
 .game-config-footer {

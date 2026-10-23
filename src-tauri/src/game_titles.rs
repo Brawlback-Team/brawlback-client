@@ -68,9 +68,15 @@ pub fn parse_titles(text: &str) -> Result<Vec<GameTitle>, String> {
     Ok(titles)
 }
 
-/// Every whitespace-separated term must appear in the ID or title. An exact ID ranks first, then
-/// ID prefixes, then titles starting with the query; ties keep alphabetical order.
-pub fn search_titles(titles: &[GameTitle], query: &str, page: usize) -> GameTitlePage {
+/// Every whitespace-separated term must appear in the ID or title. Preferred IDs (the player's own
+/// games) come first; then an exact ID ranks first, then ID prefixes, then titles starting with the
+/// query; ties keep alphabetical order.
+pub fn search_titles(
+    titles: &[GameTitle],
+    query: &str,
+    page: usize,
+    preferred: &[String],
+) -> GameTitlePage {
     let query = query.trim().to_lowercase();
     let terms = query.split_whitespace().collect::<Vec<_>>();
     let mut matches = titles
@@ -95,7 +101,7 @@ pub fn search_titles(titles: &[GameTitle], query: &str, page: usize) -> GameTitl
             } else {
                 3
             };
-            Some((rank, entry))
+            Some(((!preferred.contains(&entry.id), rank), entry))
         })
         .collect::<Vec<_>>();
     // The list is already alphabetical, so a stable sort by rank keeps that order within a rank.
@@ -178,7 +184,12 @@ pub fn download_titles() -> Result<String, String> {
 static TITLES: OnceLock<Mutex<Option<Vec<GameTitle>>>> = OnceLock::new();
 
 /// Searches the title list, loading it on first use. A failed load is retried on the next search.
-pub fn search_cached(cache_path: &Path, query: &str, page: usize) -> Result<GameTitlePage, String> {
+pub fn search_cached(
+    cache_path: &Path,
+    query: &str,
+    page: usize,
+    preferred: &[String],
+) -> Result<GameTitlePage, String> {
     let mut titles = TITLES
         .get_or_init(|| Mutex::new(None))
         .lock()
@@ -190,6 +201,7 @@ pub fn search_cached(cache_path: &Path, query: &str, page: usize) -> Result<Game
         titles.as_deref().unwrap_or_default(),
         query,
         page,
+        preferred,
     ))
 }
 
@@ -233,19 +245,19 @@ mod tests {
                 .map(|entry| entry.id)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(ids(search_titles(&titles, "rsbe01", 0)), ["RSBE01"]);
+        assert_eq!(ids(search_titles(&titles, "rsbe01", 0, &[])), ["RSBE01"]);
         assert_eq!(
-            ids(search_titles(&titles, "smash bros", 0)),
+            ids(search_titles(&titles, "smash bros", 0, &[])),
             ["RSBE01", "RSBP01"]
         );
         // "smash" prefixes one title; the other matches only inside their titles.
         assert_eq!(
-            ids(search_titles(&titles, "smash", 0)),
+            ids(search_titles(&titles, "smash", 0, &[])),
             ["WSBE", "RSBJ01", "RSBE01", "RSBP01"]
         );
         // ID prefixes outrank title matches and stay alphabetical by title among themselves.
         assert_eq!(
-            ids(search_titles(&titles, "rsb", 0)),
+            ids(search_titles(&titles, "rsb", 0, &[])),
             ["RSBJ01", "RSBE01", "RSBP01"]
         );
 
@@ -255,16 +267,25 @@ mod tests {
                 title: format!("Title {index:02}"),
             })
             .collect::<Vec<_>>();
-        let first = search_titles(&many, "", 0);
+        let first = search_titles(&many, "", 0, &[]);
         assert_eq!(
             (first.total, first.page_count, first.entries.len()),
             (45, 3, 20)
         );
-        let last = search_titles(&many, "", 2);
+        let last = search_titles(&many, "", 2, &[]);
         assert_eq!(last.entries.len(), 5);
-        assert_eq!(search_titles(&many, "", 99).page, 2);
-        let empty = search_titles(&many, "zzz", 0);
+        assert_eq!(search_titles(&many, "", 99, &[]).page, 2);
+        let empty = search_titles(&many, "zzz", 0, &[]);
         assert_eq!((empty.total, empty.page_count), (0, 1));
+
+        // The player's own games come first, ahead of better text matches.
+        let owned = ["RSBP01".to_string(), "WSBE".to_string()];
+        assert_eq!(
+            ids(search_titles(&titles, "smash", 0, &owned)),
+            ["WSBE", "RSBP01", "RSBJ01", "RSBE01"]
+        );
+        let last_page = search_titles(&many, "", 2, &["T00044".to_string()]);
+        assert!(last_page.entries.iter().all(|entry| entry.id != "T00044"));
     }
 
     #[test]

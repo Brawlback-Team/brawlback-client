@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { ClientUpdate, ClientUpdatePhase, ClientUpdateProgress, CreateLobbySubmission, DolphinGame, GameConfigCatalog, GameId, GameOption, SetupKind } from "../app-model";
+import { createPortal } from "react-dom";
+import type { ClientUpdate, ClientUpdatePhase, ClientUpdateProgress, CreateLobbySubmission, GameConfigExportProgress, DolphinGame, GameConfigCatalog, GameId, GameOption, SetupKind } from "../app-model";
 import { defaultLobbyName, internalResolutionLabel, normalizeBrawlTag, setupFileName } from "../app-model";
 import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, GameLobbySummary, VideoBackend } from "../types";
 import type { User } from "../types";
@@ -63,6 +64,60 @@ export function PasswordLobbyDialog({ lobby, onJoin, onClose }: { lobby: GameLob
     <label>Password<input name="password" type="password" required maxLength={64} autoFocus autoComplete="current-password" /></label>
     <button className="primary" type="submit">Join lobby</button>
   </form></div>;
+}
+
+function formatExportBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
+}
+
+/**
+ * Covers the whole window while a config exports. Everything behind it is inert and keyboard
+ * shortcuts are swallowed, so nothing changes the config or its files mid-export.
+ */
+export function ExportLock({ name, withFiles, progress, cancelling, onCancel }: { name: string; withFiles: boolean; progress?: GameConfigExportProgress; cancelling: boolean; onCancel?: () => void }) {
+  const percent = progress && progress.total > 0 ? Math.min(100, Math.floor(progress.written * 100 / progress.total)) : undefined;
+  const dialog = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const root = document.getElementById("root");
+    if (root) root.inert = true;
+    // Keys still reach the overlay's own buttons, except Escape, which dialogs behind it listen for.
+    const swallow = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" && dialog.current?.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", swallow, true);
+    return () => {
+      if (root) root.inert = false;
+      window.removeEventListener("keydown", swallow, true);
+    };
+  }, []);
+
+  return createPortal(<div className="modal-backdrop export-lock-backdrop">
+    <section ref={dialog} className="modal export-lock" role="alertdialog" aria-modal="true" aria-labelledby="export-lock-title" aria-describedby="export-lock-detail" aria-busy="true">
+      <h2 id="export-lock-title">Exporting {name}<AnimatedDots /></h2>
+      <p id="export-lock-detail">{withFiles
+        ? "Copying the launcher, SD card, and save into a .zip. Large SD cards can take a minute."
+        : "Writing the config file."}</p>
+      {/* A plain .json export reports no progress, so its bar is indeterminate. */}
+      <div className="update-download" aria-live="polite">
+        <div><span>{progress ? `${formatExportBytes(progress.written)} of ${formatExportBytes(progress.total)}` : "Preparing"}</span>{percent !== undefined && <strong>{percent}%</strong>}</div>
+        {progress
+          ? <progress value={progress.written} max={Math.max(progress.total, 1)} aria-label={`Exporting: ${percent ?? 0}%`} />
+          : <progress aria-label="Exporting" />}
+      </div>
+      {onCancel && <footer>
+        <button type="button" className="secondary" disabled={cancelling} onClick={onCancel} autoFocus>{cancelling ? <>Cancelling<AnimatedDots /></> : "Cancel"}</button>
+      </footer>}
+    </section>
+  </div>, document.body);
 }
 
 export function UpdateDialog({ update, currentVersion, phase, progress, error, onDownload }: { update: ClientUpdate; currentVersion: string; phase: ClientUpdatePhase; progress: ClientUpdateProgress; error?: string; onDownload: () => void }) {

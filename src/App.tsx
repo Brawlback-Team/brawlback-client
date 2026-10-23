@@ -9,6 +9,7 @@ import {
   emptyGameConfigCatalog,
   gameAvailability,
   normalizeControllerTagProfile,
+  configDiscPath,
   dolphinGameKey,
   gameName,
   isAspectRatio,
@@ -24,6 +25,7 @@ import {
   type ClientUpdate,
   type ClientUpdatePhase,
   type ClientUpdateProgress,
+  type GameConfigExportProgress,
   type CreateLobbySubmission,
   type DolphinGame,
   type GameConfigCatalog,
@@ -40,7 +42,11 @@ import {
   configureDolphin,
   clientRuntimeInfo,
   deleteGameConfig,
+  cancelGameConfigExport,
+  chooseGameConfigExportPath,
   exportGameConfig,
+  preventWindowClose,
+  subscribeGameConfigExportProgress,
   importGameConfig,
   downloadClientUpdate,
   installClientUpdate,
@@ -53,6 +59,7 @@ import {
   readGameConfig,
   refreshDolphinGameList,
   requestChallengeAttention,
+  hashDisc,
   resolveGameHash,
   resolveMatchSessionConfig,
   saveClientState,
@@ -78,7 +85,7 @@ import {
 import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
 import { MainView } from "./ui/MainView";
-import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SettingsSection, type SetupCallbacks } from "./ui/overlays";
+import { CreateLobbyDialog, ExportLock, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SettingsSection, type SetupCallbacks } from "./ui/overlays";
 import type { GameConfigCallbacks } from "./ui/GameConfigSettings";
 
 let nextMessageKey = 0;
@@ -104,6 +111,8 @@ function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("netplay");
   const [showSetup, setShowSetup] = useState(false);
+  const [exporting, setExporting] = useState<{ name: string; withFiles: boolean; progress?: GameConfigExportProgress; cancelling?: boolean } | null>(null);
+  const exportCancelled = useRef(false);
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [token, setToken] = useState("");
   const [user, setUser] = useState<User | null>(null);
@@ -817,11 +826,11 @@ function App() {
     const attempt = ++queueAttemptRef.current;
     setQueueState("verifying");
     try {
-      const gameHash = await resolveGameHash(queueGame, settingsRef.current, customGameMapRef.current.get(queueGame));
+      const hashes = await resolveGameHash(queueGame, settingsRef.current, launchFiles(queueGame));
       const proposal = await sessionProposal(queueGame);
       if (attempt !== queueAttemptRef.current) return;
-      writeClientLog("matchmaking", `joining queue game=${queueGame} hash=${gameHash.slice(0, 12)} players=${partySize} maximum_ping_ms=${settingsRef.current.maximumMatchPingMs}`);
-      if (!send(buildQueueJoinRequest(queueGame, gameHash, partySize, proposal))) {
+      writeClientLog("matchmaking", `joining queue game=${queueGame} hash=${hashes.gameHash.slice(0, 12)} accepted=${hashes.acceptedGameHashes.length} players=${partySize} maximum_ping_ms=${settingsRef.current.maximumMatchPingMs}`);
+      if (!send(buildQueueJoinRequest(queueGame, hashes, partySize, proposal))) {
         setQueueState("idle");
         return;
       }
@@ -1046,7 +1055,35 @@ function App() {
       return folder;
     },
     selectImport: selectGameConfigImport,
-    exportConfig: exportGameConfig,
+    exportConfig: async (folder, suggestedName, withFiles) => {
+      const destination = await chooseGameConfigExportPath(suggestedName, withFiles);
+      if (!destination) return null;
+      // The whole launcher is locked, and the window kept open, until the export finishes.
+      exportCancelled.current = false;
+      setExporting({ name: suggestedName, withFiles });
+      const allowClose = await preventWindowClose().catch(() => undefined);
+      const stopProgress = withFiles
+        ? await subscribeGameConfigExportProgress((progress) => setExporting((current) => current && { ...current, progress })).catch(() => undefined)
+        : undefined;
+      try {
+        await exportGameConfig(folder, destination, withFiles);
+        return destination;
+      } catch (reason) {
+        // A cancelled export ends like a cancelled save dialog: nothing written, nothing to report.
+        if (exportCancelled.current) return null;
+        throw reason;
+      } finally {
+        stopProgress?.();
+        allowClose?.();
+        setExporting(null);
+      }
+    },
+    hashConfig: async (folder) => {
+      const manifest = gameConfigCatalog.configs.find((candidate) => candidate.source === "user" && candidate.folder === folder)?.manifest;
+      const disc = manifest && configDiscPath(manifest, dolphinGames, settingsRef.current.brawlIsoPath);
+      if (!disc) throw new Error("Add this game's disc to Dolphin's game list before hashing it");
+      return hashDisc(disc);
+    },
     subscribeDragDrop: subscribeFileDragDrop,
   };
 
@@ -1064,6 +1101,11 @@ function App() {
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
     {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
+    {exporting && <ExportLock name={exporting.name} withFiles={exporting.withFiles} progress={exporting.progress} cancelling={Boolean(exporting.cancelling)} onCancel={exporting.withFiles ? () => {
+      exportCancelled.current = true;
+      setExporting((current) => current && { ...current, cancelling: true });
+      void cancelGameConfigExport();
+    } : undefined} />}
   </>;
 
   if (!stateLoaded) return <LoadingView />;

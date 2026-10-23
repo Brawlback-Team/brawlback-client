@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
+    io::{self, Read, Write},
     path::{Component, Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -23,6 +24,8 @@ const MAX_GECKO_CODES_BYTES: usize = 1024 * 1024;
 const MAX_KEY_BYTES: usize = 256;
 const MAX_TEXT_CHARACTERS: usize = 64;
 const MAX_BASE_DISC_IDS: usize = 16;
+/// The server accepts at most this many known-good hashes in one queue request.
+pub const MAX_KNOWN_GOOD_HASHES: usize = 32;
 const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +148,19 @@ pub struct GameConfigManifest {
     pub controller_tags: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_folder: Option<String>,
+    /// MD5s of discs that play together with this config, as Dolphin's Verify tab computes them
+    /// and Redump lists them: the disc a game config boots, or the base disc a launcher loads.
+    /// Matchmaking pairs two players when each one's list accepts the other's disc.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_good_hashes: Vec<String>,
+}
+
+/// A disc hash is a lowercase hex MD5 digest, as Dolphin and Redump spell it.
+pub fn is_disc_hash(hash: &str) -> bool {
+    hash.len() == 32
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 pub fn validate_game_config_identity(game_id: &str) -> Result<(), String> {
@@ -244,10 +260,12 @@ impl GameConfigManifest {
                     || matches!(self.sd_card, Some(GameConfigSdCard::UserFile(_)))
                     || self.controller_tags
                     || self.replay_folder.is_some()
+                    || !self.known_good_hashes.is_empty()
                 {
                     return Err(
                         "schema_version 1 does not support type, name, key, launcher, base_disc, \
-                                user-file SD cards, controller_tags, or replay_folder"
+                                user-file SD cards, controller_tags, replay_folder, or \
+                                known_good_hashes"
                             .into(),
                     );
                 }
@@ -349,6 +367,32 @@ impl GameConfigManifest {
                 return Err("replay_folder must be a valid folder name".into());
             }
         }
+
+        if !self.known_good_hashes.is_empty()
+            && self.launcher.is_some()
+            && self.base_disc.is_empty()
+        {
+            return Err(
+                "known_good_hashes lists discs, so a launcher config needs a base_disc to use them"
+                    .into(),
+            );
+        }
+        if self.known_good_hashes.len() > MAX_KNOWN_GOOD_HASHES {
+            return Err(format!(
+                "known_good_hashes may list at most {MAX_KNOWN_GOOD_HASHES} hashes"
+            ));
+        }
+        for (index, hash) in self.known_good_hashes.iter().enumerate() {
+            if !is_disc_hash(hash) {
+                return Err(format!(
+                    "Invalid known_good_hashes entry \"{hash}\": a disc hash is an MD5 of 32 \
+                     lowercase hex characters"
+                ));
+            }
+            if self.known_good_hashes[..index].contains(hash) {
+                return Err(format!("known_good_hashes lists {hash} more than once"));
+            }
+        }
         Ok(())
     }
 }
@@ -374,6 +418,7 @@ pub struct ResolvedGameConfig {
     pub wii_nand_path: Option<PathBuf>,
     pub wii_save_data_bin_path: Option<PathBuf>,
     pub replay_folder: Option<String>,
+    pub known_good_hashes: Vec<String>,
 }
 
 fn is_relative_inside(relative_path: &str) -> bool {
@@ -571,6 +616,7 @@ fn resolve_manifest_files(
         wii_nand_path,
         wii_save_data_bin_path,
         replay_folder: manifest.replay_folder.clone(),
+        known_good_hashes: manifest.known_good_hashes.clone(),
     })
 }
 
@@ -935,6 +981,7 @@ pub struct SaveGameConfigRequest {
     pub save: Option<SaveInput>,
     pub controller_tags: bool,
     pub replay_folder: Option<String>,
+    pub known_good_hashes: Vec<String>,
 }
 
 fn normalized_gecko_codes(text: &str) -> Result<Option<String>, String> {
@@ -1147,6 +1194,12 @@ fn stage_manifest(
             .replay_folder
             .clone()
             .filter(|folder| !folder.is_empty()),
+        known_good_hashes: request
+            .known_good_hashes
+            .iter()
+            .map(|hash| hash.trim().to_ascii_lowercase())
+            .filter(|hash| !hash.is_empty())
+            .collect(),
     })
 }
 
@@ -1323,6 +1376,240 @@ pub fn export_user_config(
     write_file_atomic(destination, &encoded)
 }
 
+/// The error a zipped export returns when it is cancelled.
+pub const EXPORT_CANCELLED: &str = "Export cancelled";
+
+/// A file or folder a zipped export carries: its path in the zip, and its source on this computer
+/// (`None` for a folder).
+type ZipEntry = (String, Option<PathBuf>);
+
+/// Adds the player's launcher, SD card, or save to a zipped export under `folder`, returning the
+/// relative path the exported manifest records. A file the player has not chosen stays unset.
+fn zip_player_file(
+    directory: &Path,
+    path: &str,
+    description: &str,
+    folder: &str,
+    expect_directory: bool,
+    entries: &mut Vec<ZipEntry>,
+) -> Result<String, String> {
+    let Some(source) = resolve_player_file(directory, path, description, expect_directory, true)?
+    else {
+        return Ok(String::new());
+    };
+    let name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("The {description} has no usable file name"))?;
+    let relative = format!("{folder}/{name}");
+    if expect_directory {
+        zip_tree(&source, &relative, entries)?;
+    } else {
+        entries.push((relative.clone(), Some(source)));
+    }
+    Ok(relative)
+}
+
+fn zip_tree(source: &Path, relative: &str, entries: &mut Vec<ZipEntry>) -> Result<(), String> {
+    entries.push((format!("{relative}/"), None));
+    let mut children = fs::read_dir(source)
+        .map_err(|error| format!("Could not read {}: {error}", source.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    children.sort_by_key(fs::DirEntry::file_name);
+    for child in children {
+        let name = child.file_name();
+        let name = name
+            .to_str()
+            .ok_or_else(|| format!("{} has a file name zip cannot hold", child.path().display()))?;
+        let file_type = child.file_type().map_err(|error| error.to_string())?;
+        if file_type.is_dir() {
+            zip_tree(&child.path(), &format!("{relative}/{name}"), entries)?;
+        } else if file_type.is_file() {
+            entries.push((format!("{relative}/{name}"), Some(child.path())));
+        }
+    }
+    Ok(())
+}
+
+/// Writes one of the user's Brawl mod configs to `destination` as a `.zip` of a config folder that
+/// carries the launcher, SD card image, and save it uses on this computer, so importers play with
+/// the same files. A launcher bundled with Dolphin and the player's Project+ SD card stay
+/// references, since every player has their own. `on_progress` receives the bytes added so far and
+/// the total as files are copied in. Once `cancelled` returns true the export stops with
+/// [`EXPORT_CANCELLED`] and leaves nothing behind.
+pub fn export_user_config_zip(
+    roots: &GameConfigRoots,
+    folder: &str,
+    destination: &Path,
+    on_progress: &mut dyn FnMut(u64, u64),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    validate_folder_name(folder)?;
+    let directory = roots.user.join(folder);
+    let mut manifest = read_manifest(&directory)?;
+    manifest.validate()?;
+    if manifest.category() != GameConfigType::BrawlMod {
+        return Err("Only Brawl mod configs can be exported with their files".into());
+    }
+
+    let mut entries = Vec::new();
+    if let Some(path) = manifest.gecko_codes.as_deref() {
+        let source = resolve_config_asset(&directory, path, "Gecko code file", false)?;
+        entries.push((GECKO_CODES_FILE.to_string(), Some(source)));
+        manifest.gecko_codes = Some(GECKO_CODES_FILE.into());
+    }
+    if let Some(GameConfigLauncher::Path(path)) = &mut manifest.launcher {
+        *path = zip_player_file(&directory, path, "Launcher", "launcher", false, &mut entries)?;
+    }
+    if let Some(GameConfigSdCard::Path(path)) = &mut manifest.sd_card {
+        *path = zip_player_file(&directory, path, "SD card image", "sd", false, &mut entries)?;
+    }
+    if let Some(save) = &mut manifest.save {
+        save.path = zip_player_file(
+            &directory,
+            &save.path,
+            save.kind.description(),
+            "save",
+            save.kind.is_directory(),
+            &mut entries,
+        )?;
+    }
+    let encoded = serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?;
+    let mut sizes = Vec::with_capacity(entries.len());
+    for (_, source) in &entries {
+        sizes.push(match source {
+            Some(source) => fs::metadata(source)
+                .map_err(|error| format!("Could not read {}: {error}", source.display()))?
+                .len(),
+            None => 0,
+        });
+    }
+    let total = sizes.iter().sum::<u64>() + encoded.len() as u64;
+
+    // SD cards are large, so the zip streams to a temporary file that replaces the destination
+    // only once it is complete.
+    let file_name = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("Invalid output path: {}", destination.display()))?;
+    let temporary =
+        destination.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+    let result = (|| {
+        let file = fs::File::create(&temporary)
+            .map_err(|error| format!("Could not create {}: {error}", temporary.display()))?;
+        let mut zip = zip::ZipWriter::new(io::BufWriter::new(file));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let zip_error = |error: zip::result::ZipError| format!("Could not write the zip: {error}");
+        zip.start_file(MANIFEST_FILE, options).map_err(zip_error)?;
+        zip.write_all(&encoded).map_err(|error| error.to_string())?;
+        let mut written = encoded.len() as u64;
+        on_progress(written, total);
+        let mut buffer = vec![0u8; 1024 * 1024];
+        for ((name, source), size) in entries.iter().zip(sizes) {
+            if cancelled() {
+                return Err(EXPORT_CANCELLED.into());
+            }
+            let Some(source) = source else {
+                zip.add_directory(name.as_str(), options).map_err(zip_error)?;
+                continue;
+            };
+            zip.start_file(
+                name.as_str(),
+                options.large_file(size >= u64::from(u32::MAX)),
+            )
+            .map_err(zip_error)?;
+            let mut input = fs::File::open(source)
+                .map_err(|error| format!("Could not read {}: {error}", source.display()))?;
+            let add_error =
+                |error: io::Error| format!("Could not add {} to the zip: {error}", source.display());
+            loop {
+                if cancelled() {
+                    return Err(EXPORT_CANCELLED.into());
+                }
+                let read = input.read(&mut buffer).map_err(add_error)?;
+                if read == 0 {
+                    break;
+                }
+                zip.write_all(&buffer[..read]).map_err(add_error)?;
+                // A file that grew since it was measured must not push progress past the total.
+                written = (written + read as u64).min(total);
+                on_progress(written, total);
+            }
+        }
+        let writer = zip.finish().map_err(zip_error)?;
+        writer
+            .into_inner()
+            .map_err(|error| error.to_string())?
+            .sync_all()
+            .map_err(|error| error.to_string())?;
+        // The finished zip only replaces the destination if the export was not cancelled meanwhile.
+        if cancelled() {
+            return Err(EXPORT_CANCELLED.into());
+        }
+        fs::rename(&temporary, destination).map_err(|error| {
+            format!("Could not write {}: {error}", destination.display())
+        })
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// A zipped export holds a launcher, an SD card, and a save, so it may be large, but not this large.
+const MAX_ZIP_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: usize = 65_536;
+
+/// Extracts a zipped export into `destination`, refusing entries that would land outside it.
+fn unpack_zip(source: &Path, destination: &Path, name: &str) -> Result<(), String> {
+    let file = fs::File::open(source).map_err(|error| format!("Could not read {name}: {error}"))?;
+    let mut archive = zip::ZipArchive::new(io::BufReader::new(file))
+        .map_err(|error| format!("{name} is not a valid zip: {error}"))?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(format!("{name} holds too many files to be a game config"));
+    }
+    let mut total = 0u64;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| format!("Could not read {name}: {error}"))?;
+        let entry_name = entry.name().map_or_else(|_| format!("entry {index}"), |name| name.into_owned());
+        let relative = entry
+            .enclosed_name()
+            .filter(|_| !entry.is_symlink())
+            .ok_or_else(|| format!("{name} contains an unsafe entry: {entry_name}"))?;
+        let target = destination.join(relative);
+        if entry.is_dir() {
+            fs::create_dir_all(&target)
+                .map_err(|error| format!("Could not create {}: {error}", target.display()))?;
+            continue;
+        }
+        let size = entry.size();
+        total = total.saturating_add(size);
+        if total > MAX_ZIP_BYTES {
+            return Err(format!("{name} is too large to be a game config"));
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
+        }
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|error| format!("Could not extract {entry_name}: {error}"))?;
+        // An entry may not inflate past the size it declares.
+        let copied = io::copy(&mut (&mut entry).take(size.saturating_add(1)), &mut output)
+            .map_err(|error| format!("Could not extract {entry_name}: {error}"))?;
+        if copied > size {
+            return Err(format!("{name} is damaged: {entry_name} is larger than it claims"));
+        }
+    }
+    Ok(())
+}
+
 /// Writes a bundle's manifest and Gecko codes into `destination`.
 fn unpack_bundle(bundle: GameConfigBundle, destination: &Path) -> Result<(), String> {
     if bundle.brawlback_game_config != BUNDLE_FORMAT_VERSION {
@@ -1384,13 +1671,19 @@ pub fn import_user_config(roots: &GameConfigRoots, source: &Path) -> Result<Stri
             .and_then(|name| name.to_str())
             .unwrap_or("the dropped item")
             .to_string();
+        let zipped = source.is_file() && has_extension(source, &["zip"]);
         let bundle = if source.is_file() && has_extension(source, &["json"]) {
             read_bundle(source, &source_name)?
         } else {
             None
         };
-        let unpacked = bundle.is_some();
-        let search_root = if let Some(bundle) = bundle {
+        // An unpacked export is already a private copy, so it is installed without copying again.
+        let unpacked = zipped || bundle.is_some();
+        let search_root = if zipped {
+            let destination = work.join("zip");
+            unpack_zip(source, &destination, &source_name)?;
+            destination
+        } else if let Some(bundle) = bundle {
             let destination = work.join("bundle");
             unpack_bundle(bundle, &destination)?;
             destination
@@ -1403,7 +1696,7 @@ pub fn import_user_config(roots: &GameConfigRoots, source: &Path) -> Result<Stri
                 .to_path_buf()
         } else {
             return Err(format!(
-                "{source_name} is not a game config; drop an exported .json, a config folder, or its {MANIFEST_FILE}"
+                "{source_name} is not a game config; drop an exported .json or .zip, a config folder, or its {MANIFEST_FILE}"
             ));
         };
         let config_directory = locate_config_directory(&search_root, &source_name)?;
@@ -1786,6 +2079,41 @@ mod tests {
         duplicate_disc.base_disc = vec!["RSBE01".into(), "RSBE01".into()];
         assert!(duplicate_disc.validate().is_err());
 
+        // Known-good discs apply to games and Brawl mods alike, spelled as Dolphin prints MD5s.
+        game.controller_tags = false;
+        game.known_good_hashes = vec!["ab".repeat(16), "cd".repeat(16)];
+        assert!(game.validate().is_ok());
+        for invalid in ["AB".repeat(16), "ab".repeat(32), "zz".repeat(16)] {
+            let mut bad_hash = game.clone();
+            bad_hash.known_good_hashes = vec![invalid];
+            assert!(bad_hash
+                .validate()
+                .unwrap_err()
+                .contains("known_good_hashes"));
+        }
+        let mut duplicate_hash = game.clone();
+        duplicate_hash.known_good_hashes = vec!["ab".repeat(16), "ab".repeat(16)];
+        assert!(duplicate_hash
+            .validate()
+            .unwrap_err()
+            .contains("more than once"));
+        let mut too_many_hashes = game.clone();
+        too_many_hashes.known_good_hashes = (0..=MAX_KNOWN_GOOD_HASHES)
+            .map(|index| format!("{index:032x}"))
+            .collect();
+        assert!(too_many_hashes.validate().unwrap_err().contains("at most"));
+        // A launcher's known-good discs are its base discs.
+        let mut launcher_hashes = base.clone();
+        launcher_hashes.known_good_hashes = vec!["ab".repeat(16)];
+        assert!(launcher_hashes
+            .validate()
+            .unwrap_err()
+            .contains("base_disc"));
+        launcher_hashes.base_disc = vec!["RSBE01".into()];
+        assert!(launcher_hashes.validate().is_ok());
+        v1.known_good_hashes = vec!["ab".repeat(16)];
+        assert!(v1.validate().unwrap_err().contains("schema_version 1"));
+
         assert!(
             serde_json::from_value::<GameConfigManifest>(serde_json::json!({
                 "schema_version": 2,
@@ -1871,6 +2199,7 @@ mod tests {
             save: None,
             controller_tags: false,
             replay_folder: None,
+            known_good_hashes: Vec::new(),
         }
     }
 
@@ -1996,6 +2325,7 @@ mod tests {
             },
         });
         request.gecko_codes = "$Code\n04000000 60000000".into();
+        request.known_good_hashes = vec!["ab".repeat(16)];
         let folder = save_user_config(&roots, &request).expect("create config");
 
         let exported = sources.join("Brawl Minus.json");
@@ -2019,6 +2349,8 @@ mod tests {
             bundle.manifest.save.as_ref().map(|save| save.path.as_str()),
             Some("")
         );
+        // Known-good hashes describe the game, not the exporter's files, so they travel with it.
+        assert_eq!(bundle.manifest.known_good_hashes, vec!["ab".repeat(16)]);
         assert!(export_user_config(&roots, "missing", &sources.join("x.json")).is_err());
 
         // Importing is refused while the original exists.
@@ -2088,6 +2420,132 @@ mod tests {
         fs::remove_dir_all(root).expect("remove fixture");
     }
 
+    #[test]
+    fn zipped_exports_carry_the_players_files() {
+        let root = test_root("export-zip");
+        let roots = roots(&root);
+        let sources = root.join("sources");
+        fs::create_dir_all(sources.join("NAND").join("title")).expect("create sources");
+        fs::write(sources.join("Minus.dol"), b"launcher").expect("write launcher");
+        fs::write(sources.join("minus sd.raw"), b"sd card").expect("write SD");
+        fs::write(sources.join("NAND").join("title").join("save.bin"), b"save")
+            .expect("write NAND file");
+
+        let mut request = save_request("Brawl Minus");
+        request.game_id = "ID-Minus".into();
+        request.launcher = Some(LauncherInput::Local {
+            path: local(&sources.join("Minus.dol")),
+        });
+        request.base_disc = vec!["RSBE01".into()];
+        request.sd_card = Some(SdCardInput::Local {
+            path: local(&sources.join("minus sd.raw")),
+        });
+        request.save = Some(SaveInput {
+            kind: GameConfigSaveType::WiiNand,
+            file: ConfigFileInput::Local {
+                path: local(&sources.join("NAND")),
+            },
+        });
+        request.gecko_codes = "$Code\n04000000 60000000".into();
+        let folder = save_user_config(&roots, &request).expect("create config");
+
+        let exported = sources.join("Brawl Minus.zip");
+
+        // A cancelled export writes nothing, not even its temporary file.
+        let progressed = std::cell::Cell::new(false);
+        let cancelled = export_user_config_zip(
+            &roots,
+            &folder,
+            &exported,
+            &mut |_, _| progressed.set(true),
+            &|| progressed.get(),
+        );
+        assert_eq!(cancelled.unwrap_err(), EXPORT_CANCELLED);
+        assert_eq!(
+            installed_files(&sources),
+            ["Minus.dol", "NAND", "minus sd.raw"]
+        );
+
+        let mut progress = Vec::new();
+        export_user_config_zip(
+            &roots,
+            &folder,
+            &exported,
+            &mut |written, total| progress.push((written, total)),
+            &|| false,
+        )
+        .expect("export zip");
+        let &(written, total) = progress.last().expect("progress reported");
+        assert_eq!(written, total);
+        assert!(progress.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+        delete_user_config(&roots, &folder).expect("delete original");
+
+        // The import carries the files inside its folder, so nothing is left to choose.
+        let imported = import_user_config(&roots, &exported).expect("import zip");
+        let directory = roots.user.join(&imported);
+        assert_eq!(
+            installed_files(&directory),
+            [GECKO_CODES_FILE, MANIFEST_FILE, "launcher", "save", "sd"]
+        );
+        let manifest = read_manifest(&directory).expect("read imported manifest");
+        assert_eq!(
+            manifest.launcher,
+            Some(GameConfigLauncher::Path("launcher/Minus.dol".into()))
+        );
+        assert_eq!(
+            manifest.sd_card,
+            Some(GameConfigSdCard::Path("sd/minus sd.raw".into()))
+        );
+        assert_eq!(
+            manifest.save.as_ref().map(|save| save.path.as_str()),
+            Some("save/NAND")
+        );
+        assert_eq!(
+            fs::read(directory.join("save/NAND/title/save.bin")).unwrap(),
+            b"save"
+        );
+        let catalog = GameConfigCatalog::load(&roots).expect("load catalog");
+        let config = catalog
+            .by_key("config:ID-Minus:0")
+            .expect("valid config")
+            .expect("imported config");
+        assert_eq!(
+            config.sd_card,
+            Some(ResolvedSdCard::File(
+                directory.join("sd/minus sd.raw").canonicalize().unwrap()
+            ))
+        );
+
+        // Games have no player files to carry.
+        let mut game = save_request("Melee");
+        game.kind = GameConfigType::Game;
+        game.game_id = "GALE01".into();
+        game.frame_boundary = None;
+        let game_folder = save_user_config(&roots, &game).expect("create game config");
+        assert!(export_user_config_zip(
+            &roots,
+            &game_folder,
+            &sources.join("melee.zip"),
+            &mut |_, _| {},
+            &|| false,
+        )
+        .unwrap_err()
+            .contains("Only Brawl mod configs"));
+
+        // Entries that escape the config folder are refused.
+        let unsafe_zip = sources.join("unsafe.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&unsafe_zip).unwrap());
+        zip.start_file("../escape.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"x").unwrap();
+        zip.finish().unwrap();
+        assert!(import_user_config(&roots, &unsafe_zip)
+            .unwrap_err()
+            .contains("unsafe entry"));
+        assert!(!root.join("escape.txt").exists());
+        fs::remove_dir_all(root).expect("remove fixture");
+    }
+
     fn installed_files(directory: &Path) -> Vec<String> {
         let mut names = fs::read_dir(directory)
             .expect("read config folder")
@@ -2124,6 +2582,9 @@ mod tests {
             },
         });
         request.gecko_codes = "$Code\r\n04000000 60000000".into();
+        // Pasted hashes are trimmed and lowercased; blank lines are dropped.
+        request.base_disc = vec!["RSBE01".into()];
+        request.known_good_hashes = vec![format!(" {} ", "AB".repeat(16)), String::new()];
         let folder = save_user_config(&roots, &request).expect("create config");
         assert_eq!(folder, "my-mod-deluxe");
         let directory = roots.user.join(&folder);
@@ -2136,6 +2597,7 @@ mod tests {
             read_document(&roots, GameConfigSource::User, &folder).expect("read document");
         assert_eq!(document.gecko_codes, "[Gecko]\n$Code\n04000000 60000000\n");
         assert_eq!(document.manifest.name.as_deref(), Some("My Mod: Deluxe!"));
+        assert_eq!(document.manifest.known_good_hashes, vec!["ab".repeat(16)]);
         assert_eq!(
             document.manifest.launcher,
             Some(GameConfigLauncher::Path(local(&sources.join("mod.dol"))))

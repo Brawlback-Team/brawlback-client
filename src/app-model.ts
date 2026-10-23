@@ -16,6 +16,12 @@ export interface ClientUpdateProgress {
   total: number;
 }
 export type ClientUpdatePhase = "prompt" | "downloading" | "installing";
+
+/** Bytes a zipped config export has written so far, out of its total. */
+export interface GameConfigExportProgress {
+  written: number;
+  total: number;
+}
 export type QueueState = "idle" | "verifying" | "searching" | "checking" | "matched";
 export type LaunchState = "idle" | "launching" | "connecting" | "started" | "failed";
 export type SetupKind = "brawl" | "project-plus";
@@ -344,6 +350,7 @@ export interface GameConfigManifest {
   save?: { type: GameConfigSaveType; path: string };
   controller_tags?: boolean;
   replay_folder?: string;
+  known_good_hashes?: string[];
 }
 
 export interface GameConfigSummary {
@@ -392,6 +399,31 @@ export interface SaveGameConfigRequest {
   save: { type: GameConfigSaveType; file: ConfigFileInput } | null;
   controllerTags: boolean;
   replayFolder: string | null;
+  knownGoodHashes: string[];
+}
+
+/** The server accepts at most this many known-good hashes in one queue request. */
+export const MAX_KNOWN_GOOD_HASHES = 32;
+
+/** A disc hash: the lowercase hex MD5 Dolphin's Verify tab shows and Redump lists. */
+export function isDiscHash(value: string): boolean {
+  return /^[0-9a-f]{32}$/.test(value);
+}
+
+/** Adds pasted disc hashes, separated by spaces, commas, or lines, to a known-good list. */
+export function addKnownGoodHashes(current: ReadonlyArray<string>, pasted: string): string[] {
+  const pastedHashes = pasted.split(/[\s,;]+/).filter(Boolean);
+  const invalid = pastedHashes.find((hash) => !isDiscHash(hash.toLowerCase()));
+  if (invalid) throw new Error(`${invalid} is not a disc hash; a disc hash is an MD5 of 32 hex characters`);
+  const added = [...new Set([...current, ...pastedHashes.map((hash) => hash.toLowerCase())])];
+  if (added.length > MAX_KNOWN_GOOD_HASHES) throw new Error(`A config can list at most ${MAX_KNOWN_GOOD_HASHES} known-good hashes`);
+  return added;
+}
+
+/** What the queue sends for a game: its own hash and the setups its known-good discs accept. */
+export interface GameHashes {
+  gameHash: string;
+  acceptedGameHashes: string[];
 }
 
 /** A playable game: a launcher config, or a disc from Dolphin's game list and its optional config. */
@@ -440,6 +472,21 @@ export function gameIdFromQuery(query: string): string | undefined {
 
 /** The disc IDs the setup wizard accepts for the selected Brawl ISO. */
 export const BRAWL_DISC_IDS: ReadonlyArray<string> = ["RSBE01", "RSBP01", "RSBJ01", "RSBK01"];
+
+/** Whether a disc ID is Brawl's: any region, and modded ISOs that only change the maker code. */
+export function isBrawlDiscId(id: string): boolean {
+  return id.toUpperCase().startsWith("RSB");
+}
+
+/** The known-good Brawl ISOs every Brawl mod lists, as the bundled Project+ and Brawl configs do. */
+export const BRAWL_KNOWN_GOOD_HASHES: ReadonlyArray<string> = [
+  "d18726e6dfdc8bdbdad540b561051087",
+  "d8560b021835c9234c28be7ff9bcaaeb",
+  "5052e2e15f22772ab6ce4fd078221e96",
+  "52ce7160ced2505ad5e397477d0ea4fe",
+  "9f677c78eacb7e9b8617ab358082be32",
+  "1c4d6175e3cbb2614bd805d32aea7311",
+];
 
 /** The game ID Dolphin assigns to a DOL or ELF file. */
 export function launcherGameId(fileName: string): string {
@@ -513,6 +560,15 @@ export function buildGameDefinitions(catalog: GameConfigCatalog, dolphinGames: R
     });
   }
   return [...launchers, ...discs.values()].sort(byCategoryAndName);
+}
+
+/**
+ * The disc a config's known-good hashes describe on this computer: the disc a game config boots,
+ * or the base disc a launcher chain-loads. Undefined when there is none to hash.
+ */
+export function configDiscPath(manifest: GameConfigManifest, dolphinGames: ReadonlyArray<DolphinGame>, brawlIsoPath: string): string | undefined {
+  if (manifest.launcher) return resolveBaseDisc(manifest.base_disc ?? [], dolphinGames, brawlIsoPath);
+  return dolphinGames.find((game) => game.gameId === manifest.game_id && game.revision === manifest.revision)?.path;
 }
 
 /**

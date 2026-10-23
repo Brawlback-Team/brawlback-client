@@ -12,8 +12,10 @@ import type {
   FileDragHandlers,
   GameConfigCatalog,
   GameConfigDocument,
+  GameConfigExportProgress,
   GameConfigFileKind,
   GameConfigSource,
+  GameHashes,
   GameTitlePage,
   ReplayEntry,
   SaveGameConfigRequest,
@@ -153,17 +155,25 @@ export function resolveMatchSessionConfig(game: string, customGame?: DolphinGame
 }
 
 /**
- * SHA-256 of the file Dolphin will boot for `game`, salted with the SD card for launchers.
- * The server only matches queued players whose hashes are identical.
+ * The queue's hash for `game`: SHA-256 over its launcher (salted with the SD card) and the MD5
+ * Dolphin computes for the disc it boots or chain-loads, plus the hashes the same setup would
+ * have with each of its config's known-good discs. The server matches two queued players when
+ * each one's accepted hashes include the other's game hash.
  */
-export function resolveGameHash(game: string, settings: ClientSettings, customGame?: DolphinGame): Promise<string> {
-  return invoke<string>("resolve_game_hash", {
+export function resolveGameHash(game: string, settings: ClientSettings, { customGame, baseDiscPath }: LaunchGameFiles): Promise<GameHashes> {
+  return invoke<GameHashes>("resolve_game_hash", {
     game,
     projectPlusSdPath: settings.projectPlusSdPath,
+    baseDiscPath: baseDiscPath ?? "",
     customGamePath: customGame?.path ?? "",
     customGameId: customGame?.gameId ?? "",
     customGameRevision: customGame?.revision ?? 0,
   });
+}
+
+/** The disc's MD5 as Dolphin's Verify tab computes it, which Redump lists for good dumps. */
+export function hashDisc(path: string): Promise<string> {
+  return invoke<string>("hash_disc", { path });
 }
 
 export function stopDolphinMatch(matchId: string, retry: boolean): Promise<void> {
@@ -244,7 +254,7 @@ export async function selectGameConfigImport(): Promise<string | null> {
   const selected = await open({
     multiple: false,
     directory: false,
-    filters: [{ name: "Game config (exported .json or game.json)", extensions: ["json"] }],
+    filters: [{ name: "Game config (exported .json or .zip, or game.json)", extensions: ["json", "zip"] }],
   });
   return typeof selected === "string" ? selected : null;
 }
@@ -262,19 +272,42 @@ export function subscribeFileDragDrop({ onHover, onDrop }: FileDragHandlers): Pr
   });
 }
 
-/** Asks where to save and exports the config there; resolves to the written path, or null if cancelled. */
-export async function exportGameConfig(folder: string, suggestedName: string): Promise<string | null> {
+/**
+ * Asks where to save an exported config; resolves to the path, or null if cancelled. With its
+ * files, a Brawl mod config is a .zip carrying its launcher, SD card, and save.
+ */
+export async function chooseGameConfigExportPath(suggestedName: string, withFiles: boolean): Promise<string | null> {
+  const extension = withFiles ? "zip" : "json";
   const destination = await save({
-    defaultPath: `${suggestedName}.json`,
-    filters: [{ name: "Game config", extensions: ["json"] }],
+    defaultPath: `${suggestedName}.${extension}`,
+    filters: [{ name: withFiles ? "Game config with files" : "Game config", extensions: [extension] }],
   });
   if (!destination) return null;
-  await invoke("export_game_config", { folder, destination });
-  return /\.json$/i.test(destination) ? destination : `${destination}.json`;
+  return destination.toLowerCase().endsWith(`.${extension}`) ? destination : `${destination}.${extension}`;
 }
 
-export function searchGameTitles(query: string, page: number): Promise<GameTitlePage> {
-  return invoke<GameTitlePage>("search_game_titles", { query, page });
+export async function exportGameConfig(folder: string, destination: string, withFiles: boolean): Promise<void> {
+  await invoke("export_game_config", { folder, destination, withFiles });
+}
+
+/** Stops a zipped export; its exportGameConfig call then rejects and leaves no partial file. */
+export function cancelGameConfigExport(): Promise<void> {
+  return invoke("cancel_game_config_export");
+}
+
+export function subscribeGameConfigExportProgress(
+  onProgress: (progress: GameConfigExportProgress) => void,
+): Promise<() => void> {
+  return listen<GameConfigExportProgress>("game-config-export-progress", ({ payload }) => onProgress(payload));
+}
+
+/** Keeps the window open until the returned function is called. */
+export function preventWindowClose(): Promise<() => void> {
+  return getCurrentWindow().onCloseRequested((event) => event.preventDefault());
+}
+
+export function searchGameTitles(query: string, page: number, preferred: ReadonlyArray<string>): Promise<GameTitlePage> {
+  return invoke<GameTitlePage>("search_game_titles", { query, page, preferred });
 }
 
 const gameConfigFileFilters: Record<Exclude<GameConfigFileKind, "wii_nand">, { name: string; extensions: string[] }> = {

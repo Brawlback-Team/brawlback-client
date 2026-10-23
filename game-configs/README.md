@@ -39,8 +39,15 @@ left empty, since they point at files on the exporter's computer:
 }
 ```
 
-Players import it by dropping the exported `.json` onto **Settings → Configs**, or by choosing
-**Browse**. A config folder, or its `game.json`, can be dropped too. An import is checked like any
+A Brawl mod config with its own launcher, SD card image, or save can instead be exported with
+**Bundle files on export** turned on. That writes a `.zip` of a config folder holding `game.json`,
+`codes.ini`, and copies of those files under `launcher/`, `sd/`, and `save/`, with the manifest
+pointing at them by relative path, so importers play with the exporter's exact files and match each
+other. A launcher bundled with Dolphin and the player's Project+ SD card stay references, and a file
+the exporter has not chosen stays empty.
+
+Players import either by dropping the exported `.json` or `.zip` onto **Settings → Configs**, or by
+choosing **Browse**. A config folder, or its `game.json`, can be dropped too. An import is checked like any
 config before it is installed, and is refused if another config already claims the same matchmaking key
 or disc. After importing, the client asks for the player's own files: the game disc (or a launcher's
 base disc) when Dolphin's game list does not have it, and the launcher, SD card, and save the config
@@ -129,6 +136,9 @@ Optional fields for every config:
   a NAND directory, or `wii_data_bin` for an exported Wii `data.bin`. Its `path` is a player file. A
   `wii_data_bin` is imported into an isolated per-game NAND before NetPlay save
   synchronization.
+- `known_good_hashes`: up to 32 disc MD5s (32 lowercase hex characters, see below) that play
+  together with this config: the disc a game config boots, or the base disc a launcher loads, so a
+  launcher needs `base_disc` to use them. Exported configs keep them.
 
 Optional fields for Brawl mods only:
 
@@ -159,11 +169,41 @@ refuses the match before Dolphin launches.
 Both peers must install the same config and their own copies of its files. The matchmaking service
 does not transfer configs, SD cards, or save data.
 
-Random matchmaking only pairs players whose boot files are byte-identical. The client sends the
-SHA-256 of the file Dolphin boots; for a `.dol` or `.elf` launcher, the SHA-256 of its `sd_card`
-is prepended as a salt, so a launcher with a modified SD card queues separately. Digests are cached
-in `brawlback-file-hashes.json` beside the client and recomputed when a file's size or
-modification time changes.
+Random matchmaking checks each player's game hash, built from two parts:
+
+- **The disc:** its MD5 as Dolphin's Verify tab computes it. The client runs the bundled Dolphin
+  (`--brawlback-disc-hash`), which hashes the raw disc its blob reader reconstructs, so an ISO and a
+  lossless RVZ, WIA, GCZ, or CISO of one dump hash alike, and a good dump matches its
+  [Redump](http://redump.org/) MD5. Scrubbed images such as WBFS do not.
+- **The launcher:** for a `.dol` or `.elf`, the SHA-256 of the launcher with the SHA-256 of its
+  `sd_card` prepended as a salt, so a launcher with a modified SD card hashes differently.
+
+The game hash is the SHA-256 of the launcher digest (if any) followed by the disc MD5 (the booted
+disc, or the launcher's base disc). Digests are cached in `brawlback-file-hashes.json` beside the
+client and recomputed when a file's size or modification time changes; the first hash of a
+dual-layer disc reads the whole image.
+
+The client also sends, for each of the config's `known_good_hashes`, the game hash this setup would
+have with that disc. Two players are paired when each one's accepted hashes include the other's
+game hash, so players with the same launcher and SD card and any known-good disc match, and a
+config without the list only matches identical discs. In the editor, **Add my disc** adds the
+MD5 of the disc a saved config uses on this computer, so it needs that disc in Dolphin's game
+list; hashes of other discs, such as Redump's, can be pasted in.
+
+The known-good Brawl ISOs below are NTSC (`RSBE01`) discs. The editor lists them for any Brawl mod
+that boots or chain-loads `RSBE01` and fills them in when it saves; hashes for other regions' discs
+are added like any other.
+
+The bundled Project+ and Brawl configs list these known-good Brawl ISOs:
+
+| ISO | MD5 |
+| --- | --- |
+| Super Smash Bros. Brawl (USA) (Rev 1), NTSC 1.01 (Redump) | `d18726e6dfdc8bdbdad540b561051087` |
+| Known-good Brawl ISO | `d8560b021835c9234c28be7ff9bcaaeb` |
+| Known-good Brawl ISO | `5052e2e15f22772ab6ce4fd078221e96` |
+| Super Smash Bros. Brawl (USA, Canada) (Rev 2), NTSC 1.02 (Redump) | `52ce7160ced2505ad5e397477d0ea4fe` |
+| Known-good Brawl ISO | `9f677c78eacb7e9b8617ab358082be32` |
+| Known-good Brawl ISO | `1c4d6175e3cbb2614bd805d32aea7311` |
 
 `codes.ini` uses Dolphin's normal game-INI syntax. Codes do not need separate enabled entries:
 

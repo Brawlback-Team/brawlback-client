@@ -37,7 +37,7 @@ const gameConfigCatalog: GameConfigCatalog = {
     { folder: "vbrawl-netplay-launcher", source: "bundled", category: "brawl_mod", key: "brawl", error: null, manifest: { schema_version: 2, type: "brawl_mod", name: "Super Smash Bros. Brawl", key: "brawl", game_id: "ID-vBrawl Netplay Launcher", revision: 0, launcher: { bundled: "vBrawl Netplay Launcher.dol" }, base_disc: brawlDiscs, sd_card: "vBrawl_V4.raw", controller_tags: true, replay_folder: "Brawl" } },
     { folder: "naruto-revolution-3-pal", source: "bundled", category: "game", key: null, error: null, manifest: { schema_version: 1, game_id: "RNEPDA", revision: 0, frame_boundary: "vi_end_field", gecko_codes: "codes.ini", save: { type: "wii_data_bin", path: "save.bin" } } },
     { folder: "my-mod", source: "user", category: "brawl_mod", key: "config:ID-My Mod:0", error: "Launcher not chosen: pick your copy in Settings → Configs", manifest: { schema_version: 2, type: "brawl_mod", name: "My Brawl Mod", game_id: "ID-My Mod", revision: 0, launcher: { path: "" }, base_disc: ["RSBE01"] } },
-    { folder: "melee-netplay", source: "user", category: "game", key: null, error: null, manifest: { schema_version: 2, type: "game", name: "Super Smash Bros. Melee", game_id: "GALE01", revision: 2, frame_boundary: "vi_new_field", save: { type: "gamecube_memory_card", path: "C:\\Users\\Designer\\Documents\\Dolphin Emulator\\GC\\MemoryCardA.USA.raw" } } },
+    { folder: "melee-netplay", source: "user", category: "game", key: null, error: null, manifest: { schema_version: 2, type: "game", name: "Super Smash Bros. Melee", game_id: "GALE01", revision: 2, frame_boundary: "vi_new_field", save: { type: "gamecube_memory_card", path: "C:\\Users\\Designer\\Documents\\Dolphin Emulator\\GC\\MemoryCardA.USA.raw" }, known_good_hashes: ["8c1a6e2f4b0d93a7c5e1f86b2d04a9c3", "d94f0b7c2e61a8355f0c9e4b7a1d26f8"] } },
   ],
   bundledLaunchers: ["Project+ Netplay Launcher.dol", "Project+ Offline Launcher.dol", "vBrawl Netplay Launcher.dol"],
   bundledLauncherDirectory: null,
@@ -60,9 +60,11 @@ const gameConfigs: GameConfigSettingsProps = {
   catalog: gameConfigCatalog,
   dolphinGames: [],
   callbacks: {
-    searchTitles: async (query, page) => {
+    searchTitles: async (query, page, preferred) => {
       const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      const matches = previewTitles.filter((entry) => terms.every((term) => `${entry.id} ${entry.title}`.toLowerCase().includes(term)));
+      const matches = previewTitles
+        .filter((entry) => terms.every((term) => `${entry.id} ${entry.title}`.toLowerCase().includes(term)))
+        .sort((left, right) => Number(preferred.includes(right.id)) - Number(preferred.includes(left.id)));
       const pageCount = Math.max(1, Math.ceil(matches.length / 20));
       const current = Math.min(page, pageCount - 1);
       return { entries: matches.slice(current * 20, current * 20 + 20), total: matches.length, page: current, pageCount };
@@ -77,11 +79,12 @@ const gameConfigs: GameConfigSettingsProps = {
     remove: async () => undefined,
     selectFile: async (kind) => kind === "disc" ? "C:\\Games\\Brawl Minus.iso" : kind === "sd_card" ? "C:\\Mods\\Brawl Minus\\sd.raw" : null,
     importConfig: async (path) => {
-      if (!/\.json$/i.test(path)) throw new Error(`${path} is not a game config; drop an exported .json, a config folder, or its game.json`);
-      return path.replace(/\.json$/i, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      if (!/\.(json|zip)$/i.test(path)) throw new Error(`${path} is not a game config; drop an exported .json or .zip, a config folder, or its game.json`);
+      return path.replace(/\.(json|zip)$/i, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
     },
     selectImport: async () => null,
-    exportConfig: async (folder) => `C:\\Users\\Designer\\Desktop\\${folder}.json`,
+    exportConfig: async (folder, _name, withFiles) => `C:\\Users\\Designer\\Desktop\\${folder}.${withFiles ? "zip" : "json"}`,
+    hashConfig: async () => "3f9a2c7e51b04d8a96e2f1c0b7d54a8e",
     // Browser drag events stand in for the native window's file drops.
     subscribeDragDrop: async ({ onHover, onDrop }) => {
       const over = (event: DragEvent) => { event.preventDefault(); onHover(true); };

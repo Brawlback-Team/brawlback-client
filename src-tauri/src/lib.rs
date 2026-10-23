@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         Arc, Mutex, OnceLock,
     },
     thread,
@@ -2796,29 +2796,75 @@ async fn import_game_config(path: String) -> Result<String, String> {
     .map_err(|error| format!("Game-config import failed: {error}"))?
 }
 
+/// Set by `cancel_game_config_export` and checked as a zipped export copies its files.
+static GAME_CONFIG_EXPORT_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Serialize)]
+struct GameConfigExportProgress {
+    written: u64,
+    total: u64,
+}
+
 #[tauri::command]
-async fn export_game_config(folder: String, destination: String) -> Result<(), String> {
+async fn export_game_config(
+    app: tauri::AppHandle,
+    folder: String,
+    destination: String,
+    with_files: bool,
+) -> Result<(), String> {
+    GAME_CONFIG_EXPORT_CANCELLED.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
         let mut destination = PathBuf::from(destination.trim());
+        let extension = if with_files { "zip" } else { "json" };
         if !destination
             .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+            .is_some_and(|value| value.eq_ignore_ascii_case(extension))
         {
-            destination.as_mut_os_string().push(".json");
+            destination.as_mut_os_string().push(format!(".{extension}"));
         }
-        game_config::export_user_config(&game_config_roots()?, &folder, &destination)
+        let roots = game_config_roots()?;
+        if with_files {
+            let mut last_progress = Instant::now();
+            game_config::export_user_config_zip(
+                &roots,
+                &folder,
+                &destination,
+                &mut |written, total| {
+                    if last_progress.elapsed() >= Duration::from_millis(50) || written == total {
+                        let _ = app.emit(
+                            "game-config-export-progress",
+                            GameConfigExportProgress { written, total },
+                        );
+                        last_progress = Instant::now();
+                    }
+                },
+                &|| GAME_CONFIG_EXPORT_CANCELLED.load(Ordering::SeqCst),
+            )
+        } else {
+            game_config::export_user_config(&roots, &folder, &destination)
+        }
     })
     .await
     .map_err(|error| format!("Game-config export failed: {error}"))?
 }
 
+/// Stops a zipped export in progress; it fails with "Export cancelled" and removes its partial zip.
 #[tauri::command]
-async fn search_game_titles(query: String, page: usize) -> Result<GameTitlePage, String> {
+fn cancel_game_config_export() {
+    GAME_CONFIG_EXPORT_CANCELLED.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+async fn search_game_titles(
+    query: String,
+    page: usize,
+    preferred: Vec<String>,
+) -> Result<GameTitlePage, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let cache_path = client_directory()?
             .join(game_titles::CACHE_DIRECTORY)
             .join(game_titles::CACHE_FILE);
-        game_titles::search_cached(&cache_path, &query, page)
+        game_titles::search_cached(&cache_path, &query, page, &preferred)
     })
     .await
     .map_err(|error| format!("Game title search failed: {error}"))?
@@ -2827,11 +2873,32 @@ async fn search_game_titles(query: String, page: usize) -> Result<GameTitlePage,
 const FILE_HASH_CACHE_NAME: &str = "brawlback-file-hashes.json";
 static FILE_HASH_CACHE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-#[derive(Clone, Serialize, Deserialize)]
+/// A digest the cache remembers per file.
+#[derive(Clone, Copy)]
+enum FileDigest {
+    /// SHA-256 of the file's bytes, for launchers and SD cards.
+    Sha256,
+    /// MD5 of a disc image as Dolphin's Verify tab computes it, which Redump lists.
+    DiscMd5,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct CachedFileHash {
     size: u64,
     modified_ns: u64,
-    sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    disc_md5: Option<String>,
+}
+
+impl CachedFileHash {
+    fn digest(&mut self, kind: FileDigest) -> &mut Option<String> {
+        match kind {
+            FileDigest::Sha256 => &mut self.sha256,
+            FileDigest::DiscMd5 => &mut self.disc_md5,
+        }
+    }
 }
 
 type FileHashCache = std::collections::BTreeMap<String, CachedFileHash>;
@@ -2844,9 +2911,9 @@ fn hex_digest(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn decode_hex_digest(value: &str) -> Result<Vec<u8>, String> {
-    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(format!("Invalid SHA-256 digest: {value}"));
+fn decode_hex_digest(value: &str, bytes: usize) -> Result<Vec<u8>, String> {
+    if value.len() != bytes * 2 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("Invalid {}-byte digest: {value}", bytes));
     }
     (0..value.len())
         .step_by(2)
@@ -2888,7 +2955,12 @@ fn file_hash_stamp(path: &Path) -> Result<(u64, u64), String> {
 }
 
 /// Disc images and SD cards are gigabytes, so their digests persist across client restarts.
-fn cached_file_sha256(cache_path: &Path, path: &Path) -> Result<String, String> {
+fn cached_file_digest(
+    cache_path: &Path,
+    path: &Path,
+    kind: FileDigest,
+    compute: impl FnOnce(&Path) -> Result<String, String>,
+) -> Result<String, String> {
     let path = path
         .canonicalize()
         .map_err(|error| format!("Could not open {}: {error}", path.display()))?;
@@ -2901,18 +2973,20 @@ fn cached_file_sha256(cache_path: &Path, path: &Path) -> Result<String, String> 
             .and_then(|encoded| serde_json::from_slice(&encoded).ok())
             .unwrap_or_default()
     };
+    let unchanged =
+        |cached: &CachedFileHash| cached.size == size && cached.modified_ns == modified_ns;
     if modified_ns != 0 {
         let _guard = lock
             .lock()
             .map_err(|_| "The file hash cache is unavailable".to_string())?;
-        if let Some(cached) = read_cache().get(&key) {
-            if cached.size == size && cached.modified_ns == modified_ns {
-                return Ok(cached.sha256.clone());
+        if let Some(mut cached) = read_cache().remove(&key).filter(unchanged) {
+            if let Some(digest) = cached.digest(kind).take() {
+                return Ok(digest);
             }
         }
     }
 
-    let sha256 = hex_digest(&sha256_file(&path, &[])?);
+    let digest = compute(&path)?;
     // A file rewritten while it was being read has no trustworthy digest to remember.
     if modified_ns != 0 && file_hash_stamp(&path)? == (size, modified_ns) {
         let _guard = lock
@@ -2920,21 +2994,29 @@ fn cached_file_sha256(cache_path: &Path, path: &Path) -> Result<String, String> 
             .map_err(|_| "The file hash cache is unavailable".to_string())?;
         let mut cache = read_cache();
         cache.retain(|cached_path, _| Path::new(cached_path).is_file());
-        cache.insert(
-            key,
-            CachedFileHash {
+        let mut entry = cache
+            .remove(&key)
+            .filter(unchanged)
+            .unwrap_or(CachedFileHash {
                 size,
                 modified_ns,
-                sha256: sha256.clone(),
-            },
-        );
+                ..CachedFileHash::default()
+            });
+        *entry.digest(kind) = Some(digest.clone());
+        cache.insert(key, entry);
         if let Ok(encoded) = serde_json::to_vec_pretty(&cache) {
             if let Err(error) = write_file_atomic(cache_path, &encoded) {
                 append_client_log("hash", &format!("could not save file hash cache: {error}"));
             }
         }
     }
-    Ok(sha256)
+    Ok(digest)
+}
+
+fn cached_file_sha256(cache_path: &Path, path: &Path) -> Result<String, String> {
+    cached_file_digest(cache_path, path, FileDigest::Sha256, |path| {
+        Ok(hex_digest(&sha256_file(path, &[])?))
+    })
 }
 
 fn is_launcher_file(path: &Path) -> bool {
@@ -2943,34 +3025,98 @@ fn is_launcher_file(path: &Path) -> bool {
         .is_some_and(|value| value.eq_ignore_ascii_case("dol") || value.eq_ignore_ascii_case("elf"))
 }
 
-/// Matchmaking identity of the file Dolphin boots. A disc image is its plain SHA-256. A launcher
-/// only loads code from its SD card, so the SD card's digest is prepended as a salt; the same
-/// launcher with a different SD card is a different game.
-fn game_file_hash(
+/// A launcher only loads code from its SD card, so the SD card's digest is prepended as a salt;
+/// the same launcher with a different SD card is a different game.
+fn launcher_digest(
     cache_path: &Path,
-    launch_path: &Path,
+    launcher_path: &Path,
     sd_card_path: Option<&Path>,
-) -> Result<String, String> {
-    if !is_launcher_file(launch_path) {
-        return cached_file_sha256(cache_path, launch_path);
-    }
+) -> Result<Vec<u8>, String> {
     let salt = match sd_card_path {
-        Some(sd_card_path) => decode_hex_digest(&cached_file_sha256(cache_path, sd_card_path)?)?,
+        Some(sd_card_path) => {
+            decode_hex_digest(&cached_file_sha256(cache_path, sd_card_path)?, 32)?
+        }
         None => Vec::new(),
     };
-    Ok(hex_digest(&sha256_file(launch_path, &salt)?))
+    Ok(sha256_file(launcher_path, &salt)?.to_vec())
 }
 
-/// Mirrors the boot selection in Dolphin's managed launch: the file it starts and the SD card it
-/// mounts for each matchmaking game, both resolved from the game configs as a launch resolves them.
+/// Hashes a disc image with Dolphin's own verifier. Dolphin hashes the raw disc its blob reader
+/// reconstructs, so an ISO and a lossless RVZ, WIA, GCZ, or CISO of one dump give the MD5 that
+/// Redump lists for it. Reading a dual-layer disc takes a while, so the result is cached.
+fn dolphin_disc_md5(disc_path: &Path) -> Result<String, String> {
+    let output_path = std::env::temp_dir().join(format!(
+        "brawlback-disc-hash-{}-{}.json",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos())
+    ));
+    let status = Command::new(bundled_dolphin_path()?)
+        .arg("--brawlback-disc-hash")
+        .arg(disc_path)
+        .arg("--brawlback-disc-hash-output")
+        .arg(&output_path)
+        .status()
+        .map_err(|error| format!("Could not start Dolphin to hash the disc: {error}"))?;
+    let result = fs::read(&output_path);
+    let _ = fs::remove_file(&output_path);
+
+    #[derive(Deserialize)]
+    struct DiscHashResult {
+        md5: Option<String>,
+        error: Option<String>,
+    }
+    let result: Option<DiscHashResult> = result
+        .ok()
+        .and_then(|encoded| serde_json::from_slice(&encoded).ok());
+    match result {
+        Some(DiscHashResult { md5: Some(md5), .. })
+            if status.success() && game_config::is_disc_hash(&md5) =>
+        {
+            Ok(md5)
+        }
+        Some(DiscHashResult {
+            error: Some(error), ..
+        }) => Err(format!("Could not hash {}: {error}", disc_path.display())),
+        _ => Err(format!(
+            "Dolphin could not hash {} (exit code {})",
+            disc_path.display(),
+            status
+                .code()
+                .map_or_else(|| "unknown".into(), |code| code.to_string())
+        )),
+    }
+}
+
+/// Matchmaking identity of one disc (or no disc) with an optional launcher in front of it.
+fn combined_game_hash(launcher: Option<&[u8]>, disc_md5: Option<&[u8]>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(launcher.unwrap_or_default());
+    hasher.update(disc_md5.unwrap_or_default());
+    hex_digest(&hasher.finalize())
+}
+
+#[derive(Debug)]
+struct LaunchedGameFiles {
+    game_path: PathBuf,
+    sd_card_path: Option<PathBuf>,
+    base_disc_path: Option<PathBuf>,
+    known_good_hashes: Vec<String>,
+}
+
+/// Mirrors the boot selection in Dolphin's managed launch: the file it starts, the SD card it
+/// mounts, and the base disc a launcher chain-loads, resolved from the game configs as a launch
+/// resolves them.
 fn launched_game_files(
     catalog: &GameConfigCatalog,
     game: &str,
     project_plus_sd_path: &str,
+    base_disc_path: &str,
     custom_game_path: &str,
     custom_game_id: &str,
     custom_game_revision: u16,
-) -> Result<(PathBuf, Option<PathBuf>), String> {
+) -> Result<LaunchedGameFiles, String> {
     let launch = resolve_launch_game(
         catalog,
         game,
@@ -2991,34 +3137,124 @@ fn launched_game_files(
         }
         None => None,
     };
-    Ok((launch.game_path, sd_card))
+    let base_disc = match launch.config.as_ref() {
+        Some(config) if !config.base_disc.is_empty() => {
+            let path = PathBuf::from(base_disc_path);
+            if base_disc_path.is_empty() || !path.is_file() {
+                return Err(format!(
+                    "Add one of these discs to Dolphin's game list: {}",
+                    config.base_disc.join(", ")
+                ));
+            }
+            Some(path)
+        }
+        _ => None,
+    };
+    Ok(LaunchedGameFiles {
+        game_path: launch.game_path,
+        sd_card_path: sd_card,
+        base_disc_path: base_disc,
+        known_good_hashes: launch
+            .config
+            .map(|config| config.known_good_hashes)
+            .unwrap_or_default(),
+    })
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GameHashes {
+    game_hash: String,
+    /// The game hashes this setup would have with each of its config's known-good discs, which
+    /// matchmaking also pairs it with.
+    accepted_game_hashes: Vec<String>,
+}
+
+/// The queue's view of a game: SHA-256 over the launcher digest (if it boots a launcher) and the
+/// MD5 of the disc it boots or chain-loads. The config's known-good discs stand in for the
+/// player's own to list the other setups this one plays with.
+fn game_hashes(
+    cache_path: &Path,
+    files: &LaunchedGameFiles,
+    disc_md5: impl Fn(&Path) -> Result<String, String>,
+) -> Result<GameHashes, String> {
+    let (launcher, disc_path) = if is_launcher_file(&files.game_path) {
+        (
+            Some(launcher_digest(
+                cache_path,
+                &files.game_path,
+                files.sd_card_path.as_deref(),
+            )?),
+            files.base_disc_path.as_deref(),
+        )
+    } else {
+        (None, Some(files.game_path.as_path()))
+    };
+    let Some(disc_path) = disc_path else {
+        return Ok(GameHashes {
+            game_hash: combined_game_hash(launcher.as_deref(), None),
+            accepted_game_hashes: Vec::new(),
+        });
+    };
+    let disc = decode_hex_digest(
+        &cached_file_digest(cache_path, disc_path, FileDigest::DiscMd5, disc_md5)?,
+        16,
+    )?;
+    let accepted_game_hashes = files
+        .known_good_hashes
+        .iter()
+        .map(|hash| {
+            Ok(combined_game_hash(
+                launcher.as_deref(),
+                Some(&decode_hex_digest(hash, 16)?),
+            ))
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(GameHashes {
+        game_hash: combined_game_hash(launcher.as_deref(), Some(&disc)),
+        accepted_game_hashes,
+    })
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn resolve_game_hash(
     game: String,
     project_plus_sd_path: String,
+    base_disc_path: String,
     custom_game_path: String,
     custom_game_id: String,
     custom_game_revision: u16,
-) -> Result<String, String> {
+) -> Result<GameHashes, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (launch_path, sd_card_path) = launched_game_files(
+        let files = launched_game_files(
             &load_game_configs()?,
             &game,
             &project_plus_sd_path,
+            &base_disc_path,
             &custom_game_path,
             &custom_game_id,
             custom_game_revision,
         )?;
-        game_file_hash(
-            &file_hash_cache_path()?,
-            &launch_path,
-            sd_card_path.as_deref(),
-        )
+        game_hashes(&file_hash_cache_path()?, &files, dolphin_disc_md5)
     })
     .await
     .map_err(|error| format!("Game file hashing failed: {error}"))?
+}
+
+/// The disc MD5 Dolphin's Verify tab shows for `path`, for adding to a config's known-good list.
+#[tauri::command]
+async fn hash_disc(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        cached_file_digest(
+            &file_hash_cache_path()?,
+            Path::new(&path),
+            FileDigest::DiscMd5,
+            dolphin_disc_md5,
+        )
+    })
+    .await
+    .map_err(|error| format!("Disc hashing failed: {error}"))?
 }
 
 #[cfg(test)]
@@ -3033,8 +3269,25 @@ mod game_hash_tests {
         root
     }
 
+    /// Stands in for Dolphin: a disc's "MD5" is its first 16 bytes, repeated as needed.
+    fn fake_disc_md5(path: &Path) -> Result<String, String> {
+        let bytes = fs::read(path).map_err(|error| error.to_string())?;
+        Ok(hex_digest(
+            &bytes.iter().copied().cycle().take(16).collect::<Vec<_>>(),
+        ))
+    }
+
+    fn files(game: &Path, sd: Option<&Path>, disc: Option<&Path>) -> LaunchedGameFiles {
+        LaunchedGameFiles {
+            game_path: game.to_path_buf(),
+            sd_card_path: sd.map(Path::to_path_buf),
+            base_disc_path: disc.map(Path::to_path_buf),
+            known_good_hashes: Vec::new(),
+        }
+    }
+
     #[test]
-    fn disc_images_hash_their_bytes_and_ignore_the_sd_card() {
+    fn discs_hash_as_dolphin_verifies_them_and_ignore_the_sd_card() {
         let root = test_root("disc");
         let cache = root.join("cache.json");
         let iso = root.join("game.iso");
@@ -3042,35 +3295,85 @@ mod game_hash_tests {
         fs::write(&iso, b"disc image").expect("write disc");
         fs::write(&sd, b"sd card").expect("write SD");
 
-        let expected = format!("{:x}", Sha256::digest(b"disc image"));
-        assert_eq!(game_file_hash(&cache, &iso, None).unwrap(), expected);
-        assert_eq!(game_file_hash(&cache, &iso, Some(&sd)).unwrap(), expected);
+        let disc_md5 = decode_hex_digest(&fake_disc_md5(&iso).unwrap(), 16).unwrap();
+        let expected = format!("{:x}", Sha256::digest(&disc_md5));
+        let hashes = game_hashes(&cache, &files(&iso, None, None), fake_disc_md5).unwrap();
+        assert_eq!(hashes.game_hash, expected);
+        assert!(hashes.accepted_game_hashes.is_empty());
+        let with_sd = game_hashes(&cache, &files(&iso, Some(&sd), None), fake_disc_md5).unwrap();
+        assert_eq!(with_sd.game_hash, expected);
         fs::remove_dir_all(root).expect("remove hash fixture");
     }
 
     #[test]
-    fn launchers_are_salted_with_the_sd_card_digest() {
+    fn launchers_are_salted_with_the_sd_card_and_their_base_disc() {
         let root = test_root("launcher");
         let cache = root.join("cache.json");
         let launcher = root.join("Launcher.DOL");
         let first_sd = root.join("first.raw");
         let second_sd = root.join("second.raw");
+        let first_disc = root.join("first.iso");
+        let second_disc = root.join("second.rvz");
         fs::write(&launcher, b"launcher code").expect("write launcher");
         fs::write(&first_sd, b"first sd").expect("write first SD");
         fs::write(&second_sd, b"second sd").expect("write second SD");
+        fs::write(&first_disc, b"first disc").expect("write first disc");
+        fs::write(&second_disc, b"second disc").expect("write second disc");
 
         let mut salted = Sha256::digest(b"first sd").to_vec();
         salted.extend_from_slice(b"launcher code");
-        let first = game_file_hash(&cache, &launcher, Some(&first_sd)).unwrap();
-        assert_eq!(first, format!("{:x}", Sha256::digest(&salted)));
-        assert_ne!(
-            first,
-            game_file_hash(&cache, &launcher, Some(&second_sd)).unwrap()
-        );
+        let launcher_only = Sha256::digest(&salted).to_vec();
+        let hash = |sd: &Path, disc: Option<&Path>| {
+            game_hashes(&cache, &files(&launcher, Some(sd), disc), fake_disc_md5)
+                .unwrap()
+                .game_hash
+        };
         assert_eq!(
-            game_file_hash(&cache, &launcher, None).unwrap(),
-            format!("{:x}", Sha256::digest(b"launcher code"))
+            hash(&first_sd, None),
+            format!("{:x}", Sha256::digest(&launcher_only))
         );
+        let mut with_disc = launcher_only.clone();
+        with_disc.extend(decode_hex_digest(&fake_disc_md5(&first_disc).unwrap(), 16).unwrap());
+        assert_eq!(
+            hash(&first_sd, Some(&first_disc)),
+            format!("{:x}", Sha256::digest(&with_disc))
+        );
+        assert_ne!(
+            hash(&first_sd, Some(&first_disc)),
+            hash(&second_sd, Some(&first_disc))
+        );
+        assert_ne!(
+            hash(&first_sd, Some(&first_disc)),
+            hash(&first_sd, Some(&second_disc))
+        );
+        fs::remove_dir_all(root).expect("remove hash fixture");
+    }
+
+    #[test]
+    fn known_good_discs_list_the_setups_a_player_accepts() {
+        let root = test_root("known-good");
+        let cache = root.join("cache.json");
+        let launcher = root.join("Launcher.dol");
+        let sd = root.join("sd.raw");
+        let rev1 = root.join("rev1.iso");
+        let rev2 = root.join("rev2.rvz");
+        fs::write(&launcher, b"launcher code").expect("write launcher");
+        fs::write(&sd, b"sd card").expect("write SD");
+        fs::write(&rev1, b"revision one disc").expect("write first disc");
+        fs::write(&rev2, b"revision two disc").expect("write second disc");
+        let known_good = vec![fake_disc_md5(&rev1).unwrap(), fake_disc_md5(&rev2).unwrap()];
+
+        let player = |disc: &Path| {
+            let mut files = files(&launcher, Some(&sd), Some(disc));
+            files.known_good_hashes = known_good.clone();
+            game_hashes(&cache, &files, fake_disc_md5).unwrap()
+        };
+        let (first, second) = (player(&rev1), player(&rev2));
+        assert_ne!(first.game_hash, second.game_hash);
+        // Each player's accepted list holds the other's game hash, as the server requires.
+        assert!(first.accepted_game_hashes.contains(&second.game_hash));
+        assert!(second.accepted_game_hashes.contains(&first.game_hash));
+        assert_eq!(first.accepted_game_hashes, second.accepted_game_hashes);
         fs::remove_dir_all(root).expect("remove hash fixture");
     }
 
@@ -3097,7 +3400,8 @@ mod game_hash_tests {
             serde_json::to_vec(&serde_json::json!({
                 "schema_version": 2, "type": "brawl_mod", "key": "brawl",
                 "game_id": "ID-vBrawl Netplay Launcher", "revision": 0,
-                "launcher": { "bundled": "vBrawl Netplay Launcher.dol" }, "sd_card": "vBrawl.raw"
+                "launcher": { "bundled": "vBrawl Netplay Launcher.dol" }, "sd_card": "vBrawl.raw",
+                "base_disc": ["RSBE01"], "known_good_hashes": ["ab".repeat(16)]
             }))
             .unwrap(),
         )
@@ -3117,40 +3421,65 @@ mod game_hash_tests {
         .expect("write Project+ config");
         let player_sd = root.join("Project+ SD.raw");
         fs::write(&player_sd, b"player sd").expect("write player SD");
+        let brawl_disc = root.join("brawl.iso");
+        fs::write(&brawl_disc, b"RSBE01").expect("write Brawl disc");
         let disc = root.join("melee.iso");
         fs::write(&disc, b"GALE01").expect("write disc");
         let catalog = GameConfigCatalog::load(&roots).expect("load catalog");
+        let brawl_disc_path = brawl_disc.to_string_lossy();
 
-        // A launcher hashes with its config's SD card, or the player's Project+ SD card.
-        let (launcher, sd) =
-            launched_game_files(&catalog, "brawl", "", "", "", 0).expect("Brawl files");
-        assert!(launcher.ends_with("vBrawl Netplay Launcher.dol"));
-        assert!(sd.is_some_and(|path| path.ends_with("vBrawl.raw")));
-        let (launcher, sd) = launched_game_files(
+        // A launcher hashes with its config's SD card and its base disc, and carries the config's
+        // known-good discs; it cannot hash without the base disc.
+        let brawl_files = launched_game_files(&catalog, "brawl", "", &brawl_disc_path, "", "", 0)
+            .expect("Brawl files");
+        assert!(brawl_files
+            .game_path
+            .ends_with("vBrawl Netplay Launcher.dol"));
+        assert!(brawl_files
+            .sd_card_path
+            .as_ref()
+            .is_some_and(|path| path.ends_with("vBrawl.raw")));
+        assert_eq!(brawl_files.base_disc_path, Some(brawl_disc.clone()));
+        assert_eq!(brawl_files.known_good_hashes, vec!["ab".repeat(16)]);
+        assert!(launched_game_files(&catalog, "brawl", "", "", "", "", 0)
+            .unwrap_err()
+            .contains("RSBE01"));
+
+        // Project+ uses the player's SD card; this fixture names no base disc.
+        let project_plus_files = launched_game_files(
             &catalog,
             "project-plus",
             &player_sd.to_string_lossy(),
             "",
             "",
+            "",
             0,
         )
         .expect("Project+ files");
-        assert!(launcher.ends_with("Project+ Netplay Launcher.dol"));
-        assert_eq!(sd, Some(player_sd.clone()));
-        assert!(launched_game_files(&catalog, "project-plus", "", "", "", 0).is_err());
+        assert!(project_plus_files
+            .game_path
+            .ends_with("Project+ Netplay Launcher.dol"));
+        assert_eq!(project_plus_files.sd_card_path, Some(player_sd.clone()));
+        assert_eq!(project_plus_files.base_disc_path, None);
+        assert!(project_plus_files.known_good_hashes.is_empty());
+        assert!(launched_game_files(&catalog, "project-plus", "", "", "", "", 0).is_err());
 
         // A disc from the game list hashes on its own; an unknown key is refused.
-        let (launcher, sd) = launched_game_files(
+        let disc_files = launched_game_files(
             &catalog,
             "dolphin:GALE01:2:0:0:0:0",
+            "",
             "",
             &disc.to_string_lossy(),
             "GALE01",
             2,
         )
         .expect("disc files");
-        assert_eq!((launcher, sd), (disc, None));
-        assert!(launched_game_files(&catalog, "missing", "", "", "", 0)
+        assert_eq!(
+            (disc_files.game_path, disc_files.sd_card_path),
+            (disc, None)
+        );
+        assert!(launched_game_files(&catalog, "missing", "", "", "", "", 0)
             .unwrap_err()
             .contains("No game config is installed"));
         fs::remove_dir_all(root).expect("remove hash fixture");
@@ -3163,16 +3492,27 @@ mod game_hash_tests {
         let iso = root.join("game.iso");
         fs::write(&iso, b"original").expect("write disc");
         let original = cached_file_sha256(&cache, &iso).unwrap();
+        let disc_md5 =
+            cached_file_digest(&cache, &iso, FileDigest::DiscMd5, fake_disc_md5).unwrap();
 
-        // Prove the cache is consulted by planting a sentinel digest for the unchanged file.
+        // Prove the cache is consulted by planting sentinel digests for the unchanged file.
         let mut entries: FileHashCache =
             serde_json::from_slice(&fs::read(&cache).expect("read cache")).expect("decode cache");
         assert_eq!(entries.len(), 1);
-        entries
-            .values_mut()
-            .for_each(|entry| entry.sha256 = "0".repeat(64));
+        let entry = entries.values_mut().next().unwrap();
+        assert_eq!(entry.sha256.as_deref(), Some(original.as_str()));
+        assert_eq!(entry.disc_md5.as_deref(), Some(disc_md5.as_str()));
+        entry.sha256 = Some("0".repeat(64));
+        entry.disc_md5 = Some("1".repeat(32));
         fs::write(&cache, serde_json::to_vec(&entries).unwrap()).expect("plant sentinel");
         assert_eq!(cached_file_sha256(&cache, &iso).unwrap(), "0".repeat(64));
+        assert_eq!(
+            cached_file_digest(&cache, &iso, FileDigest::DiscMd5, |_| Err(
+                "Dolphin should not run for a cached disc".into()
+            ))
+            .unwrap(),
+            "1".repeat(32)
+        );
 
         fs::write(&iso, b"modified and longer").expect("rewrite disc");
         let changed = cached_file_sha256(&cache, &iso).unwrap();
@@ -3181,6 +3521,11 @@ mod game_hash_tests {
             format!("{:x}", Sha256::digest(b"modified and longer"))
         );
         assert_ne!(changed, original);
+        // The stale disc MD5 went with the old file.
+        assert_eq!(
+            cached_file_digest(&cache, &iso, FileDigest::DiscMd5, fake_disc_md5).unwrap(),
+            fake_disc_md5(&iso).unwrap()
+        );
         fs::remove_dir_all(root).expect("remove hash fixture");
     }
 }
@@ -3291,6 +3636,7 @@ mod game_launch_tests {
             wii_nand_path: None,
             wii_save_data_bin_path: None,
             replay_folder: Some("Project+".into()),
+            known_good_hashes: Vec::new(),
         };
 
         let mut memory_card = "card.raw".to_string();
@@ -4606,6 +4952,7 @@ pub fn run() {
             refresh_dolphin_game_list,
             resolve_match_session_config,
             resolve_game_hash,
+            hash_disc,
             list_game_configs,
             read_game_config,
             save_game_config,
@@ -4613,6 +4960,7 @@ pub fn run() {
             search_game_titles,
             import_game_config,
             export_game_config,
+            cancel_game_config_export,
             launch_dolphin,
             stop_dolphin,
             list_replays,
