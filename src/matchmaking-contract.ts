@@ -1,3 +1,4 @@
+import type { GameHashes } from "./app-model";
 import type { ControllerType, FrameBoundary, LatencyMode } from "./types";
 
 export interface SessionProposal {
@@ -30,9 +31,17 @@ export function buildSessionProposal(input: {
 
 export function buildQueueJoinRequest(
   game: string,
-  gameHash: string,
+  hashes: GameHashes,
   players: 2 | 4,
   proposal: SessionProposal,
 ) {
-  return { action: "queue_join" as const, game, game_hash: gameHash, mode: "unranked" as const, players, ...proposal };
+  return {
+    action: "queue_join" as const,
+    game,
+    game_hash: hashes.gameHash,
+    accepted_game_hashes: hashes.acceptedGameHashes,
+    mode: "unranked" as const,
+    players,
+    ...proposal,
+  };
 }

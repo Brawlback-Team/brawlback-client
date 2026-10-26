@@ -1,12 +1,29 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "type": "brawl_mod",
+  "name": "Super Smash Bros. Brawl",
+  "key": "brawl",
   "game_id": "ID-vBrawl Netplay Launcher",
   "revision": 0,
+  "launcher": {
+    "bundled": "vBrawl Netplay Launcher.dol"
+  },
+  "base_disc": ["RSBE01", "RSBP01", "RSBJ01", "RSBK01"],
   "frame_boundary": "vi_begin_field",
   "sd_card": "vBrawl_V4.raw",
   "gecko_codes": "codes.ini",
   "save": {
     "type": "wii_nand",
     "path": "nand"
-  }
+  },
+  "controller_tags": true,
+  "known_good_hashes": [
+    "d18726e6dfdc8bdbdad540b561051087",
+    "d8560b021835c9234c28be7ff9bcaaeb",
+    "5052e2e15f22772ab6ce4fd078221e96",
+    "52ce7160ced2505ad5e397477d0ea4fe",
+    "9f677c78eacb7e9b8617ab358082be32",
+    "1c4d6175e3cbb2614bd805d32aea7311"
+  ],
+  "replay_folder": "Brawl"
 }

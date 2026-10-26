@@ -6,6 +6,8 @@
 # Packaged/test installations and local state
 /Dolphin/
 /GameConfigs/
+/UserGameConfigs/
+/GameTDB/
 /test-clients/
 /brawlback-client.exe
 /brawlback-client.json

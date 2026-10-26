@@ -55,7 +55,7 @@ const settings = {
   latencyOverrideEnabled: false, latencyOverrideDelay: 1, latencyOverrideRollback: 5,
   maximumMatchPingMs: 300,
   brawlIsoPath: testBrawlIso, projectPlusSdPath: projectPlusSdPath ?? testProjectPlusSd,
-  otherGamesPath: "", setupComplete: true,
+  otherGamesPath: "", extraGameFiles: [], setupComplete: true,
 };
 
 function eventInbox() {
@@ -144,7 +144,7 @@ try {
   }));
   clients.forEach(({ socket }, index) => socket.send(JSON.stringify(
     // Every simulated peer runs the same game files, so they share one matchmaking hash.
-    matchmaking.buildQueueJoinRequest(matchmakingGame, "ab".repeat(32), playerCount, proposals[index]),
+    matchmaking.buildQueueJoinRequest(matchmakingGame, { gameHash: "ab".repeat(32), acceptedGameHashes: [] }, playerCount, proposals[index]),
   )));
 
   const probes = await Promise.all(probePromises);
