@@ -8,6 +8,9 @@ import { DesignGallery } from "./ui/DesignGallery";
 import "./theme/tokens.css";
 import "./styles.css";
 
+// Check if in dev mode or not
+const bInDevMode = import.meta.env.DEV;
+
 type Theme = "system" | "dark" | "blurple" | "light" | "highContrast";
 
 const validThemes: Theme[] = [
@@ -52,6 +55,29 @@ darkMode.addEventListener("change", () => {
 
 document.addEventListener("contextmenu", (event) =>
   event.preventDefault(),
+);
+
+// Block keyboard shortcuts for things you don't necessarily want
+const blockedWindowsShortcuts = new Set(["p", "j", "f", "g"]);
+const blockedWindowsFunctionKeys = new Set(["f3"]);
+
+// only add refresh if not in dev mode
+if (!bInDevMode) {
+  blockedWindowsShortcuts.add("r");
+  blockedWindowsFunctionKeys.add("f5");
+}
+
+document.addEventListener("keydown", (evt) => {
+  const key = evt.key.toLowerCase();
+  // Nuke windows print, downloads, find, focus and refresh
+  if ((evt.ctrlKey || evt.metaKey) && blockedWindowsShortcuts.has(key)) {
+    evt.preventDefault();
+  }
+  // Nuke find, refresh
+  if (blockedWindowsFunctionKeys.has(key)) {
+    evt.preventDefault();
+  }
+}, { capture: true }
 );
 
 createRoot(document.getElementById("root")!).render(
