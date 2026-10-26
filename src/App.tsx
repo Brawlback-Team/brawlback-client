@@ -790,6 +790,7 @@ function App() {
     return {
       customGame: customGameMapRef.current.get(game),
       baseDiscPath: resolveBaseDisc(definition?.baseDisc ?? [], dolphinGamesRef.current, settingsRef.current.brawlIsoPath),
+      supportsControllerTags: Boolean(definition?.controllerTags),
     };
   }
 

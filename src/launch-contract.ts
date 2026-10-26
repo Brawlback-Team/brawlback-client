@@ -5,6 +5,7 @@ import type { DolphinGame } from "./app-model";
 export interface LaunchGameFiles {
   customGame?: DolphinGame;
   baseDiscPath?: string;
+  supportsControllerTags?: boolean;
 }
 
 export function buildManagedLaunchRequest(

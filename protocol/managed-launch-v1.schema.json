@@ -44,6 +44,10 @@
     "project_plus_sd_path": { "type": "string" },
     "sd_card_path": { "type": "string" },
     "game_path": { "type": "string" },
+    "base_disc_path": { "type": "string" },
+    "replay_game_name": { "type": "string" },
+    "controller_tag": { "type": "string" },
+    "controller_profile": { "type": "string" },
     "game_id": { "type": "string" },
     "game_revision": { "type": "integer", "minimum": 0, "maximum": 65535 },
     "game_platform": { "type": "integer", "minimum": 0, "maximum": 255 },
@@ -92,7 +96,9 @@
       "then": {
         "required": [
           "brawl_iso_path", "project_plus_sd_path", "sd_card_path", "game_path",
-          "replay_path", "disable_project_plus_music"
+          "base_disc_path", "gecko_codes_path", "wii_save_data_bin_path",
+          "replay_game_name", "controller_tag", "controller_profile", "replay_path",
+          "disable_project_plus_music"
         ]
       }
     }

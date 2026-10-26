@@ -3,23 +3,24 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type {
-  ClientState,
-  ClientUpdateProgress,
-  DolphinExited,
-  DolphinGame,
-  DolphinStatus,
-  FileDragHandlers,
-  GameConfigCatalog,
-  GameConfigDocument,
-  GameConfigExportProgress,
-  GameConfigFileKind,
-  GameConfigSource,
-  GameHashes,
-  GameTitlePage,
-  ReplayEntry,
-  SaveGameConfigRequest,
-  SetupKind,
+import {
+  controllerTagSessionFields,
+  type ClientState,
+  type ClientUpdateProgress,
+  type DolphinExited,
+  type DolphinGame,
+  type DolphinStatus,
+  type FileDragHandlers,
+  type GameConfigCatalog,
+  type GameConfigDocument,
+  type GameConfigExportProgress,
+  type GameConfigFileKind,
+  type GameConfigSource,
+  type GameHashes,
+  type GameTitlePage,
+  type ReplayEntry,
+  type SaveGameConfigRequest,
+  type SetupKind,
 } from "../app-model";
 import type {
   ClientSettings,
@@ -184,7 +185,8 @@ export function listReplays(): Promise<ReplayEntry[]> {
   return invoke<ReplayEntry[]>("list_replays");
 }
 
-export function launchReplay(replay: ReplayEntry, settings: ClientSettings, { customGame, baseDiscPath }: LaunchGameFiles): Promise<void> {
+export function launchReplay(replay: ReplayEntry, settings: ClientSettings, { customGame, baseDiscPath, supportsControllerTags }: LaunchGameFiles): Promise<void> {
+  const controllerTag = controllerTagSessionFields(settings, Boolean(supportsControllerTags));
   return invoke("launch_replay", {
     replayPath: replay.path,
     game: replay.gameKey,
@@ -198,6 +200,8 @@ export function launchReplay(replay: ReplayEntry, settings: ClientSettings, { cu
     customGamePath: customGame?.path ?? "",
     customGameId: customGame?.gameId ?? "",
     customGameRevision: customGame?.revision ?? 0,
+    controllerTag: controllerTag.controller_tag,
+    controllerProfile: controllerTag.controller_profile,
   });
 }
 

@@ -2489,8 +2489,12 @@ struct ManagedReplayLaunchTicketV1 {
     project_plus_sd_path: String,
     sd_card_path: String,
     game_path: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
     base_disc_path: String,
+    gecko_codes_path: String,
+    wii_save_data_bin_path: String,
+    replay_game_name: String,
+    controller_tag: String,
+    controller_profile: String,
     replay_path: String,
     status_path: String,
     aspect_ratio: u8,
@@ -2501,6 +2505,87 @@ struct ManagedReplayLaunchTicketV1 {
     gamecube_memory_card_path: String,
     wii_nand_path: String,
     save_replays: bool,
+}
+
+struct ReplayTicketRequest {
+    native_replay: bool,
+    launch_id: String,
+    game: String,
+    replay_path: String,
+    status_path: String,
+    start_fullscreen: bool,
+    aspect_ratio: u8,
+    video_backend: String,
+    internal_resolution: u8,
+    disable_project_plus_music: bool,
+    controller_tag: String,
+    controller_profile: String,
+}
+
+fn prepare_replay_launch_ticket(
+    request: ReplayTicketRequest,
+    launch: &LaunchGame,
+    paths: ConfigLaunchPaths,
+    gamecube_memory_card_path: String,
+    wii_nand_path: String,
+) -> Result<ManagedReplayLaunchTicketV1, String> {
+    let replay_game_name = if request.native_replay {
+        launch
+            .config
+            .as_ref()
+            .and_then(|config| config.replay_folder.clone())
+            .ok_or_else(|| "This game does not support in-game replays".to_string())?
+    } else {
+        paths.replay_game_name.clone()
+    };
+    let user_sd_card = launch
+        .config
+        .as_ref()
+        .is_some_and(|config| matches!(config.sd_card, Some(ResolvedSdCard::UserFile(_))));
+    let ticket = ManagedReplayLaunchTicketV1 {
+        schema_version: 1,
+        mode: if request.native_replay {
+            "replay"
+        } else {
+            "netplay_replay"
+        },
+        match_id: request.launch_id,
+        game: request.game,
+        brawl_iso_path: paths.base_disc_path.clone(),
+        project_plus_sd_path: if user_sd_card {
+            paths.sd_card_path.clone()
+        } else {
+            String::new()
+        },
+        sd_card_path: paths.sd_card_path,
+        game_path: launch.game_path.to_string_lossy().into_owned(),
+        base_disc_path: paths.base_disc_path,
+        gecko_codes_path: paths.gecko_codes_path,
+        wii_save_data_bin_path: paths.wii_save_data_bin_path,
+        replay_game_name,
+        controller_tag: if request.native_replay {
+            request.controller_tag
+        } else {
+            String::new()
+        },
+        controller_profile: if request.native_replay {
+            request.controller_profile
+        } else {
+            String::new()
+        },
+        replay_path: request.replay_path,
+        status_path: request.status_path,
+        aspect_ratio: request.aspect_ratio,
+        video_backend: request.video_backend,
+        internal_resolution: request.internal_resolution,
+        disable_project_plus_music: request.disable_project_plus_music,
+        start_fullscreen: request.start_fullscreen,
+        gamecube_memory_card_path,
+        wii_nand_path,
+        save_replays: false,
+    };
+    validate_replay_launch_ticket(&ticket)?;
+    Ok(ticket)
 }
 
 fn validate_replay_launch_ticket(ticket: &ManagedReplayLaunchTicketV1) -> Result<(), String> {
@@ -2528,6 +2613,14 @@ fn validate_replay_launch_ticket(ticket: &ManagedReplayLaunchTicketV1) -> Result
             "A managed launch cannot use a GameCube memory card and Wii NAND override together"
                 .into(),
         );
+    }
+    if ticket.mode == "replay"
+        && (ticket.brawl_iso_path.is_empty() || ticket.replay_game_name.is_empty())
+    {
+        return Err("The in-game replay configuration is incomplete".into());
+    }
+    if ticket.controller_tag.is_empty() != ticket.controller_profile.is_empty() {
+        return Err("The replay controller profile is incomplete".into());
     }
     Ok(())
 }
@@ -3685,6 +3778,93 @@ mod game_launch_tests {
     }
 
     #[test]
+    fn replay_tickets_preserve_resolved_game_config_files() {
+        let config = ResolvedGameConfig {
+            key: Some("project-plus".into()),
+            name: Some("Project+".into()),
+            game_id: "ID-Project+ Netplay Launcher".into(),
+            revision: 0,
+            launcher_path: Some(PathBuf::from("Launcher/Project+ Netplay Launcher.dol")),
+            base_disc: vec!["RSBE01".into()],
+            frame_boundary: Some(1),
+            gecko_codes_path: Some(PathBuf::from("GameConfigs/Project+/codes.ini")),
+            sd_card: Some(ResolvedSdCard::UserFile(GameConfigUserFile::ProjectPlusSd)),
+            gamecube_memory_card_path: None,
+            wii_nand_path: Some(PathBuf::from("GameConfigs/Project+/nand")),
+            wii_save_data_bin_path: Some(PathBuf::from("GameConfigs/Project+/save.bin")),
+            replay_folder: Some("Project+".into()),
+            known_good_hashes: Vec::new(),
+        };
+        let launch = LaunchGame {
+            game_path: PathBuf::from("Launcher/Project+ Netplay Launcher.dol"),
+            game_id: config.game_id.clone(),
+            revision: 0,
+            config: Some(config),
+        };
+        let make_paths = || ConfigLaunchPaths {
+            gecko_codes_path: "GameConfigs/Project+/codes.ini".into(),
+            sd_card_path: "Player Files/Project+ SD.raw".into(),
+            base_disc_path: "Games/Super Smash Bros. Brawl.iso".into(),
+            wii_save_data_bin_path: "GameConfigs/Project+/save.bin".into(),
+            replay_game_name: "Project+".into(),
+            sd_card_identity: Some("fixture".into()),
+        };
+        let request = |native_replay| ReplayTicketRequest {
+            native_replay,
+            launch_id: "replay-test".into(),
+            game: "project-plus".into(),
+            replay_path: if native_replay {
+                "Replays/Project+/fixture.bin".into()
+            } else {
+                "Replays/Netplay/fixture.npr".into()
+            },
+            status_path: "tickets/replay-test.status.json".into(),
+            start_fullscreen: false,
+            aspect_ratio: 5,
+            video_backend: "Vulkan".into(),
+            internal_resolution: 1,
+            disable_project_plus_music: true,
+            controller_tag: "P1".into(),
+            controller_profile: "00".repeat(46),
+        };
+
+        let native = prepare_replay_launch_ticket(
+            request(true),
+            &launch,
+            make_paths(),
+            String::new(),
+            "GameConfigs/Project+/nand".into(),
+        )
+        .expect("native replay ticket");
+        assert_eq!(native.sd_card_path, "Player Files/Project+ SD.raw");
+        assert_eq!(native.project_plus_sd_path, native.sd_card_path);
+        assert_eq!(native.base_disc_path, "Games/Super Smash Bros. Brawl.iso");
+        assert_eq!(native.brawl_iso_path, native.base_disc_path);
+        assert_eq!(native.gecko_codes_path, "GameConfigs/Project+/codes.ini");
+        assert_eq!(
+            native.wii_save_data_bin_path,
+            "GameConfigs/Project+/save.bin"
+        );
+        assert_eq!(native.wii_nand_path, "GameConfigs/Project+/nand");
+        assert_eq!(native.controller_tag, "P1");
+
+        let npr = prepare_replay_launch_ticket(
+            request(false),
+            &launch,
+            make_paths(),
+            String::new(),
+            "GameConfigs/Project+/nand".into(),
+        )
+        .expect("Netplay Replay ticket");
+        assert_eq!(npr.sd_card_path, native.sd_card_path);
+        assert_eq!(npr.gecko_codes_path, native.gecko_codes_path);
+        assert_eq!(npr.wii_save_data_bin_path, native.wii_save_data_bin_path);
+        assert_eq!(npr.wii_nand_path, native.wii_nand_path);
+        assert!(npr.controller_tag.is_empty());
+        assert!(npr.controller_profile.is_empty());
+    }
+
+    #[test]
     fn unicode_paths_with_spaces_and_portable_separators_survive_ticket_round_trip() {
         let root = test_root("unicode-paths").join("Brawlback テスト");
         let game = root.join("Game Configs").join("My Game ゲーム");
@@ -4726,6 +4906,8 @@ fn launch_replay(
     custom_game_path: String,
     custom_game_id: String,
     custom_game_revision: u16,
+    controller_tag: String,
+    controller_profile: String,
 ) -> Result<(), String> {
     // Keep ticket publication and process creation in one serialized lifecycle transition.
     let mut active = process_state
@@ -4791,67 +4973,26 @@ fn launch_replay(
     let _ = fs::remove_file(&status_path);
     let replay_path = replay.to_string_lossy().into_owned();
     let status_path_text = status_path.to_string_lossy().into_owned();
-    let ticket = if is_bin {
-        // In-game replays play through Dolphin's built-in Brawl replay mode, which boots the base
-        // disc itself and only accepts the replay folders it knows.
-        let replay_game = launch
-            .config
-            .as_ref()
-            .and_then(|config| config.replay_folder.clone())
-            .ok_or_else(|| "This game does not support in-game replays".to_string())?;
-        let user_sd_card = launch
-            .config
-            .as_ref()
-            .is_some_and(|config| matches!(config.sd_card, Some(ResolvedSdCard::UserFile(_))));
-        ManagedReplayLaunchTicketV1 {
-            schema_version: 1,
-            mode: "replay",
-            match_id: launch_id.clone(),
-            game: replay_game,
-            brawl_iso_path: paths.base_disc_path,
-            project_plus_sd_path: if user_sd_card {
-                paths.sd_card_path
-            } else {
-                String::new()
-            },
-            sd_card_path: String::new(),
-            game_path: String::new(),
-            base_disc_path: String::new(),
-            replay_path,
-            status_path: status_path_text,
-            aspect_ratio,
-            video_backend: video_backend.clone(),
-            internal_resolution,
-            disable_project_plus_music,
-            start_fullscreen,
-            gamecube_memory_card_path: String::new(),
-            wii_nand_path: String::new(),
-            save_replays: false,
-        }
-    } else {
-        ManagedReplayLaunchTicketV1 {
-            schema_version: 1,
-            mode: "netplay_replay",
-            match_id: launch_id.clone(),
+    let ticket = prepare_replay_launch_ticket(
+        ReplayTicketRequest {
+            native_replay: is_bin,
+            launch_id: launch_id.clone(),
             game,
-            brawl_iso_path: String::new(),
-            project_plus_sd_path: String::new(),
-            sd_card_path: paths.sd_card_path,
-            game_path: launch.game_path.to_string_lossy().into_owned(),
-            base_disc_path: paths.base_disc_path,
             replay_path,
             status_path: status_path_text,
+            start_fullscreen,
             aspect_ratio,
             video_backend: video_backend.clone(),
             internal_resolution,
             disable_project_plus_music,
-            start_fullscreen,
-            gamecube_memory_card_path,
-            wii_nand_path,
-            save_replays: false,
-        }
-    };
-    validate_replay_launch_ticket(&ticket)?;
+            controller_tag,
+            controller_profile,
+        },
+        &launch,
+        paths,
+        gamecube_memory_card_path,
+        wii_nand_path,
+    )?;
     publish_launch_ticket(&ticket_path, &ticket)?;
 
     let lifecycle_log = executable
