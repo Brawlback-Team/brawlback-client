@@ -166,19 +166,50 @@ export function ErrorToast({ message, onDismiss }: { message: string; onDismiss:
   </div>;
 }
 
+type Theme = "system" | "dark" | "blurple" | "light" | "highContrast";
+
+const validThemes: Theme[] = [
+  "system",
+  "dark",
+  "blurple",
+  "light",
+  "highContrast",
+];
+
 export function ThemeToggle() {
-  const [theme, setTheme] = useState<"dark" | "blurple" | "light" | "highContrast">(() => {
+  const [theme, setTheme] = useState<Theme>(() => {
     const savedTheme = localStorage.getItem("brawlback-theme");
-    return savedTheme === "blurple" || savedTheme === "light" || savedTheme === "highContrast"
-      ? savedTheme
-      : "dark";
+
+    return savedTheme && validThemes.includes(savedTheme as Theme)
+      ? (savedTheme as Theme)
+      : "system";
   });
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme =
-      theme === "light" ? "light" : "dark";
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const applyTheme = () => {
+      const resolvedTheme =
+        theme === "system"
+          ? media.matches
+            ? "dark"
+            : "light"
+          : theme;
+
+      document.documentElement.dataset.theme = resolvedTheme;
+      document.documentElement.style.colorScheme =
+        resolvedTheme === "light" ? "light" : "dark";
+    };
+
     localStorage.setItem("brawlback-theme", theme);
+
+    applyTheme();
+
+    media.addEventListener("change", applyTheme);
+
+    return () => {
+      media.removeEventListener("change", applyTheme);
+    };
   }, [theme]);
 
   return (
@@ -186,11 +217,10 @@ export function ThemeToggle() {
       <span>Theme</span>
       <select
         value={theme}
-        onChange={(event) =>
-          setTheme(event.target.value as "dark" | "blurple" | "light" | "highContrast")
-        }
+        onChange={(event) => setTheme(event.target.value as Theme)}
         aria-label="Choose color theme"
       >
+        <option value="system">System</option>
         <option value="dark">Dark</option>
         <option value="blurple">Blurple</option>
         <option value="light">Light</option>
