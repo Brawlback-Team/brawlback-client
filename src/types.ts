@@ -5,6 +5,7 @@ export interface User {
   email?: string;
   country_code?: string;
   avatar_url?: string;
+  connection_type?: "wifi" | "ethernet" | null;
 }
 
 export type LatencyMode = "safe" | "normal" | "aggressive";
@@ -147,7 +148,8 @@ export type ServerEvent =
   | { type: "game_lobby_closed"; lobby_id: string; reason: string }
   | { type: "match_cancelled"; match_id: string; reason: string }
   | MatchFound
-  | { type: "error"; error: string };
+  | { type: "error"; error: string }
+  | { type: "connection_type_updated"; user_id: string; connection_type: "wifi" | "ethernet" | null; };
 
 export interface ClientSettings {
   serverUrl: string;

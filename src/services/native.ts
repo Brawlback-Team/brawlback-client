@@ -221,3 +221,9 @@ export async function subscribeFileDrop(
       onPath(event.payload.paths[0]);
   });
 }
+
+export type ConnectionType = "wifi" | "ethernet" | null;
+
+export async function detectConnectionType(): Promise<ConnectionType> {
+  return invoke<ConnectionType>("detect_connection_type");
+}

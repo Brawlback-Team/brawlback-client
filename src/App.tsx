@@ -32,8 +32,10 @@ import {
 } from "./app-model";
 import {
   authenticateWithWorkOS,
+  type ConnectionType,
   configureDolphin,
   clientRuntimeInfo,
+  detectConnectionType,
   downloadClientUpdate,
   installClientUpdate,
   launchDolphinMatch,
@@ -451,6 +453,38 @@ function App() {
       setConnected(false);
     };
   }, [token, settings.serverUrl, stateLoaded]);
+
+  useEffect(() => {
+    if (!connected) return;
+    let cancelled = false;
+    let lastSent: ConnectionType | undefined;
+    const publishConnectionType = async () => {
+      let connectionType: ConnectionType;
+      try {
+        connectionType = await detectConnectionType();
+      } catch {
+        return;
+      }
+      if (cancelled || connectionType === lastSent) return;
+      const socket = socketRef.current;
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      socket.send(
+        JSON.stringify({
+          action: "connection_type_update",
+          connection_type: connectionType,
+        }),
+      );
+      lastSent = connectionType;
+    };
+    void publishConnectionType();
+    const timer = window.setInterval(() => {
+      void publishConnectionType();
+    }, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [connected]);
 
   useEffect(() => {
     if (!connected) return;

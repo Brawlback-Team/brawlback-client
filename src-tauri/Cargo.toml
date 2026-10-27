@@ -22,3 +22,4 @@ rand = "0.9"
 url = "2"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+netdev = "0.47"
