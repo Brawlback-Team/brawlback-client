@@ -1,13 +1,21 @@
 import type { ClientSettings, MatchFound } from "./types";
 import type { DolphinGame } from "./app-model";
 
+/** What the client resolved for the matched game: the disc it boots, or a launcher's base disc. */
+export interface LaunchGameFiles {
+  customGame?: DolphinGame;
+  baseDiscPath?: string;
+  supportsControllerTags?: boolean;
+}
+
 export function buildManagedLaunchRequest(
   assignment: MatchFound,
   settings: ClientSettings,
-  customGame?: DolphinGame,
+  files: LaunchGameFiles = {},
   gamecubeMemoryCardPath = "",
   wiiNandPath = "",
 ) {
+  const { customGame, baseDiscPath } = files;
   return {
     assignment,
     saveReplays: settings.saveReplays,
@@ -21,7 +29,7 @@ export function buildManagedLaunchRequest(
     internalResolution: settings.internalResolution,
     latencyOverrideEnabled: settings.latencyOverrideEnabled,
     latencyOverrideDelay: settings.latencyOverrideDelay,
-    brawlIsoPath: settings.brawlIsoPath,
+    baseDiscPath: baseDiscPath ?? settings.brawlIsoPath,
     projectPlusSdPath: settings.projectPlusSdPath,
     gamecubeMemoryCardPath,
     wiiNandPath,

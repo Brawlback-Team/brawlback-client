@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { defaultSettings, games, type ActiveView, type AuthMode } from "../app-model";
+import { defaultSettings, type ActiveView, type AuthMode, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
 import type { GameLobbySummary, IncomingChallenge, User } from "../types";
 import { AuthView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
-import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SetupCallbacks } from "./overlays";
+import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type GameConfigSettingsProps, type SetupCallbacks } from "./overlays";
 
-type Scenario = "play" | "replays" | "settings" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
+type Scenario = "play" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
 
 const self: User = { id: "designer", username: "designer", display_name: "Designer Preview", email: "designer@example.com", country_code: "JP" };
 const users: User[] = [
@@ -24,6 +24,86 @@ const challenge: IncomingChallenge = {
   game: "project-plus",
   expires_at: new Date(Date.now() + 25_000).toISOString(),
   ping: { challengeId: "preview", state: "complete", pingMs: 84, jitterMs: 4, lossPercent: 0 },
+};
+const games: ReadonlyArray<GameOption> = [
+  { id: "project-plus", name: "Project+", category: "brawl_mod" },
+  { id: "brawl", name: "Super Smash Bros. Brawl", category: "brawl_mod" },
+  { id: "dolphin:GALE01:2:0:0:1:1", name: "Super Smash Bros. Melee", category: "game" },
+];
+const brawlDiscs = ["RSBE01", "RSBP01", "RSBJ01", "RSBK01"];
+const gameConfigCatalog: GameConfigCatalog = {
+  configs: [
+    { folder: "project-plus", source: "bundled", category: "brawl_mod", key: "project-plus", error: null, manifest: { schema_version: 2, type: "brawl_mod", name: "Project+", key: "project-plus", game_id: "ID-Project+ Netplay Launcher", revision: 0, launcher: { bundled: "Project+ Netplay Launcher.dol" }, base_disc: ["RSBE01"], frame_boundary: "vi_begin_field", sd_card: { user_file: "project_plus_sd" }, gecko_codes: "codes.ini", controller_tags: true, replay_folder: "Project+" } },
+    { folder: "vbrawl-netplay-launcher", source: "bundled", category: "brawl_mod", key: "brawl", error: null, manifest: { schema_version: 2, type: "brawl_mod", name: "Super Smash Bros. Brawl", key: "brawl", game_id: "ID-vBrawl Netplay Launcher", revision: 0, launcher: { bundled: "vBrawl Netplay Launcher.dol" }, base_disc: brawlDiscs, sd_card: "vBrawl_V4.raw", controller_tags: true, replay_folder: "Brawl" } },
+    { folder: "naruto-revolution-3-pal", source: "bundled", category: "game", key: null, error: null, manifest: { schema_version: 1, game_id: "RNEPDA", revision: 0, frame_boundary: "vi_end_field", gecko_codes: "codes.ini", save: { type: "wii_data_bin", path: "save.bin" } } },
+    { folder: "my-mod", source: "user", category: "brawl_mod", key: "config:ID-My Mod:0", error: "Launcher not chosen: pick your copy in Settings → Configs", manifest: { schema_version: 2, type: "brawl_mod", name: "My Brawl Mod", game_id: "ID-My Mod", revision: 0, launcher: { path: "" }, base_disc: ["RSBE01"] } },
+    { folder: "melee-netplay", source: "user", category: "game", key: null, error: null, manifest: { schema_version: 2, type: "game", name: "Super Smash Bros. Melee", game_id: "GALE01", revision: 2, frame_boundary: "vi_new_field", save: { type: "gamecube_memory_card", path: "C:\\Users\\Designer\\Documents\\Dolphin Emulator\\GC\\MemoryCardA.USA.raw" }, known_good_hashes: ["8c1a6e2f4b0d93a7c5e1f86b2d04a9c3", "d94f0b7c2e61a8355f0c9e4b7a1d26f8"] } },
+  ],
+  bundledLaunchers: ["Project+ Netplay Launcher.dol", "Project+ Offline Launcher.dol", "vBrawl Netplay Launcher.dol"],
+  bundledLauncherDirectory: null,
+};
+const previewTitles: GameTitle[] = [
+  { id: "GALE01", title: "Super Smash Bros. Melee" },
+  { id: "GALP01", title: "Super Smash Bros. Melee" },
+  { id: "RSBE01", title: "Super Smash Bros. Brawl" },
+  { id: "RSBP01", title: "Super Smash Bros. Brawl" },
+  { id: "RSBJ01", title: "Dairantou Smash Brothers X" },
+  { id: "RMCE01", title: "Mario Kart Wii" },
+  { id: "GM4E01", title: "Mario Kart: Double Dash!!" },
+  ...Array.from({ length: 40 }, (_, index) => ({ id: `PRV${String(index).padStart(3, "0")}`, title: `Preview Title ${index + 1}` })),
+].sort((left, right) => left.title.localeCompare(right.title));
+const importedPreview: GameConfigManifest = {
+  schema_version: 2, type: "brawl_mod", name: "Brawl Minus", game_id: "RSBE09", revision: 0,
+  sd_card: "", save: { type: "wii_nand", path: "" },
+};
+const gameConfigs: GameConfigSettingsProps = {
+  catalog: gameConfigCatalog,
+  dolphinGames: [],
+  callbacks: {
+    searchTitles: async (query, page, preferred) => {
+      const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const matches = previewTitles
+        .filter((entry) => terms.every((term) => `${entry.id} ${entry.title}`.toLowerCase().includes(term)))
+        .sort((left, right) => Number(preferred.includes(right.id)) - Number(preferred.includes(left.id)));
+      const pageCount = Math.max(1, Math.ceil(matches.length / 20));
+      const current = Math.min(page, pageCount - 1);
+      return { entries: matches.slice(current * 20, current * 20 + 20), total: matches.length, page: current, pageCount };
+    },
+    read: async (source, folder) => {
+      const config = gameConfigCatalog.configs.find((candidate) => candidate.source === source && candidate.folder === folder);
+      // Anything else was just imported: a shared config whose files each player chooses.
+      if (!config) return { source, folder, category: "brawl_mod", manifest: importedPreview, geckoCodes: "" };
+      return { source, folder, category: config.category!, manifest: config.manifest!, geckoCodes: "[Gecko]\n$Preview code\n04000000 60000000\n" };
+    },
+    save: async () => "my-mod",
+    remove: async () => undefined,
+    selectFile: async (kind) => kind === "disc" ? "C:\\Games\\Brawl Minus.iso" : kind === "sd_card" ? "C:\\Mods\\Brawl Minus\\sd.raw" : null,
+    importConfig: async (path) => {
+      if (!/\.(json|zip)$/i.test(path)) throw new Error(`${path} is not a game config; drop an exported .json or .zip, a config folder, or its game.json`);
+      return path.replace(/\.(json|zip)$/i, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    },
+    selectImport: async () => null,
+    exportConfig: async (folder, _name, withFiles) => `C:\\Users\\Designer\\Desktop\\${folder}.${withFiles ? "zip" : "json"}`,
+    hashConfig: async () => "3f9a2c7e51b04d8a96e2f1c0b7d54a8e",
+    // Browser drag events stand in for the native window's file drops.
+    subscribeDragDrop: async ({ onHover, onDrop }) => {
+      const over = (event: DragEvent) => { event.preventDefault(); onHover(true); };
+      const leave = () => onHover(false);
+      const drop = (event: DragEvent) => {
+        event.preventDefault();
+        onHover(false);
+        onDrop([...(event.dataTransfer?.files ?? [])].map((file) => file.name));
+      };
+      window.addEventListener("dragover", over);
+      window.addEventListener("dragleave", leave);
+      window.addEventListener("drop", drop);
+      return () => {
+        window.removeEventListener("dragover", over);
+        window.removeEventListener("dragleave", leave);
+        window.removeEventListener("drop", drop);
+      };
+    },
+  },
 };
 const setupFiles: SetupCallbacks = {
   selectFile: async () => null,
@@ -121,7 +201,7 @@ export function DesignGallery() {
   const auth = scenario === "sign-in" || scenario === "register";
   return <>
     {auth ? <AuthView mode={authMode} error="" onModeChange={setAuthMode} onSubmit={async () => undefined} /> : <MainView {...mainProps} />}
-    {scenario === "settings" && <SettingsDialog user={self} settings={settings} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
+    {(scenario === "settings" || scenario === "settings-configs") && <SettingsDialog key={scenario} user={self} initialSection={scenario === "settings-configs" ? "configs" : "netplay"} settings={settings} gameConfigs={gameConfigs} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-sd" && <GameSetup settings={{ ...settings, projectPlusSdPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-games" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
@@ -129,7 +209,7 @@ export function DesignGallery() {
     {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
     {scenario === "update" && <UpdateDialog update={{ version: "0.2.0", downloadUrl: "https://example.invalid/client.zip", sha256: "preview", size: 1, publishedAt: new Date().toISOString() }} currentVersion="0.1.9" phase="downloading" progress={{ downloaded: 62, total: 100 }} onDownload={() => undefined} />}
     <label className="design-gallery-picker">Preview<select value={scenario} onChange={(event) => choose(event.target.value as Scenario)}>
-      <option value="play">Play</option><option value="replays">Replays</option><option value="settings">Settings</option><option value="setup-iso">Setup: ISO</option><option value="setup-sd">Setup: SD</option><option value="setup-games">Setup: Games folder</option><option value="create-lobby">Create lobby</option><option value="password-lobby">Private lobby</option><option value="challenge">Incoming challenge</option><option value="update">Client update</option><option value="sign-in">Sign in</option><option value="register">Register</option>
+      <option value="play">Play</option><option value="replays">Replays</option><option value="settings">Settings</option><option value="settings-configs">Settings: Configs</option><option value="setup-iso">Setup: ISO</option><option value="setup-sd">Setup: SD</option><option value="setup-games">Setup: Games folder</option><option value="create-lobby">Create lobby</option><option value="password-lobby">Private lobby</option><option value="challenge">Incoming challenge</option><option value="update">Client update</option><option value="sign-in">Sign in</option><option value="register">Register</option>
     </select></label>
   </>;
 }

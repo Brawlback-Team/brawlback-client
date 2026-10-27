@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { ClientUpdate, ClientUpdatePhase, ClientUpdateProgress, CreateLobbySubmission, GameId, GameOption, SetupKind } from "../app-model";
+import { createPortal } from "react-dom";
+import type { ClientUpdate, ClientUpdatePhase, ClientUpdateProgress, CreateLobbySubmission, GameConfigExportProgress, DolphinGame, GameConfigCatalog, GameId, GameOption, SetupKind } from "../app-model";
 import { defaultLobbyName, internalResolutionLabel, normalizeBrawlTag, setupFileName } from "../app-model";
 import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, GameLobbySummary, VideoBackend } from "../types";
 import type { User } from "../types";
 import { countries } from "../countries";
-import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, UserAvatar, ThemeToggle, } from "./shared";
+import { AnimatedDots, GameSelector, Icon, LatencyOverrideControls, ThemeToggle, UserAvatar } from "./shared";
+import { GameConfigSettings, type GameConfigCallbacks } from "./GameConfigSettings";
 
 export function CreateLobbyDialog({ defaultGame, displayName, settings, games, isAvailable, onSubmit, onClose }: { defaultGame: GameId; displayName: string; settings: ClientSettings; games: ReadonlyArray<GameOption>; isAvailable: (game: string) => boolean; onSubmit: (submission: CreateLobbySubmission) => void; onClose: () => void }) {
   const [game, setGame] = useState<GameId>(defaultGame);
@@ -62,6 +64,60 @@ export function PasswordLobbyDialog({ lobby, onJoin, onClose }: { lobby: GameLob
     <label>Password<input name="password" type="password" required maxLength={64} autoFocus autoComplete="current-password" /></label>
     <button className="primary" type="submit">Join lobby</button>
   </form></div>;
+}
+
+function formatExportBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
+}
+
+/**
+ * Covers the whole window while a config exports. Everything behind it is inert and keyboard
+ * shortcuts are swallowed, so nothing changes the config or its files mid-export.
+ */
+export function ExportLock({ name, withFiles, progress, cancelling, onCancel }: { name: string; withFiles: boolean; progress?: GameConfigExportProgress; cancelling: boolean; onCancel?: () => void }) {
+  const percent = progress && progress.total > 0 ? Math.min(100, Math.floor(progress.written * 100 / progress.total)) : undefined;
+  const dialog = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const root = document.getElementById("root");
+    if (root) root.inert = true;
+    // Keys still reach the overlay's own buttons, except Escape, which dialogs behind it listen for.
+    const swallow = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" && dialog.current?.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", swallow, true);
+    return () => {
+      if (root) root.inert = false;
+      window.removeEventListener("keydown", swallow, true);
+    };
+  }, []);
+
+  return createPortal(<div className="modal-backdrop export-lock-backdrop">
+    <section ref={dialog} className="modal export-lock" role="alertdialog" aria-modal="true" aria-labelledby="export-lock-title" aria-describedby="export-lock-detail" aria-busy="true">
+      <h2 id="export-lock-title">Exporting {name}<AnimatedDots /></h2>
+      <p id="export-lock-detail">{withFiles
+        ? "Copying the launcher, SD card, and save into a .zip. Large SD cards can take a minute."
+        : "Writing the config file."}</p>
+      {/* A plain .json export reports no progress, so its bar is indeterminate. */}
+      <div className="update-download" aria-live="polite">
+        <div><span>{progress ? `${formatExportBytes(progress.written)} of ${formatExportBytes(progress.total)}` : "Preparing"}</span>{percent !== undefined && <strong>{percent}%</strong>}</div>
+        {progress
+          ? <progress value={progress.written} max={Math.max(progress.total, 1)} aria-label={`Exporting: ${percent ?? 0}%`} />
+          : <progress aria-label="Exporting" />}
+      </div>
+      {onCancel && <footer>
+        <button type="button" className="secondary" disabled={cancelling} onClick={onCancel} autoFocus>{cancelling ? <>Cancelling<AnimatedDots /></> : "Cancel"}</button>
+      </footer>}
+    </section>
+  </div>, document.body);
 }
 
 export function UpdateDialog({ update, currentVersion, phase, progress, error, onDownload }: { update: ClientUpdate; currentVersion: string; phase: ClientUpdatePhase; progress: ClientUpdateProgress; error?: string; onDownload: () => void }) {
@@ -205,9 +261,15 @@ function InitialSetupWizard({ settings, onChange, onClose, files }: { settings: 
   </section></div>;
 }
 
-export type SettingsSection = "profile" | "netplay" | "controllers" | "graphics" | "game-files" | "debug";
+export type SettingsSection = "profile" | "netplay" | "controllers" | "graphics" | "game-files" | "configs" | "debug";
 
-export function SettingsDialog({ user, initialSection = "netplay", settings, onChange, onUpdateProfile, onOpenGravatar, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files }: { user: User; initialSection?: SettingsSection; settings: ClientSettings; onChange: (settings: ClientSettings) => void; onUpdateProfile: (changes: { displayName?: string; countryCode?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks }) {
+export interface GameConfigSettingsProps {
+  catalog: GameConfigCatalog;
+  dolphinGames: ReadonlyArray<DolphinGame>;
+  callbacks: GameConfigCallbacks;
+}
+
+export function SettingsDialog({ user, initialSection = "netplay", settings, onChange, onUpdateProfile, onOpenGravatar, onClose, onConfigureDolphin, onSelectOtherGamesFolder, files, gameConfigs }: { user: User; initialSection?: SettingsSection; settings: ClientSettings; onChange: (settings: ClientSettings) => void; onUpdateProfile: (changes: { displayName?: string; countryCode?: string }) => Promise<void>; onOpenGravatar: () => Promise<void>; onClose: () => void; onConfigureDolphin: () => Promise<void>; onSelectOtherGamesFolder: () => Promise<string | null>; files: SetupCallbacks; gameConfigs: GameConfigSettingsProps }) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
@@ -267,6 +329,7 @@ export function SettingsDialog({ user, initialSection = "netplay", settings, onC
         <li className={section === "controllers" ? "active" : ""}><a href="#settings-controllers" aria-current={section === "controllers" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("controllers"); }}><Icon name="gamepad" className="settings-menu-icon" /><strong>Controllers</strong></a></li>
         <li className={section === "graphics" ? "active" : ""}><a href="#settings-graphics" aria-current={section === "graphics" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("graphics"); }}><Icon name="display" className="settings-menu-icon" /><strong>Graphics</strong></a></li>
         <li className={section === "game-files" ? "active" : ""}><a href="#settings-game-files" aria-current={section === "game-files" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("game-files"); }}><Icon name="files" className="settings-menu-icon" /><strong>Game Files</strong></a></li>
+        <li className={section === "configs" ? "active" : ""}><a href="#settings-configs" aria-current={section === "configs" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("configs"); }}><Icon name="play" className="settings-menu-icon" /><strong>Configs</strong></a></li>
         <li className={section === "debug" ? "active" : ""}><a href="#settings-debug" aria-current={section === "debug" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("debug"); }}><Icon name="debug" className="settings-menu-icon" /><strong>Debug</strong></a></li>
       </ul><ul className="settings-menu-list settings-menu-profile">
         <li className={section === "profile" ? "active" : ""}><a href="#settings-profile" aria-current={section === "profile" ? "page" : undefined} onClick={(event) => { event.preventDefault(); setActionError(""); setSection("profile"); }}><Icon name="user" className="settings-menu-icon" /><strong>Profile</strong></a></li>
@@ -293,7 +356,16 @@ export function SettingsDialog({ user, initialSection = "netplay", settings, onC
           <SettingsPathRow label="Brawl ISO" path={settings.brawlIsoPath} placeholder="No Brawl ISO selected" busy={selecting === "brawl"} onChange={() => void selectGameFile("brawl")} />
           <SettingsPathRow label="Project+ SD card" path={settings.projectPlusSdPath} placeholder="No Project+ SD card selected" busy={selecting === "project-plus"} onChange={() => void selectGameFile("project-plus")} />
           <SettingsPathRow label="Other games folder" path={settings.otherGamesPath} placeholder="No additional games folder selected" busy={selecting === "other-games"} onChange={() => void selectGamesFolder()} />
-        </> : <>
+          {settings.extraGameFiles.length > 0 && <div className="settings-file-row">
+            <strong>Added game discs</strong>
+            {settings.extraGameFiles.map((file) => <div className="settings-file-value" key={file}>
+              <span title={file}>{file}</span>
+              <button type="button" onClick={() => onChange({ ...settings, extraGameFiles: settings.extraGameFiles.filter((candidate) => candidate !== file) })}>Remove</button>
+            </div>)}
+          </div>}
+        </> : section === "configs" ? <GameConfigSettings catalog={gameConfigs.catalog} dolphinGames={gameConfigs.dolphinGames} callbacks={gameConfigs.callbacks} settings={settings} onAddGameFile={(path) => {
+          if (!settings.extraGameFiles.some((file) => file.toLocaleLowerCase() === path.toLocaleLowerCase())) onChange({ ...settings, extraGameFiles: [...settings.extraGameFiles, path] });
+        }} /> : <>
           <div><h3>Debug</h3></div>
           <label className="settings-toggle"><span><strong>Enable Netplay Replays</strong></span><input type="checkbox" checked={settings.enableNetplayReplays} onChange={(event) => onChange({ ...settings, enableNetplayReplays: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>
           <label className="settings-toggle"><span><strong>Enable Random Inputs</strong></span><input type="checkbox" checked={settings.enableRandomInputs} onChange={(event) => onChange({ ...settings, enableRandomInputs: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>

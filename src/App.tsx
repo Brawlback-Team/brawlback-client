@@ -2,16 +2,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
 import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, MatchProbe, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
 import {
+  buildGameDefinitions,
   defaultSettings,
   controllerTagSessionFields,
   controllerTypeForSession,
+  emptyGameConfigCatalog,
+  gameAvailability,
   normalizeControllerTagProfile,
+  configDiscPath,
   dolphinGameKey,
   gameName,
-  games,
   isAspectRatio,
   isInternalResolution,
   isVideoBackend,
+  resolveBaseDisc,
   rollbackWindowProposal,
   SAFE_LATENCY_MODE,
   type ActiveView,
@@ -21,8 +25,11 @@ import {
   type ClientUpdate,
   type ClientUpdatePhase,
   type ClientUpdateProgress,
+  type GameConfigExportProgress,
   type CreateLobbySubmission,
   type DolphinGame,
+  type GameConfigCatalog,
+  type GameDefinition,
   type GameOption,
   type GameId,
   type LaunchState,
@@ -36,18 +43,32 @@ import {
   configureDolphin,
   clientRuntimeInfo,
   detectConnectionType,
+  deleteGameConfig,
+  cancelGameConfigExport,
+  chooseGameConfigExportPath,
+  exportGameConfig,
+  preventWindowClose,
+  subscribeGameConfigExportProgress,
+  importGameConfig,
   downloadClientUpdate,
   installClientUpdate,
   launchDolphinMatch,
   launchReplay,
+  listGameConfigs,
   listReplays,
   loadClientState,
   openExternalUrl,
+  readGameConfig,
   refreshDolphinGameList,
   requestChallengeAttention,
+  hashDisc,
   resolveGameHash,
   resolveMatchSessionConfig,
   saveClientState,
+  saveGameConfig,
+  searchGameTitles,
+  selectGameConfigFile,
+  selectGameConfigImport,
   selectOtherGamesFolder,
   selectSetupFile,
   startPeerPing,
@@ -56,6 +77,7 @@ import {
   subscribeClientUpdateProgress,
   subscribePeerPingResult,
   subscribeDolphinStatus,
+  subscribeFileDragDrop,
   subscribeFileDrop,
   testServerOverride,
   testPlayerNumber,
@@ -65,7 +87,8 @@ import {
 import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
 import { MainView } from "./ui/MainView";
-import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SettingsSection, type SetupCallbacks } from "./ui/overlays";
+import { CreateLobbyDialog, ExportLock, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SettingsSection, type SetupCallbacks } from "./ui/overlays";
+import type { GameConfigCallbacks } from "./ui/GameConfigSettings";
 
 let nextMessageKey = 0;
 function messageKey(): string {
@@ -84,10 +107,14 @@ function App() {
   const testServerOverrideRef = useRef<string | null>(null);
   const [settings, setSettings] = useState(defaultSettings);
   const [dolphinGames, setDolphinGames] = useState<DolphinGame[]>([]);
+  const [dolphinGamesLoaded, setDolphinGamesLoaded] = useState(false);
+  const [gameConfigCatalog, setGameConfigCatalog] = useState<GameConfigCatalog>(emptyGameConfigCatalog);
   const [stateLoaded, setStateLoaded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("netplay");
   const [showSetup, setShowSetup] = useState(false);
+  const [exporting, setExporting] = useState<{ name: string; withFiles: boolean; progress?: GameConfigExportProgress; cancelling?: boolean } | null>(null);
+  const exportCancelled = useRef(false);
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [token, setToken] = useState("");
   const [user, setUser] = useState<User | null>(null);
@@ -127,6 +154,9 @@ function App() {
   const settingsRef = useRef(settings);
   const playerFilterRef = useRef(playerFilter);
   const customGameMapRef = useRef<Map<string, DolphinGame>>(new Map());
+  // Match launches run from socket handlers bound at connect time, so they read these refs.
+  const gameDefinitionsRef = useRef<Map<string, GameDefinition>>(new Map());
+  const dolphinGamesRef = useRef<DolphinGame[]>([]);
   const launchedMatchesRef = useRef<Set<string>>(new Set());
   const pendingMatchProbeRef = useRef<MatchProbe | null>(null);
   const queueAttemptRef = useRef(0);
@@ -283,6 +313,9 @@ function App() {
           brawlIsoPath: state.settings?.brawlIsoPath ?? defaultSettings.brawlIsoPath,
           projectPlusSdPath: state.settings?.projectPlusSdPath ?? defaultSettings.projectPlusSdPath,
           otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
+          extraGameFiles: Array.isArray(state.settings?.extraGameFiles)
+            ? state.settings.extraGameFiles.filter((file): file is string => typeof file === "string")
+            : defaultSettings.extraGameFiles,
           setupComplete: state.settings?.setupComplete ?? defaultSettings.setupComplete,
         };
         settingsRef.current = loadedSettings;
@@ -326,15 +359,20 @@ function App() {
   useEffect(() => {
     if (!stateLoaded) return;
     let disposed = false;
-    void refreshDolphinGameList(settings.otherGamesPath, settings.brawlIsoPath)
+    void refreshDolphinGameList(settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles)
       .then((result) => {
         if (disposed) return;
         customGameMapRef.current = new Map(result.map((game) => [dolphinGameKey(game), game]));
         setDolphinGames(result);
       })
-      .catch((reason) => { if (!disposed) setError(`Could not refresh Dolphin game list: ${String(reason)}`); });
+      .catch((reason) => { if (!disposed) setError(`Could not refresh Dolphin game list: ${String(reason)}`); })
+      .finally(() => { if (!disposed) setDolphinGamesLoaded(true); });
     return () => { disposed = true; };
-  }, [stateLoaded, settings.otherGamesPath, settings.brawlIsoPath]);
+  }, [stateLoaded, settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles.join("\n")]);
+
+  useEffect(() => {
+    if (stateLoaded) void reloadGameConfigs();
+  }, [stateLoaded]);
 
   useEffect(() => {
     if (!stateLoaded) return;
@@ -364,12 +402,6 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [loginTransition]);
 
-  useEffect(() => {
-    if (settings.brawlIsoPath && !settings.projectPlusSdPath) {
-      setQueueGame("brawl");
-      setChallengeGame("brawl");
-    }
-  }, [settings.brawlIsoPath, settings.projectPlusSdPath]);
 
   useEffect(() => {
     if (!stateLoaded || !token) return;
@@ -769,6 +801,33 @@ function App() {
     setUser(updated);
   }
 
+  async function reloadGameConfigs() {
+    try {
+      setGameConfigCatalog(await listGameConfigs());
+    } catch (reason) {
+      setError(`Could not load game configs: ${String(reason)}`);
+    }
+  }
+
+  /** Shows why a game cannot be played and opens setup when the missing piece is a setup file. */
+  function reportUnavailable(game: string, displayName = gameName(game, gameOptions)): boolean {
+    const definition = gameDefinitionMap.get(game);
+    const availability = gameAvailability(definition, settings, dolphinGames);
+    if (availability.available) return false;
+    setError(definition ? availability.reason ?? `${displayName} is not available` : `${displayName} is not in your Dolphin game list or game configs`);
+    if (availability.needsSetup) setShowSetup(true);
+    return true;
+  }
+
+  function launchFiles(game: string) {
+    const definition = gameDefinitionsRef.current.get(game);
+    return {
+      customGame: customGameMapRef.current.get(game),
+      baseDiscPath: resolveBaseDisc(definition?.baseDisc ?? [], dolphinGamesRef.current, settingsRef.current.brawlIsoPath),
+      supportsControllerTags: Boolean(definition?.controllerTags),
+    };
+  }
+
   async function sessionProposal(game: string) {
     const customGame = customGameMapRef.current.get(game);
     const sessionConfig = await resolveMatchSessionConfig(game, customGame);
@@ -778,7 +837,7 @@ function App() {
       frameBoundary: sessionConfig.frameBoundary,
       disableProjectPlusMusic: settingsRef.current.disableProjectPlusMusic,
       controllerType: controllerTypeForSession(settingsRef.current),
-      controllerTag: controllerTagSessionFields(settingsRef.current, game),
+      controllerTag: controllerTagSessionFields(settingsRef.current, Boolean(gameDefinitionsRef.current.get(game)?.controllerTags)),
     });
   }
 
@@ -794,11 +853,7 @@ function App() {
       setQueueState("idle");
       return;
     }
-    if (!isGameAvailable(queueGame)) {
-      setError(queueGame === "project-plus" ? "Select a Brawl ISO and Project+ SD card before matchmaking" : "Select a Brawl ISO before matchmaking");
-      setShowSetup(true);
-      return;
-    }
+    if (reportUnavailable(queueGame)) return;
     setMatch(null);
     setLaunchState("idle");
     // The first hash of a large disc image can take a while; a cancel bumps the attempt so a late
@@ -806,11 +861,11 @@ function App() {
     const attempt = ++queueAttemptRef.current;
     setQueueState("verifying");
     try {
-      const gameHash = await resolveGameHash(queueGame, settingsRef.current, customGameMapRef.current.get(queueGame));
+      const hashes = await resolveGameHash(queueGame, settingsRef.current, launchFiles(queueGame));
       const proposal = await sessionProposal(queueGame);
       if (attempt !== queueAttemptRef.current) return;
-      writeClientLog("matchmaking", `joining queue game=${queueGame} hash=${gameHash.slice(0, 12)} players=${partySize} maximum_ping_ms=${settingsRef.current.maximumMatchPingMs}`);
-      if (!send(buildQueueJoinRequest(queueGame, gameHash, partySize, proposal))) {
+      writeClientLog("matchmaking", `joining queue game=${queueGame} hash=${hashes.gameHash.slice(0, 12)} accepted=${hashes.acceptedGameHashes.length} players=${partySize} maximum_ping_ms=${settingsRef.current.maximumMatchPingMs}`);
+      if (!send(buildQueueJoinRequest(queueGame, hashes, partySize, proposal))) {
         setQueueState("idle");
         return;
       }
@@ -824,10 +879,7 @@ function App() {
   }
 
   async function joinGameLobby(lobby: GameLobbySummary, password = "") {
-    if (!isGameAvailable(lobby.game)) {
-      setError(`${lobby.game_name || gameName(lobby.game, gameOptions)} is not available in your Dolphin game list`);
-      return;
-    }
+    if (reportUnavailable(lobby.game, lobby.game_name || gameName(lobby.game, gameOptions))) return;
     if (lobby.password_protected && !password) {
       setPasswordLobby(lobby);
       return;
@@ -840,10 +892,7 @@ function App() {
   }
 
   async function createGameLobby(submission: CreateLobbySubmission) {
-    if (!isGameAvailable(submission.game)) {
-      setError(`${gameName(submission.game, gameOptions)} is not available`);
-      return;
-    }
+    if (reportUnavailable(submission.game)) return;
     const updatedSettings = {
       ...settingsRef.current,
       latencyMode: SAFE_LATENCY_MODE,
@@ -869,11 +918,7 @@ function App() {
   }
 
   async function challengePlayer(player: User) {
-    if (!isGameAvailable(challengeGame)) {
-      setError(challengeGame === "project-plus" ? "Project+ is not configured" : "Brawl is not configured");
-      setShowSetup(true);
-      return;
-    }
+    if (reportUnavailable(challengeGame)) return;
     try {
       send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, ...(await sessionProposal(challengeGame)) });
     } catch (reason) {
@@ -884,11 +929,7 @@ function App() {
 
   async function respondToChallenge(accept: boolean) {
     if (!incomingChallenge) return;
-    if (accept && !isGameAvailable(incomingChallenge.game)) {
-      setError(`${gameName(incomingChallenge.game, gameOptions)} is not configured`);
-      setShowSetup(true);
-      return;
-    }
+    if (accept && reportUnavailable(incomingChallenge.game)) return;
     try {
       send({ action: "challenge_respond", challenge_id: incomingChallenge.challenge_id, accept, ...(await sessionProposal(incomingChallenge.game)) });
     } catch (reason) {
@@ -904,15 +945,7 @@ function App() {
     setLaunchState("launching");
     setError("");
     try {
-      const launchParameters = games.find((game) => game.id === ticket.game)?.launch;
-      const customGame = customGameMapRef.current.get(ticket.game);
-      await launchDolphinMatch(
-        ticket,
-        settingsRef.current,
-        customGame,
-        launchParameters?.gamecubeMemoryCardPath,
-        launchParameters?.wiiNandPath,
-      );
+      await launchDolphinMatch(ticket, settingsRef.current, launchFiles(ticket.game));
     } catch (reason) {
       launchedMatchesRef.current.delete(ticket.match_id);
       setLaunchState("failed");
@@ -970,7 +1003,7 @@ function App() {
   async function playReplay(replay: ReplayEntry) {
     setError("");
     try {
-      await launchReplay(replay, settingsRef.current, customGameMapRef.current.get(replay.gameKey));
+      await launchReplay(replay, settingsRef.current, launchFiles(replay.gameKey));
     } catch (reason) {
       setError(`Could not play replay: ${String(reason)}`);
     }
@@ -999,49 +1032,29 @@ function App() {
     if (activeView === "replays") void refreshReplays();
   }, [activeView]);
 
-  const customGameMap = useMemo(() => {
-    const result = new Map<string, DolphinGame>();
-    for (const game of dolphinGames) result.set(dolphinGameKey(game), game);
-    return result;
-  }, [dolphinGames]);
-  const gameOptions = useMemo<ReadonlyArray<GameOption>>(() => {
-    const knownBrawlIds = new Set(["RSBE01", "RSBP01", "RSBJ01", "RSBK01"]);
-    const vbrawlGames = dolphinGames.filter((game) => game.gameId.startsWith("ID-vBrawl"));
-    const brawlBanner =
-      vbrawlGames.find((game) => game.gameId.includes("Netplay"))?.bannerDataUrl ??
-      dolphinGames.find((game) => knownBrawlIds.has(game.gameId))?.bannerDataUrl;
-    const projectPlusGames = dolphinGames.filter((game) => game.gameId.startsWith("ID-Project+"));
-    const projectPlusBanner =
-      projectPlusGames.find((game) => game.gameId.includes("Netplay"))?.bannerDataUrl ??
-      projectPlusGames[0]?.bannerDataUrl;
-    const custom = [...customGameMap.entries()]
-      .filter(([, game]) =>
-        game.revision <= 255 &&
-        !knownBrawlIds.has(game.gameId) &&
-        !game.gameId.startsWith("ID-Project+") &&
-        !game.gameId.startsWith("ID-vBrawl"))
-      .map(([id, game]) => ({
-        id,
-        name: `${game.name} · ${game.gameId} · ${game.regionName || "Unknown region"} · Rev ${game.revision}`,
-      }))
-      .sort((left, right) => left.name.localeCompare(right.name));
-    return [
-      ...games.map((game) => ({
-        ...game,
-        bannerDataUrl: game.id === "project-plus" ? projectPlusBanner : brawlBanner,
-      })),
-      ...custom.map((game) => ({
-        ...game,
-        bannerDataUrl: customGameMap.get(game.id)?.bannerDataUrl,
-      })),
-    ];
-  }, [customGameMap, dolphinGames]);
+  const gameDefinitions = useMemo(() => buildGameDefinitions(gameConfigCatalog, dolphinGames), [gameConfigCatalog, dolphinGames]);
+  const gameDefinitionMap = useMemo(() => new Map(gameDefinitions.map((definition) => [definition.id, definition])), [gameDefinitions]);
+  const gameOptions = useMemo<ReadonlyArray<GameOption>>(
+    () => gameDefinitions.map(({ id, name, bannerDataUrl, category }) => ({ id, name, bannerDataUrl, category })),
+    [gameDefinitions],
+  );
+  useEffect(() => {
+    gameDefinitionsRef.current = gameDefinitionMap;
+    dolphinGamesRef.current = dolphinGames;
+  }, [gameDefinitionMap, dolphinGames]);
   const sortedUsers = useMemo(() => [...online.values()].sort((a, b) => a.display_name.localeCompare(b.display_name)), [online]);
   function isGameAvailable(game: string): boolean {
-    if (game.startsWith("dolphin:")) return customGameMap.has(game);
-    if (!settings.brawlIsoPath) return false;
-    return game !== "project-plus" || Boolean(settings.projectPlusSdPath);
+    return gameAvailability(gameDefinitionMap.get(game), settings, dolphinGames).available;
   }
+
+  // Default to a playable game once Dolphin has reported the game list.
+  useEffect(() => {
+    if (!dolphinGamesLoaded) return;
+    const firstAvailable = gameDefinitions.find((definition) => gameAvailability(definition, settings, dolphinGames).available)?.id;
+    if (!firstAvailable) return;
+    if (!isGameAvailable(queueGame)) setQueueGame(firstAvailable);
+    if (!isGameAvailable(challengeGame)) setChallengeGame(firstAvailable);
+  }, [dolphinGamesLoaded, gameDefinitions, settings.brawlIsoPath, settings.projectPlusSdPath]);
   const filteredUsers = useMemo(() => {
     const query = playerFilter.trim().toLocaleLowerCase();
     if (!query) return sortedUsers;
@@ -1058,6 +1071,57 @@ function App() {
     return replays.filter((entry) => (!replayFolder || entry.folder === replayFolder) && (!query || entry.fileName.toLocaleLowerCase().includes(query) || entry.playerNames.some((player) => player.toLocaleLowerCase().includes(query)) || entry.characters.some((character) => character.toLocaleLowerCase().includes(query))));
   }, [replays, replayFolder, replayFilter]);
 
+  const gameConfigCallbacks: GameConfigCallbacks = {
+    read: readGameConfig,
+    save: async (request) => {
+      const folder = await saveGameConfig(request);
+      await reloadGameConfigs();
+      return folder;
+    },
+    remove: async (folder) => {
+      await deleteGameConfig(folder);
+      await reloadGameConfigs();
+    },
+    selectFile: selectGameConfigFile,
+    searchTitles: searchGameTitles,
+    importConfig: async (path) => {
+      const folder = await importGameConfig(path);
+      await reloadGameConfigs();
+      return folder;
+    },
+    selectImport: selectGameConfigImport,
+    exportConfig: async (folder, suggestedName, withFiles) => {
+      const destination = await chooseGameConfigExportPath(suggestedName, withFiles);
+      if (!destination) return null;
+      // The whole launcher is locked, and the window kept open, until the export finishes.
+      exportCancelled.current = false;
+      setExporting({ name: suggestedName, withFiles });
+      const allowClose = await preventWindowClose().catch(() => undefined);
+      const stopProgress = withFiles
+        ? await subscribeGameConfigExportProgress((progress) => setExporting((current) => current && { ...current, progress })).catch(() => undefined)
+        : undefined;
+      try {
+        await exportGameConfig(folder, destination, withFiles);
+        return destination;
+      } catch (reason) {
+        // A cancelled export ends like a cancelled save dialog: nothing written, nothing to report.
+        if (exportCancelled.current) return null;
+        throw reason;
+      } finally {
+        stopProgress?.();
+        allowClose?.();
+        setExporting(null);
+      }
+    },
+    hashConfig: async (folder) => {
+      const manifest = gameConfigCatalog.configs.find((candidate) => candidate.source === "user" && candidate.folder === folder)?.manifest;
+      const disc = manifest && configDiscPath(manifest, dolphinGames, settingsRef.current.brawlIsoPath);
+      if (!disc) throw new Error("Add this game's disc to Dolphin's game list before hashing it");
+      return hashDisc(disc);
+    },
+    subscribeDragDrop: subscribeFileDragDrop,
+  };
+
   const setupCallbacks: SetupCallbacks = {
     selectFile: selectSetupFile,
     selectOtherGamesFolder,
@@ -1070,8 +1134,13 @@ function App() {
   const overlays = <>
     {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} displayName={user?.display_name ?? "Player"} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
-    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} />}
+    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
+    {exporting && <ExportLock name={exporting.name} withFiles={exporting.withFiles} progress={exporting.progress} cancelling={Boolean(exporting.cancelling)} onCancel={exporting.withFiles ? () => {
+      exportCancelled.current = true;
+      setExporting((current) => current && { ...current, cancelling: true });
+      void cancelGameConfigExport();
+    } : undefined} />}
   </>;
 
   if (!stateLoaded) return <LoadingView />;

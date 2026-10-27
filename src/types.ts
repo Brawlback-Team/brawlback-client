@@ -174,5 +174,6 @@ export interface ClientSettings {
   brawlIsoPath: string;
   projectPlusSdPath: string;
   otherGamesPath: string;
+  extraGameFiles: string[];
   setupComplete: boolean;
 }

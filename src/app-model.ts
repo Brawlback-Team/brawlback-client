@@ -16,20 +16,21 @@ export interface ClientUpdateProgress {
   total: number;
 }
 export type ClientUpdatePhase = "prompt" | "downloading" | "installing";
+
+/** Bytes a zipped config export has written so far, out of its total. */
+export interface GameConfigExportProgress {
+  written: number;
+  total: number;
+}
 export type QueueState = "idle" | "verifying" | "searching" | "checking" | "matched";
 export type LaunchState = "idle" | "launching" | "connecting" | "started" | "failed";
 export type SetupKind = "brawl" | "project-plus";
-
-export interface GameLaunchParameters {
-  gamecubeMemoryCardPath?: string;
-  wiiNandPath?: string;
-}
 
 export interface GameOption {
   id: GameId;
   name: string;
   bannerDataUrl?: string;
-  launch?: GameLaunchParameters;
+  category?: GameConfigType;
 }
 
 export interface ClientState {
@@ -190,9 +191,9 @@ export function normalizeBrawlTag(value: string): string {
   return normalized.join("");
 }
 
-export function controllerTagSessionFields(settings: ClientSettings, game: string): { controller_tag: string; controller_profile: string } {
+export function controllerTagSessionFields(settings: ClientSettings, supportsControllerTags: boolean): { controller_tag: string; controller_profile: string } {
   const profile = settings.controllerTagProfile;
-  if (!profile.enabled || (game !== "brawl" && game !== "project-plus")) {
+  if (!profile.enabled || !supportsControllerTags) {
     return { controller_tag: "", controller_profile: "" };
   }
 
@@ -256,6 +257,7 @@ export const defaultSettings: ClientSettings = {
   brawlIsoPath: "",
   projectPlusSdPath: "",
   otherGamesPath: "",
+  extraGameFiles: [],
   setupComplete: false,
 };
 
@@ -298,11 +300,6 @@ export function isInternalResolution(value: unknown): value is number {
   return Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 12;
 }
 
-export const games: ReadonlyArray<GameOption> = [
-  { id: "project-plus", name: "Project+" },
-  { id: "brawl", name: "Super Smash Bros. Brawl" },
-];
-
 export function dolphinGameKey(game: Pick<DolphinGame, "gameId" | "revision" | "discNumber" | "platform" | "region" | "country">): string {
   return [
     "dolphin",
@@ -315,10 +312,291 @@ export function dolphinGameKey(game: Pick<DolphinGame, "gameId" | "revision" | "
   ].join(":");
 }
 
-export function gameName(game: string, options: ReadonlyArray<GameOption> = games): string {
+export function gameName(game: string, options: ReadonlyArray<GameOption> = []): string {
   return options.find((candidate) => candidate.id === game)?.name ?? game;
 }
 
 export function setupFileName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
+export type FrameBoundaryName = "brawl_hook" | "vi_begin_field" | "vi_end_field" | "vi_new_field" | "vi_pre_new_field" | "vi_pre_si_poll";
+export type GameConfigSaveType = "gamecube_memory_card" | "wii_nand" | "wii_data_bin";
+export type GameConfigUserFile = "project_plus_sd";
+export type GameConfigLauncher = { path: string } | { bundled: string };
+export type GameConfigSdCard = string | { user_file: GameConfigUserFile };
+export type GameConfigSource = "bundled" | "user";
+/** A Brawl mod is vanilla Brawl or anything built on it; a game is any other disc. */
+export type GameConfigType = "game" | "brawl_mod";
+
+export const gameConfigTypeLabels: Record<GameConfigType, string> = {
+  brawl_mod: "Brawl mod",
+  game: "Game",
+};
+
+/** The `game.json` document, with the snake_case keys it has on disk. */
+export interface GameConfigManifest {
+  schema_version: number;
+  type?: GameConfigType;
+  name?: string;
+  key?: string;
+  game_id: string;
+  revision: number;
+  launcher?: GameConfigLauncher;
+  base_disc?: string[];
+  frame_boundary?: FrameBoundaryName;
+  gecko_codes?: string;
+  sd_card?: GameConfigSdCard;
+  save?: { type: GameConfigSaveType; path: string };
+  controller_tags?: boolean;
+  replay_folder?: string;
+  known_good_hashes?: string[];
+}
+
+export interface GameConfigSummary {
+  folder: string;
+  source: GameConfigSource;
+  category: GameConfigType | null;
+  key: string | null;
+  manifest: GameConfigManifest | null;
+  error: string | null;
+}
+
+export interface GameConfigCatalog {
+  configs: GameConfigSummary[];
+  bundledLaunchers: string[];
+  bundledLauncherDirectory: string | null;
+}
+
+export const emptyGameConfigCatalog: GameConfigCatalog = { configs: [], bundledLaunchers: [], bundledLauncherDirectory: null };
+
+export interface GameConfigDocument {
+  folder: string;
+  source: GameConfigSource;
+  category: GameConfigType;
+  manifest: GameConfigManifest;
+  geckoCodes: string;
+}
+
+/** A file slot: one inside the config folder, the player's own file, or not chosen yet. */
+export type ConfigFileInput = { kind: "existing"; path: string } | { kind: "local"; path: string } | { kind: "unset" };
+export type LauncherInput = { kind: "bundled"; file: string } | ConfigFileInput;
+export type SdCardInput = { kind: "user_file"; user_file: GameConfigUserFile } | ConfigFileInput;
+export type GameConfigFileKind = "launcher" | "sd_card" | "disc" | GameConfigSaveType;
+
+export interface SaveGameConfigRequest {
+  folder: string | null;
+  type: GameConfigType;
+  name: string;
+  key: string | null;
+  gameId: string;
+  revision: number;
+  launcher: LauncherInput | null;
+  baseDisc: string[];
+  frameBoundary: FrameBoundaryName | null;
+  geckoCodes: string;
+  sdCard: SdCardInput | null;
+  save: { type: GameConfigSaveType; file: ConfigFileInput } | null;
+  controllerTags: boolean;
+  replayFolder: string | null;
+  knownGoodHashes: string[];
+}
+
+/** The server accepts at most this many known-good hashes in one queue request. */
+export const MAX_KNOWN_GOOD_HASHES = 32;
+
+/** A disc hash: the lowercase hex MD5 Dolphin's Verify tab shows and Redump lists. */
+export function isDiscHash(value: string): boolean {
+  return /^[0-9a-f]{32}$/.test(value);
+}
+
+/** Adds pasted disc hashes, separated by spaces, commas, or lines, to a known-good list. */
+export function addKnownGoodHashes(current: ReadonlyArray<string>, pasted: string): string[] {
+  const pastedHashes = pasted.split(/[\s,;]+/).filter(Boolean);
+  const invalid = pastedHashes.find((hash) => !isDiscHash(hash.toLowerCase()));
+  if (invalid) throw new Error(`${invalid} is not a disc hash; a disc hash is an MD5 of 32 hex characters`);
+  const added = [...new Set([...current, ...pastedHashes.map((hash) => hash.toLowerCase())])];
+  if (added.length > MAX_KNOWN_GOOD_HASHES) throw new Error(`A config can list at most ${MAX_KNOWN_GOOD_HASHES} known-good hashes`);
+  return added;
+}
+
+/** What the queue sends for a game: its own hash and the setups its known-good discs accept. */
+export interface GameHashes {
+  gameHash: string;
+  acceptedGameHashes: string[];
+}
+
+/** A playable game: a launcher config, or a disc from Dolphin's game list and its optional config. */
+export interface GameDefinition {
+  id: GameId;
+  name: string;
+  category: GameConfigType;
+  kind: "launcher" | "disc";
+  bannerDataUrl?: string;
+  disc?: DolphinGame;
+  baseDisc: string[];
+  requiresProjectPlusSd: boolean;
+  controllerTags: boolean;
+  error?: string;
+}
+
+export interface GameAvailability {
+  available: boolean;
+  reason?: string;
+  needsSetup?: boolean;
+}
+
+export interface FileDragHandlers {
+  onHover: (hovering: boolean) => void;
+  onDrop: (paths: string[]) => void;
+}
+
+/** A Wii or GameCube title from GameTDB. */
+export interface GameTitle {
+  id: string;
+  title: string;
+}
+
+export interface GameTitlePage {
+  entries: GameTitle[];
+  total: number;
+  page: number;
+  pageCount: number;
+}
+
+/** Whether a search query is itself a disc or channel ID, for titles GameTDB does not list. */
+export function gameIdFromQuery(query: string): string | undefined {
+  const id = query.trim().toUpperCase();
+  return /^[A-Z0-9]{4,6}$/.test(id) ? id : undefined;
+}
+
+/** The disc IDs the setup wizard accepts for the selected Brawl ISO. */
+export const BRAWL_DISC_IDS: ReadonlyArray<string> = ["RSBE01", "RSBP01", "RSBJ01", "RSBK01"];
+
+/** Whether a disc ID is Brawl's: any region, and modded ISOs that only change the maker code. */
+export function isBrawlDiscId(id: string): boolean {
+  return id.toUpperCase().startsWith("RSB");
+}
+
+/** The known-good Brawl ISOs every Brawl mod lists, as the bundled Project+ and Brawl configs do. */
+export const BRAWL_KNOWN_GOOD_HASHES: ReadonlyArray<string> = [
+  "d18726e6dfdc8bdbdad540b561051087",
+  "d8560b021835c9234c28be7ff9bcaaeb",
+  "5052e2e15f22772ab6ce4fd078221e96",
+  "52ce7160ced2505ad5e397477d0ea4fe",
+  "9f677c78eacb7e9b8617ab358082be32",
+  "1c4d6175e3cbb2614bd805d32aea7311",
+];
+
+/** The game ID Dolphin assigns to a DOL or ELF file. */
+export function launcherGameId(fileName: string): string {
+  const dot = fileName.lastIndexOf(".");
+  return `ID-${dot === -1 ? fileName : fileName.slice(0, dot)}`;
+}
+
+function comparablePath(path: string): string {
+  return path.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLocaleLowerCase();
+}
+
+function comparableDirectory(path: string): string {
+  const normalized = comparablePath(path);
+  return normalized.slice(0, Math.max(0, normalized.lastIndexOf("/")));
+}
+
+function usesProjectPlusSd(manifest: GameConfigManifest | null | undefined): boolean {
+  return typeof manifest?.sd_card === "object" && manifest.sd_card.user_file === "project_plus_sd";
+}
+
+// Brawl mods come first, then games; each alphabetically.
+const byCategoryAndName = (left: GameDefinition, right: GameDefinition) =>
+  Number(left.category === "game") - Number(right.category === "game") || left.name.localeCompare(right.name);
+
+export function buildGameDefinitions(catalog: GameConfigCatalog, dolphinGames: ReadonlyArray<DolphinGame>): GameDefinition[] {
+  const configs = catalog.configs.filter((config) => config.manifest);
+  const launcherConfigs = configs.filter((config) => config.manifest?.launcher && config.key);
+  const discConfigs = configs.filter((config) => !config.manifest?.launcher);
+  // Launcher files and the discs they chain-load are parts of other games, not games themselves,
+  // unless a config describes that disc directly (vanilla Brawl as a Brawl mod, for example).
+  const launcherIds = new Set(launcherConfigs.map((config) => config.manifest!.game_id));
+  const baseDiscIds = new Set(configs.flatMap((config) => config.manifest?.base_disc ?? []));
+  const launcherDirectory = catalog.bundledLauncherDirectory ? comparablePath(catalog.bundledLauncherDirectory) : undefined;
+
+  const launchers = launcherConfigs.map((config): GameDefinition => {
+    const manifest = config.manifest!;
+    const baseDisc = manifest.base_disc ?? [];
+    return {
+      id: config.key!,
+      name: manifest.name ?? config.key!,
+      category: config.category ?? "brawl_mod",
+      kind: "launcher",
+      bannerDataUrl: dolphinGames.find((game) => game.gameId === manifest.game_id)?.bannerDataUrl ??
+        dolphinGames.find((game) => baseDisc.includes(game.gameId))?.bannerDataUrl,
+      baseDisc,
+      requiresProjectPlusSd: usesProjectPlusSd(manifest),
+      controllerTags: Boolean(manifest.controller_tags),
+      error: config.error ?? undefined,
+    };
+  });
+
+  const discs = new Map<string, GameDefinition>();
+  for (const game of dolphinGames) {
+    if (game.revision > 255 || launcherIds.has(game.gameId)) continue;
+    if (launcherDirectory && comparableDirectory(game.path) === launcherDirectory) continue;
+    const id = dolphinGameKey(game);
+    if (discs.has(id)) continue;
+    const config = discConfigs.find((candidate) => candidate.manifest!.game_id === game.gameId && candidate.manifest!.revision === game.revision);
+    if (!config && baseDiscIds.has(game.gameId)) continue;
+    discs.set(id, {
+      id,
+      name: config?.manifest?.name ?? `${game.name} · ${game.gameId} · ${game.regionName || "Unknown region"} · Rev ${game.revision}`,
+      category: config?.category ?? "game",
+      kind: "disc",
+      bannerDataUrl: game.bannerDataUrl,
+      disc: game,
+      baseDisc: [],
+      requiresProjectPlusSd: usesProjectPlusSd(config?.manifest),
+      controllerTags: Boolean(config?.manifest?.controller_tags),
+      error: config?.error ?? undefined,
+    });
+  }
+  return [...launchers, ...discs.values()].sort(byCategoryAndName);
+}
+
+/**
+ * The disc a config's known-good hashes describe on this computer: the disc a game config boots,
+ * or the base disc a launcher chain-loads. Undefined when there is none to hash.
+ */
+export function configDiscPath(manifest: GameConfigManifest, dolphinGames: ReadonlyArray<DolphinGame>, brawlIsoPath: string): string | undefined {
+  if (manifest.launcher) return resolveBaseDisc(manifest.base_disc ?? [], dolphinGames, brawlIsoPath);
+  return dolphinGames.find((game) => game.gameId === manifest.game_id && game.revision === manifest.revision)?.path;
+}
+
+/**
+ * Picks the base disc a launcher chain-loads. The setup wizard's Brawl ISO is preferred when it
+ * qualifies, and stands in for the game list until Dolphin has reported it.
+ */
+export function resolveBaseDisc(baseDisc: ReadonlyArray<string>, dolphinGames: ReadonlyArray<DolphinGame>, brawlIsoPath: string): string | undefined {
+  if (baseDisc.length === 0) return undefined;
+  const candidates = dolphinGames
+    .filter((game) => baseDisc.includes(game.gameId))
+    .sort((left, right) => left.path.localeCompare(right.path));
+  const preferred = brawlIsoPath ? comparablePath(brawlIsoPath) : undefined;
+  const match = candidates.find((game) => comparablePath(game.path) === preferred) ?? candidates[0];
+  if (match) return match.path;
+  // Once the game list reports the setup ISO, its real ID decides; a PAL Brawl ISO does not stand
+  // in for a launcher that needs RSBE01.
+  if (!brawlIsoPath || dolphinGames.some((game) => comparablePath(game.path) === preferred)) return undefined;
+  return baseDisc.some((id) => BRAWL_DISC_IDS.includes(id)) ? brawlIsoPath : undefined;
+}
+
+export function gameAvailability(definition: GameDefinition | undefined, settings: ClientSettings, dolphinGames: ReadonlyArray<DolphinGame>): GameAvailability {
+  if (!definition) return { available: false, reason: "This game is not installed" };
+  if (definition.error) return { available: false, reason: `${definition.name} has an invalid game config: ${definition.error}` };
+  if (definition.baseDisc.length > 0 && !resolveBaseDisc(definition.baseDisc, dolphinGames, settings.brawlIsoPath)) {
+    return { available: false, needsSetup: true, reason: `${definition.name} needs one of these discs in your Dolphin game list: ${definition.baseDisc.join(", ")}` };
+  }
+  if (definition.requiresProjectPlusSd && !settings.projectPlusSdPath) {
+    return { available: false, needsSetup: true, reason: `Select your Project+ SD card before playing ${definition.name}` };
+  }
+  return { available: true };
 }

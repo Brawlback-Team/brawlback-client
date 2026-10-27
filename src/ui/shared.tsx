@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { gameName, games, type GameId, type GameOption } from "../app-model";
+import { gameConfigTypeLabels, gameName, type GameConfigType, type GameId, type GameOption } from "../app-model";
 import type { User } from "../types";
 import WifiIcon from "../assets/wifi-icon.svg?react";
 import EthernetIcon from "../assets/ethernet-icon.svg?react";
@@ -101,15 +101,25 @@ export function LatencyOverrideControls({ enabled, delay, rollback, disabled = f
   </div>;
 }
 
-export function GameSelector({ value, onChange, disabled = false, isAvailable = () => true, options = games }: { value: GameId; onChange: (game: GameId) => void; disabled?: boolean; isAvailable?: (game: GameId) => boolean; options?: ReadonlyArray<GameOption> }) {
+const gameCategoryTabs: ReadonlyArray<readonly [GameConfigType, string]> = [["brawl_mod", "Brawl mods"], ["game", "Games"]];
+
+export function GameSelector({ value, onChange, disabled = false, isAvailable = () => true, options = [] }: { value: GameId; onChange: (game: GameId) => void; disabled?: boolean; isAvailable?: (game: GameId) => boolean; options?: ReadonlyArray<GameOption> }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  // Brawl mods are what most players queue for; the choice is kept while this selector is shown.
+  const [category, setCategory] = useState<GameConfigType>("brawl_mod");
   const selected = options.find((game) => game.id === value) ?? options[0];
-  const filteredOptions = useMemo(() => {
+  const categorized = options.some((game) => game.category);
+  const matchingOptions = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase();
     if (!normalizedQuery) return options;
     return options.filter((game) => `${game.name} ${game.id}`.toLocaleLowerCase().includes(normalizedQuery));
   }, [options, query]);
+  const matchCount = (type: GameConfigType) => matchingOptions.filter((game) => (game.category ?? "game") === type).length;
+  const filteredOptions = categorized
+    ? matchingOptions.filter((game) => (game.category ?? "game") === category)
+    : matchingOptions;
+  const otherCategory = gameCategoryTabs.find(([type]) => type !== category)!;
 
   useEffect(() => {
     if (!open) return;
@@ -137,11 +147,21 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
     {open && createPortal(<div className="modal-backdrop game-picker-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
       <section className="modal game-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="game-picker-title">
         <header><h2 id="game-picker-title">Choose a game</h2><button type="button" className="modal-close" onClick={() => setOpen(false)} aria-label="Close game picker"><Icon name="close" /></button></header>
-        <div className="game-picker-search"><Icon name="search" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search games" aria-label="Search games" /></div>
-        <div className="game-picker-list" role="listbox" aria-label="Games">
-          {filteredOptions.length === 0 && <p className="game-picker-empty">No matching games</p>}
+        <div className="game-picker-controls">
+          <div className="game-picker-search"><Icon name="search" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search games" aria-label="Search games" /></div>
+          {categorized && <div className="game-picker-filter" role="tablist" aria-label="Game type">
+            {gameCategoryTabs.map(([type, label]) => <button type="button" role="tab" aria-selected={category === type} key={type} onClick={() => setCategory(type)}>
+              {label}<span className="game-picker-count">{matchCount(type)}</span>
+            </button>)}
+          </div>}
+        </div>
+        <div className="game-picker-list" role="listbox" aria-label={categorized ? gameCategoryTabs.find(([type]) => type === category)![1] : "Games"}>
+          {filteredOptions.length === 0 && <p className="game-picker-empty">
+            {categorized ? `No matching ${gameCategoryTabs.find(([type]) => type === category)![1].toLocaleLowerCase()}` : "No matching games"}
+            {categorized && matchCount(otherCategory[0]) > 0 && <button type="button" className="text-button" onClick={() => setCategory(otherCategory[0])}>Show {matchCount(otherCategory[0])} in {otherCategory[1]}</button>}
+          </p>}
           {filteredOptions.map((game) => <button type="button" role="option" aria-selected={game.id === value} disabled={!isAvailable(game.id)} key={game.id} onClick={() => choose(game.id)}>
-            <span className="game-picker-entry">{game.bannerDataUrl ? <img src={game.bannerDataUrl} alt="" /> : <span className="game-banner-placeholder" aria-hidden="true" />}<span><strong>{gameName(game.id, options)}</strong><small>{game.id}</small></span></span>
+            <span className="game-picker-entry">{game.bannerDataUrl ? <img src={game.bannerDataUrl} alt="" /> : <span className="game-banner-placeholder" aria-hidden="true" />}<span><strong>{gameName(game.id, options)}</strong><small>{game.category ? `${gameConfigTypeLabels[game.category]} · ${game.id}` : game.id}</small></span></span>
             {!isAvailable(game.id) ? <span className="game-selector-lock">Setup required</span> : game.id === value && <Icon name="check" className="game-selector-check" />}
           </button>)}
         </div>
@@ -159,19 +179,50 @@ export function ErrorToast({ message, onDismiss }: { message: string; onDismiss:
   </div>;
 }
 
+type Theme = "system" | "dark" | "blurple" | "light" | "highContrast";
+
+const validThemes: Theme[] = [
+  "system",
+  "dark",
+  "blurple",
+  "light",
+  "highContrast",
+];
+
 export function ThemeToggle() {
-  const [theme, setTheme] = useState<"dark" | "blurple" | "light" | "highContrast">(() => {
+  const [theme, setTheme] = useState<Theme>(() => {
     const savedTheme = localStorage.getItem("brawlback-theme");
-    return savedTheme === "blurple" || savedTheme === "light" || savedTheme === "highContrast"
-      ? savedTheme
-      : "dark";
+
+    return savedTheme && validThemes.includes(savedTheme as Theme)
+      ? (savedTheme as Theme)
+      : "system";
   });
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme =
-      theme === "light" ? "light" : "dark";
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const applyTheme = () => {
+      const resolvedTheme =
+        theme === "system"
+          ? media.matches
+            ? "dark"
+            : "light"
+          : theme;
+
+      document.documentElement.dataset.theme = resolvedTheme;
+      document.documentElement.style.colorScheme =
+        resolvedTheme === "light" ? "light" : "dark";
+    };
+
     localStorage.setItem("brawlback-theme", theme);
+
+    applyTheme();
+
+    media.addEventListener("change", applyTheme);
+
+    return () => {
+      media.removeEventListener("change", applyTheme);
+    };
   }, [theme]);
 
   return (
@@ -179,11 +230,10 @@ export function ThemeToggle() {
       <span>Theme</span>
       <select
         value={theme}
-        onChange={(event) =>
-          setTheme(event.target.value as "dark" | "blurple" | "light" | "highContrast")
-        }
+        onChange={(event) => setTheme(event.target.value as Theme)}
         aria-label="Choose color theme"
       >
+        <option value="system">System</option>
         <option value="dark">Dark</option>
         <option value="blurple">Blurple</option>
         <option value="light">Light</option>
