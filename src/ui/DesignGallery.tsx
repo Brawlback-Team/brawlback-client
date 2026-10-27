@@ -3,7 +3,10 @@ import { defaultSettings, type ActiveView, type AuthMode, type GameConfigCatalog
 import type { GameLobbySummary, IncomingChallenge, User } from "../types";
 import { AuthView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
-import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type GameConfigSettingsProps, type SetupCallbacks } from "./overlays";
+import { CreateLobbyDialog, PasswordLobbyDialog } from "./dialogs/LobbyDialogs";
+import { UpdateDialog } from "./dialogs/Overlays";
+import { SettingsDialog, type GameConfigSettingsProps } from "./dialogs/SettingsDialog";
+import { GameSetup, type SetupCallbacks } from "./dialogs/SetupWizard";
 
 type Scenario = "play" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
 

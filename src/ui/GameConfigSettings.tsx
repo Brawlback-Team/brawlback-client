@@ -25,7 +25,7 @@ import {
   type SaveGameConfigRequest,
 } from "../app-model";
 import type { ClientSettings } from "../types";
-import { AnimatedDots, Icon } from "./shared";
+import { AnimatedDots, Icon, SettingsToggle } from "./shared";
 
 export interface GameConfigCallbacks {
   read: (source: GameConfigSource, folder: string) => Promise<GameConfigDocument>;
@@ -688,7 +688,19 @@ function GameConfigEditor({ initial, catalog, dolphinGames, settings, callbacks,
       </select><Icon name="chevron-down" /></span></label>
       {draft.saveKind !== "none" && fileRow(saveKinds.find(([value]) => value === draft.saveKind)![1], draft.saveFile, draft.saveKind, (path) => update({ saveFile: { ...draft.saveFile, chosen: path } }))}
 
-      {brawlMod && <label className="settings-toggle"><span><strong>Brawl controller tags</strong><small>Brings each player's custom controller tag and its button layout into the match</small></span><input type="checkbox" checked={draft.controllerTags} onChange={(event) => update({ controllerTags: event.target.checked })} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>}
+      {
+        brawlMod &&
+        <SettingsToggle label="Brawl controller tags"
+          description="Brings each player's custom controller tag and its button layout into the match"
+          checked = {
+            draft.controllerTags
+          }
+          onChange={
+            (controllerTags) => update({
+              controllerTags
+            })
+          }
+      />}
 
       <label className="game-config-field game-config-codes"><span>Gecko codes</span><textarea value={draft.geckoCodes} spellCheck={false} rows={8} placeholder={"$Code name\n04000000 60000000"} onChange={(event) => update({ geckoCodes: event.target.value })} /><small>Every code is enabled and the host shares this exact set with every player.</small></label>
 
@@ -726,7 +738,7 @@ function GameConfigEditor({ initial, catalog, dolphinGames, settings, callbacks,
     </fieldset>
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="game-config-notice" role="status"><Icon name="check" />{notice}</p>}
-    {!draft.readOnly && draft.folder && hasOwnFiles && <label className="settings-toggle"><span><strong>Bundle files on export</strong><small>Exports a .zip with this config's launcher, SD card, and save, so players don't choose their own</small></span><input type="checkbox" checked={exportWithFiles} disabled={busy !== null} onChange={(event) => setExportWithFiles(event.target.checked)} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>}
+    {!draft.readOnly && draft.folder && hasOwnFiles && <SettingsToggle label="Bundle files on export" description="Exports a .zip with this config's launcher, SD card, and save, so players don't choose their own" checked={exportWithFiles} disabled={busy !== null} onChange={setExportWithFiles} />}
     {!draft.readOnly && <footer className="game-config-footer">
       {draft.folder && <button type="button" className="danger" disabled={busy !== null} onClick={() => void remove()} onBlur={() => setConfirmDelete(false)}>{busy === "deleting" ? <>Deleting<AnimatedDots /></> : confirmDelete ? "Confirm delete" : "Delete"}</button>}
       {draft.folder && <button type="button" className="secondary" disabled={busy !== null || unsaved} title={unsaved ? "Save your changes before exporting" : hasOwnFiles && exportWithFiles ? "Save this config and its files as one .zip to share" : "Save this config as one .json file to share"} onClick={() => void exportConfig()}>{busy === "exporting" ? <>Exporting<AnimatedDots /></> : "Export"}</button>}

@@ -80,6 +80,29 @@ export function CountryFlag({ code }: { code?: string }) {
   return <span className={`country-flag fi fi-${normalizedCode}`} aria-label={code} role="img" />;
 }
 
+export interface SettingsToggleProps {
+  label: string;
+  description?: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}
+
+export function SettingsToggle({ label, description, checked, disabled = false, onChange }: SettingsToggleProps) {
+  return (
+    <label className="settings-toggle">
+      <span>
+        <strong>{label}</strong>
+        {description && <small>{description}</small>}
+      </span>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange = {
+        (event) => onChange(event.target.checked)
+      } />
+      <span className="settings-toggle-track" aria-hidden="true"><span /></span>
+    </label>
+  );
+}
+
 export function LatencyOverrideControls({ enabled, delay, rollback, disabled = false, onEnabledChange, onDelayChange, onRollbackChange }: { enabled: boolean; delay: number; rollback: number; disabled?: boolean; onEnabledChange: (enabled: boolean) => void; onDelayChange: (delay: number) => void; onRollbackChange: (rollback: number) => void }) {
   return <div className="latency-override-row" aria-disabled={disabled}>
     <label className="settings-toggle latency-override-toggle"><span>Override</span><input type="checkbox" checked={enabled} disabled={disabled} onChange={(event) => onEnabledChange(event.target.checked)} /><span className="settings-toggle-track" aria-hidden="true"><span /></span></label>

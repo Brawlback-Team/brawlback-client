@@ -85,7 +85,10 @@ import {
 import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
 import { MainView } from "./ui/MainView";
-import { CreateLobbyDialog, ExportLock, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type SettingsSection, type SetupCallbacks } from "./ui/overlays";
+import { CreateLobbyDialog, PasswordLobbyDialog } from "./ui/dialogs/LobbyDialogs";
+import { ExportLock, UpdateDialog } from "./ui/dialogs/Overlays";
+import { SettingsDialog, type SettingsSection } from "./ui/dialogs/SettingsDialog";
+import { GameSetup, type SetupCallbacks } from "./ui/dialogs/SetupWizard";
 import type { GameConfigCallbacks } from "./ui/GameConfigSettings";
 
 let nextMessageKey = 0;
