@@ -2720,6 +2720,17 @@ fn config_launch_paths(
         *wii_nand_path = path_string(&game_data_nand_path(&config.game_id, config.revision)?);
         gamecube_memory_card_path.clear();
     }
+    // A launcher without its own save would otherwise play from the player's NAND, whose save the
+    // offline launchers create and change. An empty isolated NAND makes Dolphin use its bundled
+    // deterministic save on every peer instead.
+    if config.launcher_path.is_some()
+        && config.gamecube_memory_card_path.is_none()
+        && config.wii_nand_path.is_none()
+        && config.wii_save_data_bin_path.is_none()
+    {
+        *wii_nand_path = path_string(&game_data_nand_path(&config.game_id, config.revision)?);
+        gamecube_memory_card_path.clear();
+    }
     Ok(paths)
 }
 
