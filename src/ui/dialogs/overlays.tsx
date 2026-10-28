@@ -1,13 +1,8 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import type {
-  ClientUpdate,
-  ClientUpdatePhase,
-  ClientUpdateProgress,
-  GameConfigExportProgress,
-} from "../../app-model";
+import type { ClientUpdate, ClientUpdatePhase, ClientUpdateProgress, GameConfigExportProgress } from "../../app-model";
 import { Modal } from "./ModalBase";
-import { useModalDialog } from "./useModalDialog";
+import { useModalDialog } from "./useModalDialog"; // Focus Trap
 import { AnimatedDots } from "../shared";
 
 function formatExportBytes(bytes: number): string {
