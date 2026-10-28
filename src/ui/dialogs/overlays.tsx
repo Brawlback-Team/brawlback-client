@@ -159,6 +159,7 @@ export function UpdateDialog({
       className="update-dialog"
       backdropClassName="update-dialog-backdrop"
       labelledBy="update-dialog-title"
+      trapFocus
     >
       <header>
         <div>
@@ -200,6 +201,7 @@ export function UpdateDialog({
             className="primary"
             onClick={onDownload}
             autoFocus
+            data-autofocus
           >
             {error ? "Try again" : "Download update"}
           </button>
