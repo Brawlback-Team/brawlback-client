@@ -12,7 +12,7 @@ import {
   type ReplayEntry,
 } from "../app-model";
 import type { GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, User } from "../types";
-import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar } from "./shared";
+import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
 
 export interface MainViewProps {
   user: User;
@@ -99,7 +99,7 @@ function ChallengeBanner({ challenge, incoming, gameOptions, available, onRespon
   const peer = "from" in challenge ? challenge.from : challenge.to;
   return <div className={`challenge-banner${incoming ? "" : " outgoing"}`}>
     <UserAvatar user={peer} className="challenge-avatar" />
-    <div><strong><CountryFlag code={peer.country_code} />{incoming ? `${peer.display_name} challenged you` : `Challenge sent to ${peer.display_name}`}</strong><span className="challenge-details">{gameName(challenge.game, gameOptions)}<ChallengePing ping={challenge.ping} /></span></div>
+    <div><strong><CountryFlag code={peer.country_code} />{incoming ? (<>{peer.display_name}<ConnectionIcon type={peer.connection_type} />{" challenged you"}</>) : (<>{"Challenge sent to "}{peer.display_name}<ConnectionIcon type={peer.connection_type} /></>)}</strong><span className="challenge-details">{gameName(challenge.game, gameOptions)}<ChallengePing ping={challenge.ping} /></span></div>
     {incoming && <button className="challenge-decline" onClick={() => onRespond(false)}>Decline</button>}
     {incoming && <button className="challenge-accept" disabled={!available} onClick={() => onRespond(true)}>Accept</button>}
     <div className="challenge-expiry" key={challenge.challenge_id} style={{ animationDuration: `${Math.max(0, Date.parse(challenge.expires_at) - Date.now())}ms` }} />
@@ -131,7 +131,7 @@ function Sidebar(props: MainViewProps) {
           props.onPlayerMenuOpen(player, event.clientX, event.clientY);
         }}>
           <UserAvatar user={player} />
-          <div><strong><CountryFlag code={player.country_code} />{player.display_name}</strong></div>
+          <div><strong><CountryFlag code={player.country_code} />{player.display_name}<ConnectionIcon type={player.connection_type} /></strong></div>
         </div>)}
       </div>
     </section> : <section className="replay-folders" aria-label="Replay folders">
@@ -246,7 +246,7 @@ function LobbyDirectory({ lobbies, gameOptions, filter, isGameAvailable, onFilte
 
 function JoinedLobby({ lobby, gameOptions, user, onKick, onStart, onLeave }: { lobby: GameLobbyState; gameOptions: ReadonlyArray<GameOption>; user: User; onKick: (playerId: string) => void; onStart: () => void; onLeave: () => void }) {
   return <><div className="game-lobby-meta"><span>{lobby.lobby.game_name || gameName(lobby.lobby.game, gameOptions)}</span><span>{lobby.members.length}/{lobby.lobby.max_players}</span></div><div className="game-lobby-members">
-    {lobby.members.map((member, index) => <div key={member.id}><span>P{index + 1}</span><UserAvatar user={member} className="game-lobby-avatar" /><strong><CountryFlag code={member.country_code} />{member.display_name}</strong>{member.id === lobby.host_id && <small>Host</small>}{user.id === lobby.host_id && member.id !== user.id && <button type="button" onClick={() => onKick(member.id)}>Kick</button>}</div>)}
+    {lobby.members.map((member, index) => <div key={member.id}><span>P{index + 1}</span><UserAvatar user={member} className="game-lobby-avatar" /><strong><CountryFlag code={member.country_code} />{member.display_name}<ConnectionIcon type={member.connection_type} /></strong>{member.id === lobby.host_id && <small>Host</small>}{user.id === lobby.host_id && member.id !== user.id && <button type="button" onClick={() => onKick(member.id)}>Kick</button>}</div>)}
   </div>{user.id === lobby.host_id && <button className="primary game-lobby-start" onClick={onStart}>Start session</button>}<button className="game-lobby-leave" onClick={onLeave}>{user.id === lobby.host_id ? "Close lobby" : "Leave lobby"}</button></>;
 }
 
@@ -280,5 +280,5 @@ function ReplayView(props: MainViewProps) {
 }
 
 function PlayerChallengeMenu({ menu, game, gameOptions, isGameAvailable, onGameChange, onChallenge }: { menu: PlayerMenu; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void }) {
-  return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}><p>CHALLENGE {menu.player.display_name.toUpperCase()}</p><label>Game<GameSelector value={game} onChange={onGameChange} isAvailable={isGameAvailable} options={gameOptions} /></label><button className="primary" disabled={!isGameAvailable(game)} onClick={() => onChallenge(menu.player)}>Send challenge</button></div>;
+  return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}><p>CHALLENGE {menu.player.display_name.toUpperCase()}<ConnectionIcon type={menu.player.connection_type} /></p><label>Game<GameSelector value={game} onChange={onGameChange} isAvailable={isGameAvailable} options={gameOptions} /></label><button className="primary" disabled={!isGameAvailable(game)} onClick={() => onChallenge(menu.player)}>Send challenge</button></div>;
 }

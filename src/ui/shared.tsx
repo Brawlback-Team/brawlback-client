@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { gameConfigTypeLabels, gameName, type GameConfigType, type GameId, type GameOption } from "../app-model";
 import type { User } from "../types";
+import WifiIcon from "../assets/wifi-icon.svg?react";
+import EthernetIcon from "../assets/ethernet-icon.svg?react";
 
 const stockIconModules = import.meta.glob("../assets/stock-icons/*.png", {
   eager: true,
@@ -78,6 +80,17 @@ export function CountryFlag({ code }: { code?: string }) {
   const normalizedCode = code?.trim().toLowerCase();
   if (!normalizedCode || !/^[a-z]{2}$/.test(normalizedCode)) return null;
   return <span className={`country-flag fi fi-${normalizedCode}`} aria-label={code} role="img" />;
+}
+
+type ConnectionType = "wifi" | "ethernet" | null | undefined;
+
+export function ConnectionIcon({ type }: { type: ConnectionType }) {
+  if (!type) return null;
+  const IconComponent = type === "wifi" ? WifiIcon : EthernetIcon;
+  const label = type === "wifi" ? "Wi-Fi" : "Ethernet";
+  return (
+    <span className={`connection-icon connection-icon-${type}`} title={label} role="img" aria-label={`${label} connection`} ><IconComponent aria-hidden="true" focusable="false" /></span>
+  );
 }
 
 export function LatencyOverrideControls({ enabled, delay, rollback, disabled = false, onEnabledChange, onDelayChange, onRollbackChange }: { enabled: boolean; delay: number; rollback: number; disabled?: boolean; onEnabledChange: (enabled: boolean) => void; onDelayChange: (delay: number) => void; onRollbackChange: (rollback: number) => void }) {
