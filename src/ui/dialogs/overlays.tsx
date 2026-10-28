@@ -7,6 +7,7 @@ import type {
   GameConfigExportProgress,
 } from "../../app-model";
 import { Modal } from "./ModalBase";
+import { useModalDialog } from "./useModalDialog";
 import { AnimatedDots } from "../shared";
 
 function formatExportBytes(bytes: number): string {
@@ -43,10 +44,12 @@ export function ExportLock({
     progress && progress.total > 0
       ? Math.min(100, Math.floor((progress.written * 100) / progress.total))
       : undefined;
+  const backdrop = useRef<HTMLDialogElement>(null);
   const dialog = useRef<HTMLElement>(null);
+  // A native modal, so it stacks above a focus-trapping dialog such as Settings. It has no
+  // onCancel, so Escape never closes it.
+  useModalDialog(backdrop, true);
   useEffect(() => {
-    const root = document.getElementById("root");
-    if (root) root.inert = true;
     // Keys still reach the overlay's own buttons, except Escape, which dialogs behind it listen for.
     const swallow = (event: KeyboardEvent) => {
       if (
@@ -59,13 +62,12 @@ export function ExportLock({
     };
     window.addEventListener("keydown", swallow, true);
     return () => {
-      if (root) root.inert = false;
       window.removeEventListener("keydown", swallow, true);
     };
   }, []);
 
   return createPortal(
-    <div className="modal-backdrop export-lock-backdrop">
+    <dialog ref={backdrop} className="modal-backdrop export-lock-backdrop">
       <section
         ref={dialog}
         className="modal export-lock"
@@ -111,7 +113,7 @@ export function ExportLock({
               className="secondary"
               disabled={cancelling}
               onClick={onCancel}
-              autoFocus
+              data-autofocus
             >
               {cancelling ? (
                 <>
@@ -125,7 +127,7 @@ export function ExportLock({
           </footer>
         )}
       </section>
-    </div>,
+    </dialog>,
     document.body,
   );
 }

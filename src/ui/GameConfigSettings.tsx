@@ -912,6 +912,8 @@ function GameTitlePicker({ label, value, placeholder, search, unavailable, inGam
 
   return <div className="title-picker" ref={container} onKeyDown={(event) => {
     if (event.key === "Escape" && open) {
+      // Also cancels the Escape's close request, which would otherwise close the settings dialog.
+      event.preventDefault();
       event.stopPropagation();
       setOpen(false);
     }

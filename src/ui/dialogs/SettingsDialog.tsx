@@ -135,7 +135,14 @@ export function SettingsDialog({
   }
 
   return (
-    <Modal className="settings-modal" backdropClassName="settings-backdrop" closing={closing} labelledBy={titleId}>
+    <Modal
+      className="settings-modal"
+      backdropClassName="settings-backdrop"
+      closing={closing}
+      labelledBy={titleId}
+      trapFocus
+      onCancel={close}
+    >
       <ModalHeader title="Settings" titleId={titleId} onClose={close} closeLabel="Close settings" />
       <div className="settings-layout">
         <nav className="settings-menu" aria-label="Settings sections">
