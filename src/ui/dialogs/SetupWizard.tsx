@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { SetupKind } from "../../app-model";
 import { setupFileName } from "../../app-model";
 import type { ClientSettings } from "../../types";
@@ -40,6 +40,7 @@ function InitialSetupWizard({
   const [selecting, setSelecting] = useState(false);
   const [setupError, setSetupError] = useState("");
   const titleId = useId();
+  const dropzone = useRef<HTMLButtonElement>(null);
   const kind =
     step === 1 ? "brawl" : step === 2 ? "project-plus" : "other-games";
 
@@ -103,6 +104,12 @@ function InitialSetupWizard({
       });
     return () => unlisten?.();
   }, [kind, settings]);
+
+  // The button that changed steps leaves with the outgoing stage, so focus the new stage's drop
+  // zone once it has animated in. It is disabled until then.
+  useEffect(() => {
+    if (!transition) dropzone.current?.focus();
+  }, [step, transition]);
 
   function finish() {
     onChange({ ...settings, setupComplete: true });
@@ -168,6 +175,7 @@ function InitialSetupWizard({
         <div className="setup-body">
           <p>{description}</p>
           <button
+            ref={outgoing ? undefined : dropzone}
             type="button"
             className={`setup-dropzone ${selectedPath ? "selected" : ""}`}
             disabled={busy}
@@ -236,6 +244,7 @@ function InitialSetupWizard({
       panelClassName="setup-modal"
       className="setup-wizard"
       labelledBy={titleId}
+      trapFocus
     >
       <div className="setup-stage-viewport" aria-live="polite">
         {transition && renderStep(transition.from, true)}
