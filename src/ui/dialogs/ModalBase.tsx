@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Icon } from "../shared";
+import { useModalDialog } from "./useModalDialog";
 
 /** Matches `--dur-short`, the fade-out transition on `.closing` backdrops in styles.css. */
 const closeAnimationMs = 180;
@@ -35,6 +36,9 @@ export interface ModalProps {
   labelledBy?: string;
   /** Renders the panel as a form. */
   onSubmit?: (event: FormEvent<HTMLFormElement>) => void;
+  /** Blocks tabbing to widgets outside of the modal */
+  trapFocus?: boolean;
+  onCancel?: () => void;
   children: ReactNode;
 }
 
@@ -47,8 +51,12 @@ export function Modal({
   role = "dialog",
   labelledBy,
   onSubmit,
+  trapFocus = false,
+  onCancel,
   children,
 }: ModalProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useModalDialog(dialog, trapFocus, onCancel);
   const backdrop = ["modal-backdrop", backdropClassName, closing && "closing"].filter(Boolean).join(" ");
   const panel = {
     className: [panelClassName, className].filter(Boolean).join(" "),
@@ -57,13 +65,13 @@ export function Modal({
     "aria-labelledby": labelledBy,
   };
 
-  return (
-    <div className={backdrop}>
-      {onSubmit
-        ? <form {...panel} onSubmit={onSubmit}>{children}</form>
-        : <section {...panel}>{children}</section>}
-    </div>
-  );
+  const content = onSubmit
+    ? <form {...panel} onSubmit={onSubmit}>{children}</form>
+    : <section {...panel}>{children}</section>;
+
+  return trapFocus
+    ? <dialog ref={dialog} className={backdrop}>{content}</dialog>
+    : <div className={backdrop}>{content}</div>;
 }
 
 export interface ModalHeaderProps {

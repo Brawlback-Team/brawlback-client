@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useModalDialog } from "./dialogs/useModalDialog";
 import { gameConfigTypeLabels, gameName, type GameConfigType, type GameId, type GameOption } from "../app-model";
 import type { User } from "../types";
 
@@ -115,6 +116,12 @@ const gameCategoryTabs: ReadonlyArray<readonly [GameConfigType, string]> = [["br
 
 export function GameSelector({ value, onChange, disabled = false, isAvailable = () => true, options = [] }: { value: GameId; onChange: (game: GameId) => void; disabled?: boolean; isAvailable?: (game: GameId) => boolean; options?: ReadonlyArray<GameOption> }) {
   const [open, setOpen] = useState(false);
+  // Opened from a focus-trapping dialog, the picker must be a modal too, or it would sit behind
+  // that dialog's top layer and be inert.
+  const [nested, setNested] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const pickerDialog = useRef<HTMLDialogElement>(null);
+  useModalDialog(pickerDialog, open && nested, () => setOpen(false));
   const [query, setQuery] = useState("");
   // Brawl mods are what most players queue for; the choice is kept while this selector is shown.
   const [category, setCategory] = useState<GameConfigType>("brawl_mod");
@@ -132,17 +139,34 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
   const otherCategory = gameCategoryTabs.find(([type]) => type !== category)!;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || nested) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [open]);
+  }, [open, nested]);
 
   function openPicker() {
     setQuery("");
+    setNested(Boolean(trigger.current?.closest("dialog:modal")));
     setOpen(true);
+  }
+
+  function backdrop(children: ReactNode) {
+    const props = {
+      className: "modal-backdrop game-picker-backdrop",
+      onPointerDown: (event: React.PointerEvent) => {
+        if (event.target === event.currentTarget) setOpen(false);
+      },
+    };
+    return nested ? (
+      <dialog ref={pickerDialog} {...props}>
+        {children}
+      </dialog>
+    ) : (
+      <div {...props}>{children}</div>
+    );
   }
 
   function choose(game: GameId) {
@@ -151,14 +175,20 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
   }
 
   return <div className="game-selector">
-    <button type="button" className="game-selector-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={openPicker}>
+    <button ref={trigger} type="button" className="game-selector-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={openPicker}>
       <span className="game-selector-current">{selected?.bannerDataUrl && <img src={selected.bannerDataUrl} alt="" />}<span className="game-selector-title">{selected?.name ?? value}</span></span><Icon name="chevron-right" />
     </button>
-    {open && createPortal(<div className="modal-backdrop game-picker-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+    {open && createPortal(backdrop(
       <section className="modal game-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="game-picker-title">
         <header><h2 id="game-picker-title">Choose a game</h2><button type="button" className="modal-close" onClick={() => setOpen(false)} aria-label="Close game picker"><Icon name="close" /></button></header>
         <div className="game-picker-controls">
-          <div className="game-picker-search"><Icon name="search" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search games" aria-label="Search games" /></div>
+          <div className="game-picker-search">
+            <Icon name="search" />
+            <input autoFocus data-autofocus value={query} onChange={
+                (event) => setQuery(event.target.value)
+              }
+              placeholder="Search games" aria-label="Search games" />
+          </div>
           {categorized && <div className="game-picker-filter" role="tablist" aria-label="Game type">
             {gameCategoryTabs.map(([type, label]) => <button type="button" role="tab" aria-selected={category === type} key={type} onClick={() => setCategory(type)}>
               {label}<span className="game-picker-count">{matchCount(type)}</span>
@@ -176,7 +206,7 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
           </button>)}
         </div>
       </section>
-    </div>, document.body)}
+    ), document.body)}
   </div>;
 }
 

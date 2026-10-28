@@ -54,6 +54,8 @@ export function CreateLobbyDialog({
       closing={closing}
       labelledBy={titleId}
       onSubmit={submit}
+      trapFocus
+      onCancel={() => finish(onClose)}
     >
       <ModalHeader
         title="Create lobby"
@@ -66,7 +68,7 @@ export function CreateLobbyDialog({
           name="name"
           required
           maxLength={32}
-          autoFocus
+          data-autofocus
           defaultValue={defaultLobbyName(displayName)}
           placeholder="Lobby name"
         />
@@ -150,7 +152,7 @@ export function PasswordLobbyDialog({
   }
 
   return (
-    <Modal className="game-lobby-dialog" labelledBy={titleId} onSubmit={submit}>
+    <Modal className="game-lobby-dialog" labelledBy={titleId} onSubmit={submit} trapFocus onCancel={onClose}>
       <ModalHeader title={lobby.name} titleId={titleId} onClose={onClose} />
       <label>
         Password
@@ -159,7 +161,7 @@ export function PasswordLobbyDialog({
           type="password"
           required
           maxLength={64}
-          autoFocus
+          data-autofocus
           autoComplete="current-password"
         />
       </label>

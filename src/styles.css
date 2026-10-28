@@ -204,9 +204,15 @@ select:hover:not(:disabled),
 
 input:focus,
 select:focus,
+.game-selector-trigger:focus-visible,
 .game-selector-trigger[aria-expanded="true"] {
   border-color: var(--color-accent);
   background: var(--color-paper-3);
+}
+
+/* The transparent outline above outranks the global :focus-visible ring for this class. */
+.game-selector-trigger:focus-visible {
+  outline-color: var(--color-focus);
 }
 
 .primary,
@@ -2084,6 +2090,22 @@ select:focus,
   place-items: center;
   padding: var(--space-md);
   background: var(--color-overlay);
+}
+
+/* Focus-trapping dialogs render the backdrop as a native <dialog>; undo its UA box styles. */
+dialog.modal-backdrop {
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  color: inherit;
+  overflow: visible;
+}
+
+dialog.modal-backdrop::backdrop {
+  background: transparent;
 }
 
 .modal,
