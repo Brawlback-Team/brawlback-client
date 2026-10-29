@@ -135,7 +135,9 @@ Optional fields for every config:
 - `save`: one save override. Its `type` is `gamecube_memory_card` for a memory-card file, `wii_nand` for
   a NAND directory, or `wii_data_bin` for an exported Wii `data.bin`. Its `path` is a player file. A
   `wii_data_bin` is imported into an isolated per-game NAND before NetPlay save
-  synchronization.
+  synchronization. A launcher without a `save` also plays from an empty isolated per-game NAND, so
+  every peer starts from Dolphin's bundled Brawl save rather than the save in the player's own
+  NAND, which the offline launchers create and change.
 - `known_good_hashes`: up to 32 disc MD5s (32 lowercase hex characters, see below) that play
   together with this config: the disc a game config boots, or the base disc a launcher loads, so a
   launcher needs `base_disc` to use them. Exported configs keep them.
