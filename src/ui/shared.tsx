@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { useModalDialog } from "./dialogs/useModalDialog";
 import { gameConfigTypeLabels, gameName, type GameConfigType, type GameId, type GameOption } from "../app-model";
 import type { User } from "../types";
+import WifiIcon from "../assets/wifi-icon.svg?react";
+import EthernetIcon from "../assets/ethernet-icon.svg?react";
 
 const stockIconModules = import.meta.glob("../assets/stock-icons/*.png", {
   eager: true,
@@ -101,6 +103,14 @@ export function SettingsToggle({ label, description, checked, disabled = false, 
       } />
       <span className="settings-toggle-track" aria-hidden="true"><span /></span>
     </label>
+type ConnectionType = "wifi" | "ethernet" | null | undefined;
+
+export function ConnectionIcon({ type }: { type: ConnectionType }) {
+  if (!type) return null;
+  const IconComponent = type === "wifi" ? WifiIcon : EthernetIcon;
+  const label = type === "wifi" ? "Wi-Fi" : "Ethernet";
+  return (
+    <span className={`connection-icon connection-icon-${type}`} title={label} role="img" aria-label={`${label} connection`} ><IconComponent aria-hidden="true" focusable="false" /></span>
   );
 }
 

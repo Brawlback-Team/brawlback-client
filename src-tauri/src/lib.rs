@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager, State};
+use netdev::interface::types::InterfaceType;
 
 mod game_config;
 mod game_titles;
@@ -433,6 +434,29 @@ fn start_peer_ping(
         let _ = app.emit("peer-ping-result", result);
     });
     Ok(())
+}
+
+#[tauri::command]
+fn detect_connection_type() -> Option<String> {
+    let interface = netdev::Interface::default().ok()?;
+    if interface.is_tun()
+        || matches!(
+            interface.if_type,
+            InterfaceType::Tunnel | InterfaceType::Ppp
+        )
+    {
+        return None;
+    }
+    match interface.if_type {
+        InterfaceType::Wireless80211 => Some("wifi".to_string()),
+
+        InterfaceType::Ethernet
+        | InterfaceType::GigabitEthernet
+        | InterfaceType::FastEthernetT
+        | InterfaceType::FastEthernetFx
+        | InterfaceType::Ethernet3Megabit => Some("ethernet".to_string()),
+        _ => None,
+    }
 }
 
 #[derive(Clone)]
@@ -4107,10 +4131,14 @@ fn bundled_dolphin_path() -> Result<PathBuf, String> {
     let directory = client
         .parent()
         .ok_or_else(|| "Could not determine the client executable directory".to_string())?;
+    #[cfg(target_os = "windows")]
     let dolphin = directory.join("Dolphin").join("Dolphin.exe");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let dolphin = directory.join("Dolphin").join("Dolphin.AppImage");
+
     if !dolphin.is_file() {
         return Err(format!(
-            "Bundled Dolphin.exe is missing from {}",
+            "Bundled Dolphin is missing from {}",
             directory.join("Dolphin").display()
         ));
     }
@@ -5112,7 +5140,8 @@ pub fn run() {
             install_client_update,
             start_peer_ping,
             client_runtime_info,
-            write_client_log
+            write_client_log,
+            detect_connection_type
         ])
         .build(tauri::generate_context!())
         .expect("error while building Brawlback client");

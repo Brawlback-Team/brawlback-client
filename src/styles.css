@@ -820,6 +820,19 @@ select:focus,
   vertical-align: -0.08em;
 }
 
+.connection-icon {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  vertical-align: -2px;
+}
+
+.connection-icon svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
 .player-row small {
   margin-top: 1px;
   color: var(--color-muted);
