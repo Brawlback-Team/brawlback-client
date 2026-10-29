@@ -103,6 +103,9 @@ export function SettingsToggle({ label, description, checked, disabled = false, 
       } />
       <span className="settings-toggle-track" aria-hidden="true"><span /></span>
     </label>
+  );
+}
+
 type ConnectionType = "wifi" | "ethernet" | null | undefined;
 
 export function ConnectionIcon({ type }: { type: ConnectionType }) {
