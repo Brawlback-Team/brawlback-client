@@ -5,7 +5,12 @@ callbacks and must not import `@tauri-apps/*`, `api.ts`, or open WebSockets.
 
 - `AuthView.tsx`: loading, login, and registration.
 - `MainView.tsx`: authenticated Play and Replays screens.
-- `overlays.tsx`: settings, setup, and lobby dialogs.
+- `dialogs/`: modal dialogs.
+  - `Modal.tsx`: shared backdrop, panel, header, and close transition. Build new dialogs on it.
+  - `SettingsDialog.tsx`: settings sections, controller tags, and profile.
+  - `SetupWizard.tsx`: first-run game file setup.
+  - `LobbyDialogs.tsx`: create-lobby and password-protected lobby dialogs.
+  - `overlays.tsx`: client update and export-lock dialogs.
 - `shared.tsx`: selectors, loading indicators, errors, and stock-icon lookup.
 - `DesignGallery.tsx`: server-free fixtures for visual work.
 

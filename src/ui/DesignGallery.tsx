@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { defaultSettings, type ActiveView, type AuthMode, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
 import type { GameLobbySummary, IncomingChallenge, User } from "../types";
 import { AuthView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
-import { CreateLobbyDialog, GameSetup, PasswordLobbyDialog, SettingsDialog, UpdateDialog, type GameConfigSettingsProps, type SetupCallbacks } from "./overlays";
+import { CreateLobbyDialog, PasswordLobbyDialog } from "./dialogs/LobbyDialogs";
+import { UpdateDialog } from "./dialogs/Overlays";
+import { SettingsDialog, type GameConfigSettingsProps } from "./dialogs/SettingsDialog";
+import { GameSetup, type SetupCallbacks } from "./dialogs/SetupWizard";
 
 type Scenario = "play" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
 
@@ -112,11 +116,36 @@ const setupFiles: SetupCallbacks = {
   subscribeFileDrop: async () => () => undefined,
 };
 
+/**
+ * The open modal dialog on top, or null. A modal makes everything outside it inert, so the
+ * scenario picker is portaled into this one to stay usable.
+ */
+function useTopModalDialog() {
+  const [top, setTop] = useState<HTMLDialogElement | null>(null);
+  useEffect(() => {
+    // Modals in the order they opened; the DOM order says nothing about which is on top.
+    let stack: HTMLDialogElement[] = [];
+    const update = () => {
+      stack = stack.filter((dialog) => dialog.isConnected && dialog.matches(":modal"));
+      for (const dialog of Array.from(document.querySelectorAll<HTMLDialogElement>("dialog:modal"))) {
+        if (!stack.includes(dialog)) stack.push(dialog);
+      }
+      setTop(stack[stack.length - 1] ?? null);
+    };
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
+    update();
+    return () => observer.disconnect();
+  }, []);
+  return top;
+}
+
 export function DesignGallery() {
   const [scenario, setScenario] = useState<Scenario>("play");
   const [activeView, setActiveView] = useState<ActiveView>("lobby");
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [settings, setSettings] = useState({ ...defaultSettings, setupComplete: true, brawlIsoPath: "C:\\Games\\Super Smash Bros. Brawl.iso", projectPlusSdPath: "C:\\Brawlback\\Project+\\sd.raw" });
+  const topModal = useTopModalDialog();
 
   function choose(next: Scenario) {
     setScenario(next);
@@ -199,8 +228,7 @@ export function DesignGallery() {
   };
 
   const auth = scenario === "sign-in" || scenario === "register";
-  return <>
-    {auth ? <AuthView mode={authMode} error="" onModeChange={setAuthMode} onSubmit={async () => undefined} /> : <MainView {...mainProps} />}
+  const dialogs = <>
     {(scenario === "settings" || scenario === "settings-configs") && <SettingsDialog key={scenario} user={self} initialSection={scenario === "settings-configs" ? "configs" : "netplay"} settings={settings} gameConfigs={gameConfigs} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-sd" && <GameSetup settings={{ ...settings, projectPlusSdPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
@@ -208,8 +236,37 @@ export function DesignGallery() {
     {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" displayName={self.display_name} settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
     {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
     {scenario === "update" && <UpdateDialog update={{ version: "0.2.0", downloadUrl: "https://example.invalid/client.zip", sha256: "preview", size: 1, publishedAt: new Date().toISOString() }} currentVersion="0.1.9" phase="downloading" progress={{ downloaded: 62, total: 100 }} onDownload={() => undefined} />}
-    <label className="design-gallery-picker">Preview<select value={scenario} onChange={(event) => choose(event.target.value as Scenario)}>
-      <option value="play">Play</option><option value="replays">Replays</option><option value="settings">Settings</option><option value="settings-configs">Settings: Configs</option><option value="setup-iso">Setup: ISO</option><option value="setup-sd">Setup: SD</option><option value="setup-games">Setup: Games folder</option><option value="create-lobby">Create lobby</option><option value="password-lobby">Private lobby</option><option value="challenge">Incoming challenge</option><option value="update">Client update</option><option value="sign-in">Sign in</option><option value="register">Register</option>
-    </select></label>
+  </>;
+
+  const picker =
+    <label className="design-gallery-picker">
+      Preview
+      <select value={scenario} onChange={
+        (event) => choose(event.target.value as Scenario)
+      }>
+        <option value="play">Play</option>
+        <option value="replays">Replays</option>
+        <option value="settings">Settings</option>
+        <option value="settings-configs">Settings: Configs</option>
+        <option value="setup-iso">Setup: ISO</option>
+        <option value="setup-sd">Setup: SD</option>
+        <option value="setup-games">Setup: Games folder</option>
+        <option value="create-lobby">Create lobby</option>
+        <option value="password-lobby">Private lobby</option>
+        <option value="challenge">Incoming challenge</option>
+        <option value="update">Client update</option>
+        <option value="sign-in">Sign in</option>
+        <option value="register">Register</option>
+      </select>
+    </label>;
+
+  return <>
+    {auth ? 
+      <AuthView mode={authMode} error="" onModeChange={setAuthMode} onSubmit={async () => undefined} /> :
+      <MainView {...mainProps} />}
+    {dialogs}
+    {topModal
+      ? createPortal(picker, topModal)
+      : picker}
   </>;
 }
