@@ -14,6 +14,9 @@ import {
 import type { GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, User } from "../types";
 import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
 
+
+const clientVersion = __APP_VERSION__;
+
 export interface MainViewProps {
   user: User;
   connected: boolean;
@@ -157,8 +160,13 @@ function Sidebar(props: MainViewProps) {
           <Icon name="settings" />
         </button>
       </div>
-      <div className="profile-actions">
-        <button className="profile-exit" onClick={props.onSignOut}>Sign out</button>
+      <div className="profile-undercontainer">
+        <div className="profile-actions">
+          <button className="profile-exit" onClick={props.onSignOut}>Sign out</button>
+        </div>
+        <div className="client-version">
+          <small>v{clientVersion}</small>
+        </div>
       </div>
     </div>
   </aside>;

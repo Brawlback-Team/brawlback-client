@@ -989,10 +989,15 @@ select:focus,
   line-height: 1.1;
 }
 
+.profile-undercontainer {
+  display: flex;
+}
+
 .profile-actions {
   display: flex;
   align-items: center;
   padding-inline: var(--space-3xs);
+  flex-grow: 1;
 }
 
 .profile-exit {
@@ -1010,6 +1015,11 @@ select:focus,
 .profile-exit:hover {
   color: var(--color-danger);
   text-decoration-color: currentColor;
+}
+
+.client-version {
+  margin-inline-start: auto;
+  color: var(--color-muted);
 }
 
 .profile-settings {
