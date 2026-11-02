@@ -19,9 +19,13 @@ pub(crate) struct DolphinGraphicsSettings {
     internal_resolution: u8,
 }
 
-/// Settings Dolphin only reads when a game starts, unlike those a running game reports back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// Settings Dolphin only reads when a game starts, unlike those a running game reports back. A value
+/// the client cannot represent is left out, so the client keeps its own and the rest still sync.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DolphinStartupSettings {
-    start_fullscreen: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_fullscreen: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video_backend: Option<String>,
 }

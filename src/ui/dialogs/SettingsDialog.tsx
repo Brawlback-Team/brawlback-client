@@ -34,6 +34,7 @@ export interface SettingsDialogProps {
   dolphinGameRunning: boolean;
   onInternalResolutionChange: (scale: number) => Promise<void>;
   onStartFullscreenChange: (startFullscreen: boolean) => Promise<void>;
+  onVideoBackendChange: (videoBackend: VideoBackend) => Promise<void>;
   onSelectOtherGamesFolder: () => Promise<string | null>;
   files: SetupCallbacks;
   gameConfigs: GameConfigSettingsProps;
@@ -63,12 +64,14 @@ export function SettingsDialog({
   dolphinGameRunning,
   onInternalResolutionChange,
   onStartFullscreenChange,
+  onVideoBackendChange,
   onSelectOtherGamesFolder,
   files,
   gameConfigs,
 }: SettingsDialogProps) {
   const internalResolutionLock = dolphinSettingLockReason("internalResolution", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const startFullscreenLock = dolphinSettingLockReason("startFullscreen", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const videoBackendLock = dolphinSettingLockReason("videoBackend", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
@@ -98,6 +101,12 @@ export function SettingsDialog({
   async function changeStartFullscreen(startFullscreen: boolean) {
     setActionError("");
     try { await onStartFullscreenChange(startFullscreen); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeVideoBackend(videoBackend: VideoBackend) {
+    setActionError("");
+    try { await onVideoBackendChange(videoBackend); }
     catch (reason) { setActionError(String(reason)); }
   }
 
@@ -211,9 +220,12 @@ export function SettingsDialog({
               <div><h3>Graphics</h3></div>
               <SettingsToggle label="Start in full screen" description={startFullscreenLock} checked={settings.startFullscreen} disabled={Boolean(startFullscreenLock)} onChange={(checked) => void changeStartFullscreen(checked)} />
               <label className="settings-select">
-                <span><strong>Video backend</strong></span>
+                <span>
+                  <strong>Video backend</strong>
+                  {videoBackendLock && <small>{videoBackendLock}</small>}
+                </span>
                 <span className="native-selector">
-                  <select value={settings.videoBackend} onChange={(event) => onChange({ ...settings, videoBackend: event.target.value as VideoBackend })}>
+                  <select value={settings.videoBackend} disabled={Boolean(videoBackendLock)} onChange={(event) => void changeVideoBackend(event.target.value as VideoBackend)}>
                     <option value="D3D">Direct3D 11</option>
                     <option value="D3D12">Direct3D 12</option>
                     <option value="Vulkan">Vulkan</option>

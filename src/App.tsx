@@ -77,6 +77,7 @@ import {
   readDolphinStartupSettings,
   setDolphinInternalResolution,
   setDolphinStartFullscreen,
+  setDolphinVideoBackend,
   subscribeDolphinConfigureOpen,
   subscribeDolphinGameRunning,
   subscribeDolphinSettings,
@@ -121,13 +122,15 @@ async function syncDolphinGraphics(settings: ClientSettings) {
     if (!settings.dolphinGraphicsSynced) {
       await setDolphinInternalResolution(settings.internalResolution);
       await setDolphinStartFullscreen(settings.startFullscreen);
+      await setDolphinVideoBackend(settings.videoBackend);
       settings.dolphinGraphicsSynced = true;
       return;
     }
     const graphics = await readDolphinGraphicsSettings();
     if (graphics && isInternalResolution(graphics.internalResolution)) settings.internalResolution = graphics.internalResolution;
     const startup = await readDolphinStartupSettings();
-    if (startup) settings.startFullscreen = startup.startFullscreen;
+    if (typeof startup?.startFullscreen === "boolean") settings.startFullscreen = startup.startFullscreen;
+    if (isVideoBackend(startup?.videoBackend)) settings.videoBackend = startup.videoBackend;
   } catch (reason) {
     console.warn("Could not sync Dolphin graphics settings", reason);
   }
@@ -223,9 +226,10 @@ function App() {
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
-    void subscribeDolphinStartupSettings(({ startFullscreen }) => {
-      if (settingsRef.current.startFullscreen === startFullscreen) return;
-      const updatedSettings = { ...settingsRef.current, startFullscreen };
+    void subscribeDolphinStartupSettings(({ startFullscreen, videoBackend }) => {
+      const updatedSettings = { ...settingsRef.current };
+      if (typeof startFullscreen === "boolean") updatedSettings.startFullscreen = startFullscreen;
+      if (isVideoBackend(videoBackend)) updatedSettings.videoBackend = videoBackend;
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
@@ -1073,30 +1077,15 @@ function App() {
     }
   }
 
-  async function changeInternalResolution(internalResolution: number) {
-    const previous = settingsRef.current.internalResolution;
-    const updatedSettings = { ...settingsRef.current, internalResolution };
+  async function changeDolphinSetting<Key extends keyof ClientSettings>(key: Key, value: ClientSettings[Key], apply: (value: ClientSettings[Key]) => Promise<void>) {
+    const previous = settingsRef.current[key];
+    const updatedSettings = { ...settingsRef.current, [key]: value };
     settingsRef.current = updatedSettings;
     setSettings(updatedSettings);
     try {
-      await setDolphinInternalResolution(internalResolution);
+      await apply(value);
     } catch (reason) {
-      const restoredSettings = { ...settingsRef.current, internalResolution: previous };
-      settingsRef.current = restoredSettings;
-      setSettings(restoredSettings);
-      throw reason;
-    }
-  }
-
-  async function changeStartFullscreen(startFullscreen: boolean) {
-    const previous = settingsRef.current.startFullscreen;
-    const updatedSettings = { ...settingsRef.current, startFullscreen };
-    settingsRef.current = updatedSettings;
-    setSettings(updatedSettings);
-    try {
-      await setDolphinStartFullscreen(startFullscreen);
-    } catch (reason) {
-      const restoredSettings = { ...settingsRef.current, startFullscreen: previous };
+      const restoredSettings = { ...settingsRef.current, [key]: previous };
       settingsRef.current = restoredSettings;
       setSettings(restoredSettings);
       throw reason;
@@ -1262,7 +1251,7 @@ function App() {
           onConfigureDolphin={openDolphinToConfigure}
           dolphinConfigureOpen={dolphinConfigureOpen}
           dolphinGameRunning={dolphinGameRunning}
-          onInternalResolutionChange={changeInternalResolution} onStartFullscreenChange={changeStartFullscreen}
+          onInternalResolutionChange={(scale) => changeDolphinSetting("internalResolution", scale, setDolphinInternalResolution)} onStartFullscreenChange={(startFullscreen) => changeDolphinSetting("startFullscreen", startFullscreen, setDolphinStartFullscreen)} onVideoBackendChange={(videoBackend) => changeDolphinSetting("videoBackend", videoBackend, setDolphinVideoBackend)}
           onSelectOtherGamesFolder={selectOtherGamesFolder}
           files={setupCallbacks}
           gameConfigs={{

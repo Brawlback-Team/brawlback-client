@@ -10,7 +10,10 @@ use super::{
     control::write_dolphin_control,
     gfx_ini::{dolphin_gfx_ini_path, read_gfx_graphics_settings, set_gfx_internal_resolution},
     ini::edit_config_file,
-    main_ini::{dolphin_main_ini_path, read_startup_settings, set_start_fullscreen},
+    main_ini::{
+        dolphin_main_ini_path, is_supported_video_backend, read_startup_settings,
+        set_start_fullscreen, set_video_backend,
+    },
     DolphinGraphicsSettings, DolphinStartupSettings,
 };
 use crate::{DolphinConfigureState, DolphinProcessState, MAX_INTERNAL_RESOLUTION};
@@ -53,11 +56,10 @@ pub(crate) fn read_dolphin_startup_settings() -> Result<Option<DolphinStartupSet
 }
 
 /// Refused while any Dolphin is open, because it would overwrite the edit when it saves.
-#[tauri::command]
-pub(crate) fn set_dolphin_start_fullscreen(
-    process_state: State<'_, DolphinProcessState>,
-    configure_state: State<'_, DolphinConfigureState>,
-    start_fullscreen: bool,
+fn edit_startup_setting(
+    process_state: &DolphinProcessState,
+    configure_state: &DolphinConfigureState,
+    edit: impl FnOnce(&str) -> String,
 ) -> Result<(), String> {
     if configure_state.0.load(Ordering::Acquire) {
         return Err("Close Dolphin to change this here".into());
@@ -70,8 +72,31 @@ pub(crate) fn set_dolphin_start_fullscreen(
     if active.is_some() {
         return Err("Can't be changed during a game".into());
     }
-    edit_config_file(&dolphin_main_ini_path()?, |contents| {
+    edit_config_file(&dolphin_main_ini_path()?, edit)
+}
+
+#[tauri::command]
+pub(crate) fn set_dolphin_start_fullscreen(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    start_fullscreen: bool,
+) -> Result<(), String> {
+    edit_startup_setting(&process_state, &configure_state, |contents| {
         set_start_fullscreen(contents, start_fullscreen)
+    })
+}
+
+#[tauri::command]
+pub(crate) fn set_dolphin_video_backend(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    video_backend: String,
+) -> Result<(), String> {
+    if !is_supported_video_backend(&video_backend) {
+        return Err("The selected video backend is invalid".into());
+    }
+    edit_startup_setting(&process_state, &configure_state, |contents| {
+        set_video_backend(contents, &video_backend)
     })
 }
 

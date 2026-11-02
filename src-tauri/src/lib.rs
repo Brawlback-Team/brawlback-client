@@ -5206,6 +5206,7 @@ pub fn run() {
             dolphin_settings::commands::set_dolphin_internal_resolution,
             dolphin_settings::commands::read_dolphin_startup_settings,
             dolphin_settings::commands::set_dolphin_start_fullscreen,
+            dolphin_settings::commands::set_dolphin_video_backend,
             refresh_dolphin_game_list,
             resolve_match_session_config,
             resolve_game_hash,

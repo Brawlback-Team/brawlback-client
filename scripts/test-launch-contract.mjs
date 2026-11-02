@@ -35,6 +35,8 @@ assert.equal(appModel.dolphinSettingLockReason("startFullscreen", { configureOpe
 assert.equal(appModel.dolphinSettingLockReason("startFullscreen", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: false, gameRunning: false }), "");
 assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
+assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+assert.equal(appModel.dolphinSettingLockReason("aspectRatio", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 
 const matchFound = {
   type: "match_found",

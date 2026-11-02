@@ -135,7 +135,8 @@ export function setDolphinInternalResolution(internalResolution: number): Promis
 }
 
 export interface DolphinStartupSettings {
-  startFullscreen: boolean;
+  startFullscreen?: boolean;
+  videoBackend?: string;
 }
 
 export function subscribeDolphinStartupSettings(
@@ -150,6 +151,10 @@ export function readDolphinStartupSettings(): Promise<DolphinStartupSettings | n
 
 export function setDolphinStartFullscreen(startFullscreen: boolean): Promise<void> {
   return invoke("set_dolphin_start_fullscreen", { startFullscreen });
+}
+
+export function setDolphinVideoBackend(videoBackend: string): Promise<void> {
+  return invoke("set_dolphin_video_backend", { videoBackend });
 }
 
 export function subscribePeerPingResult(

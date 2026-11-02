@@ -252,6 +252,9 @@ export function DesignGallery() {
           onStartFullscreenChange={async (startFullscreen) =>
             setSettings((current) => ({ ...current, startFullscreen }))
           }
+          onVideoBackendChange={async (videoBackend) =>
+            setSettings((current) => ({ ...current, videoBackend }))
+          }
           onSelectOtherGamesFolder={async () => "C:\\Games"}
           files={setupFiles}
         />

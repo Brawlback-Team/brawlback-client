@@ -28,11 +28,30 @@ pub(super) fn set_start_fullscreen(contents: &str, value: bool) -> String {
     set_ini_value(contents, "Display", "Fullscreen", value)
 }
 
+pub(super) fn is_supported_video_backend(value: &str) -> bool {
+    matches!(value, "D3D" | "D3D12" | "Vulkan" | "OGL")
+}
+
+/// Dolphin's default depends on the platform, so a missing key says nothing the client can use.
+fn parse_video_backend(contents: &str) -> Option<String> {
+    ini_value(contents, "Core", "GFXBackend")
+        .filter(|value| is_supported_video_backend(value))
+        .map(str::to_string)
+}
+
+pub(super) fn set_video_backend(contents: &str, value: &str) -> String {
+    set_ini_value(contents, "Core", "GFXBackend", value)
+}
+
+fn parse_startup_settings(contents: &str) -> DolphinStartupSettings {
+    DolphinStartupSettings {
+        start_fullscreen: parse_start_fullscreen(contents),
+        video_backend: parse_video_backend(contents),
+    }
+}
+
 pub(super) fn read_startup_settings(path: &Path) -> Option<DolphinStartupSettings> {
-    let contents = fs::read_to_string(path).ok()?;
-    Some(DolphinStartupSettings {
-        start_fullscreen: parse_start_fullscreen(&contents)?,
-    })
+    Some(parse_startup_settings(&fs::read_to_string(path).ok()?))
 }
 
 #[cfg(test)]
@@ -62,6 +81,50 @@ mod tests {
             parse_start_fullscreen("[Display]\nFullscreen = maybe"),
             None
         );
+    }
+
+    #[test]
+    fn video_backend_reads_only_the_backends_the_client_offers() {
+        // System under test and validation
+        for backend in ["D3D", "D3D12", "Vulkan", "OGL"] {
+            assert_eq!(
+                parse_video_backend(&format!("[Core]\nGFXBackend = {backend}\n")).as_deref(),
+                Some(backend)
+            );
+        }
+        assert_eq!(parse_video_backend("[Display]\nGFXBackend = OGL\n"), None);
+        assert_eq!(parse_video_backend("[Core]\nGFXBackend = Null\n"), None);
+        assert_eq!(
+            parse_video_backend("[Core]\nGFXBackend = Software Renderer\n"),
+            None
+        );
+        assert_eq!(parse_video_backend(""), None);
+    }
+
+    #[test]
+    fn video_backend_edit_preserves_the_rest_of_the_file() {
+        // System under test and validation
+        assert_eq!(
+            set_video_backend(
+                "[Core]\r\nCPUThread = True\r\nGFXBackend = D3D\r\n[Display]\r\nFullscreen = True\r\n",
+                "Vulkan"
+            ),
+            "[Core]\r\nCPUThread = True\r\nGFXBackend = Vulkan\r\n[Display]\r\nFullscreen = True\r\n"
+        );
+        assert_eq!(set_video_backend("", "OGL"), "[Core]\nGFXBackend = OGL\n");
+    }
+
+    #[test]
+    fn an_unsupported_value_does_not_stop_the_other_settings_syncing() {
+        // Setup
+        let contents = "[Core]\nGFXBackend = Null\n[Display]\nFullscreen = True\n";
+
+        // System under test
+        let settings = parse_startup_settings(contents);
+
+        // Validation
+        assert_eq!(settings.start_fullscreen, Some(true));
+        assert_eq!(settings.video_backend, None);
     }
 
     #[test]
