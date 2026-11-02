@@ -1,0 +1,87 @@
+//! Dolphin settings: what the UI calls.
+//! The commands read and change settings through whichever path fits: the control file during a
+//! game, or GFX.ini when no game is running. The watcher reports GFX.ini saves made outside a game.
+
+use std::{fs, path::Path, sync::atomic::Ordering, thread, time::Duration};
+
+use tauri::{Emitter, Manager, State};
+
+use super::{
+    control::{replace_shared_file, write_dolphin_control},
+    gfx_ini::{dolphin_gfx_ini_path, read_gfx_graphics_settings, set_gfx_internal_resolution},
+    DolphinGraphicsSettings,
+};
+use crate::{DolphinConfigureState, DolphinProcessState, MAX_INTERNAL_RESOLUTION};
+
+#[tauri::command]
+pub(crate) fn read_dolphin_graphics_settings() -> Result<Option<DolphinGraphicsSettings>, String> {
+    Ok(read_gfx_graphics_settings(&dolphin_gfx_ini_path()?))
+}
+
+/// A running managed Dolphin applies the change live and saves GFX.ini itself; it would overwrite a
+/// direct edit. With no Dolphin running, GFX.ini is the place to change.
+#[tauri::command]
+pub(crate) fn set_dolphin_internal_resolution(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    internal_resolution: u8,
+) -> Result<(), String> {
+    if internal_resolution > MAX_INTERNAL_RESOLUTION {
+        return Err("The selected internal resolution is invalid".into());
+    }
+    if configure_state.0.load(Ordering::Acquire) {
+        return Err("Close Dolphin to change this here".into());
+    }
+    let active = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?
+        .clone();
+    if let Some(active) = active {
+        return write_dolphin_control(&active.control, internal_resolution);
+    }
+    let path = dolphin_gfx_ini_path()?;
+    let contents = match fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+    };
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    }
+    replace_shared_file(
+        &path,
+        set_gfx_internal_resolution(&contents, internal_resolution).as_bytes(),
+    )
+}
+
+/// Picks up saves from a Dolphin the client has no channel to. A managed session reports through
+/// its status file instead, so the baseline stays put until it exits and its final save is seen.
+pub(crate) fn watch_dolphin_graphics_settings(app: tauri::AppHandle) {
+    let Ok(path) = dolphin_gfx_ini_path() else {
+        return;
+    };
+    let modified = |path: &Path| fs::metadata(path).and_then(|file| file.modified()).ok();
+    thread::spawn(move || {
+        let mut baseline = modified(&path);
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            let managed_session_active = app
+                .state::<DolphinProcessState>()
+                .0
+                .lock()
+                .map_or(true, |active| active.is_some());
+            if managed_session_active {
+                continue;
+            }
+            let current = modified(&path);
+            if current == baseline {
+                continue;
+            }
+            baseline = current;
+            if let Some(settings) = read_gfx_graphics_settings(&path) {
+                let _ = app.emit("dolphin-settings", settings);
+            }
+        }
+    });
+}
