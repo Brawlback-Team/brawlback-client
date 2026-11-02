@@ -28,6 +28,11 @@ assert.equal(appModel.defaultLobbyName("A".repeat(40)).length, 32);
 assert.equal(appModel.internalResolutionLabel(1), "Native (640x528)");
 assert.equal(appModel.internalResolutionLabel(2), "2× Native (1280x1056) for 720p");
 assert.equal(appModel.internalResolutionLabel(3), "3× Native (1920x1584) for 1080p");
+assert.equal(appModel.dolphinSettingLockReason("internalResolution", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("internalResolution", { configureOpen: false, gameRunning: true }), "");
+assert.equal(appModel.dolphinSettingLockReason("internalResolution", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 
 const matchFound = {
   type: "match_found",

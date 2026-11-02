@@ -176,4 +176,5 @@ export interface ClientSettings {
   otherGamesPath: string;
   extraGameFiles: string[];
   setupComplete: boolean;
+  dolphinGraphicsSynced: boolean;
 }

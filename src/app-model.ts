@@ -259,6 +259,7 @@ export const defaultSettings: ClientSettings = {
   otherGamesPath: "",
   extraGameFiles: [],
   setupComplete: false,
+  dolphinGraphicsSynced: false,
 };
 
 export function defaultLobbyName(displayName: string): string {
@@ -281,11 +282,29 @@ const INTERNAL_RESOLUTION_TARGETS: ReadonlyArray<string> = [
 ];
 
 export function internalResolutionLabel(scale: number): string {
+  if (scale === 0) return "Auto (Multiple of 640x528)";
   const width = 640 * scale;
   const height = 528 * scale;
   const target = INTERNAL_RESOLUTION_TARGETS[scale - 1] ?? "";
   const base = scale === 1 ? `Native (${width}x${height})` : `${scale}× Native (${width}x${height})`;
   return target ? `${base} for ${target}` : base;
+}
+
+// The Dolphin-synced settings that can be changed while Dolphin is running a game. Set one to false
+// to lock it during games, such as after finding it desyncs rollback, and a setting that is not
+// listed stays locked.
+const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
+  internalResolution: true,
+};
+
+/** Why a Dolphin-synced setting cannot be changed right now, or "" when it can. */
+export function dolphinSettingLockReason(
+  setting: keyof ClientSettings,
+  dolphin: { configureOpen: boolean; gameRunning: boolean },
+): string {
+  if (dolphin.configureOpen) return "Close Dolphin to change this here";
+  if (dolphin.gameRunning && !LIVE_DOLPHIN_SETTINGS[setting]) return "Can't be changed during a game";
+  return "";
 }
 
 export function isAspectRatio(value: unknown): value is AspectRatio {
@@ -297,7 +316,7 @@ export function isVideoBackend(value: unknown): value is VideoBackend {
 }
 
 export function isInternalResolution(value: unknown): value is number {
-  return Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 12;
+  return Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 12;
 }
 
 export function dolphinGameKey(game: Pick<DolphinGame, "gameId" | "revision" | "discNumber" | "platform" | "region" | "country">): string {

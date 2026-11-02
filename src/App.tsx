@@ -73,6 +73,11 @@ import {
   selectSetupFile,
   startPeerPing,
   stopDolphinMatch,
+  readDolphinGraphicsSettings,
+  setDolphinInternalResolution,
+  subscribeDolphinConfigureOpen,
+  subscribeDolphinGameRunning,
+  subscribeDolphinSettings,
   subscribeDolphinExit,
   subscribeClientUpdateProgress,
   subscribePeerPingResult,
@@ -105,6 +110,21 @@ function formatErrorMessage(message: string): string {
   return `${trimmed[0].toLocaleUpperCase()}${trimmed.slice(1)}`;
 }
 
+// Managed launches used to ignore GFX.ini, so the first sync keeps the resolution players have been
+// playing at. GFX.ini wins after that. A client without Dolphin beside it has nothing to sync.
+async function syncDolphinGraphics(settings: ClientSettings) {
+  try {
+    if (!settings.dolphinGraphicsSynced) {
+      await setDolphinInternalResolution(settings.internalResolution);
+      settings.dolphinGraphicsSynced = true;
+      return;
+    }
+    const graphics = await readDolphinGraphicsSettings();
+    if (graphics && isInternalResolution(graphics.internalResolution)) settings.internalResolution = graphics.internalResolution;
+  } catch (reason) {
+    console.warn("Could not sync Dolphin graphics settings", reason);
+  }
+}
 
 function App() {
   const testServerOverrideRef = useRef<string | null>(null);
@@ -115,6 +135,8 @@ function App() {
   const [stateLoaded, setStateLoaded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("netplay");
+  const [dolphinConfigureOpen, setDolphinConfigureOpen] = useState(false);
+  const [dolphinGameRunning, setDolphinGameRunning] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
   const [exporting, setExporting] = useState<{ name: string; withFiles: boolean; progress?: GameConfigExportProgress; cancelling?: boolean } | null>(null);
   const exportCancelled = useRef(false);
@@ -183,6 +205,21 @@ function App() {
   useEffect(() => {
     playerFilterRef.current = playerFilter;
   }, [playerFilter]);
+
+  useEffect(() => {
+    let disposed = false;
+    const stops: Array<() => void> = [];
+    const keep = (stop: () => void) => { if (disposed) stop(); else stops.push(stop); };
+    void subscribeDolphinSettings(({ internalResolution }) => {
+      if (!isInternalResolution(internalResolution) || settingsRef.current.internalResolution === internalResolution) return;
+      const updatedSettings = { ...settingsRef.current, internalResolution };
+      settingsRef.current = updatedSettings;
+      setSettings(updatedSettings);
+    }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
+    void subscribeDolphinConfigureOpen(setDolphinConfigureOpen).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
+    void subscribeDolphinGameRunning(setDolphinGameRunning).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
+    return () => { disposed = true; stops.forEach((stop) => stop()); };
+  }, []);
 
   useEffect(() => {
     let stopExitListening: (() => void) | undefined;
@@ -320,7 +357,9 @@ function App() {
             ? state.settings.extraGameFiles.filter((file): file is string => typeof file === "string")
             : defaultSettings.extraGameFiles,
           setupComplete: state.settings?.setupComplete ?? defaultSettings.setupComplete,
+          dolphinGraphicsSynced: state.settings?.dolphinGraphicsSynced ?? defaultSettings.dolphinGraphicsSynced,
         };
+        await syncDolphinGraphics(loadedSettings);
         settingsRef.current = loadedSettings;
         let loadedToken = state.token ?? "";
         let loadedUser = state.user ?? null;
@@ -814,6 +853,11 @@ function App() {
 
   /** Shows why a game cannot be played and opens setup when the missing piece is a setup file. */
   function reportUnavailable(game: string, displayName = gameName(game, gameOptions)): boolean {
+    // A second Dolphin shares this one's config, and whichever saves last would undo the other.
+    if (dolphinConfigureOpen) {
+      setError("Close Dolphin before starting or joining a game");
+      return true;
+    }
     const definition = gameDefinitionMap.get(game);
     const availability = gameAvailability(definition, settings, dolphinGames);
     if (availability.available) return false;
@@ -1004,12 +1048,36 @@ function App() {
   }
 
   async function playReplay(replay: ReplayEntry) {
+    if (dolphinConfigureOpen) {
+      setError("Close Dolphin before playing a replay");
+      return;
+    }
     setError("");
     try {
       await launchReplay(replay, settingsRef.current, launchFiles(replay.gameKey));
     } catch (reason) {
       setError(`Could not play replay: ${String(reason)}`);
     }
+  }
+
+  async function changeInternalResolution(internalResolution: number) {
+    const previous = settingsRef.current.internalResolution;
+    const updatedSettings = { ...settingsRef.current, internalResolution };
+    settingsRef.current = updatedSettings;
+    setSettings(updatedSettings);
+    try {
+      await setDolphinInternalResolution(internalResolution);
+    } catch (reason) {
+      const restoredSettings = { ...settingsRef.current, internalResolution: previous };
+      settingsRef.current = restoredSettings;
+      setSettings(restoredSettings);
+      throw reason;
+    }
+  }
+
+  async function openDolphinToConfigure() {
+    if (queueState !== "idle" || gameLobby || match) throw new Error("Leave the queue, lobby, or match before opening Dolphin");
+    await configureDolphin();
   }
 
   async function downloadUpdate() {
@@ -1134,17 +1202,77 @@ function App() {
 
   const displayedError = formatErrorMessage(error);
 
-  const overlays = <>
-    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} displayName={user?.display_name ?? "Player"} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
-    {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
-    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
-    {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
-    {exporting && <ExportLock name={exporting.name} withFiles={exporting.withFiles} progress={exporting.progress} cancelling={Boolean(exporting.cancelling)} onCancel={exporting.withFiles ? () => {
-      exportCancelled.current = true;
-      setExporting((current) => current && { ...current, cancelling: true });
-      void cancelGameConfigExport();
-    } : undefined} />}
-  </>;
+  const overlays = (
+    <>
+      {showCreateLobby && (
+        <CreateLobbyDialog
+          defaultGame={queueGame}
+          displayName={user?.display_name ?? "Player"}
+          settings={settings}
+          games={gameOptions}
+          isAvailable={isGameAvailable}
+          onSubmit={createGameLobby}
+          onClose={() => setShowCreateLobby(false)}
+        />
+      )}
+      {passwordLobby && (
+        <PasswordLobbyDialog
+          lobby={passwordLobby}
+          onJoin={(password) => joinGameLobby(passwordLobby, password)}
+          onClose={() => setPasswordLobby(null)}
+        />
+      )}
+      {user && showSettings && (
+        <SettingsDialog
+          user={user}
+          initialSection={settingsSection}
+          settings={settings}
+          onChange={setSettings}
+          onUpdateProfile={updateUserProfile}
+          onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")}
+          onClose={() => setShowSettings(false)}
+          onConfigureDolphin={openDolphinToConfigure}
+          dolphinConfigureOpen={dolphinConfigureOpen}
+          dolphinGameRunning={dolphinGameRunning}
+          onInternalResolutionChange={changeInternalResolution}
+          onSelectOtherGamesFolder={selectOtherGamesFolder}
+          files={setupCallbacks}
+          gameConfigs={{
+            catalog: gameConfigCatalog,
+            dolphinGames,
+            callbacks: gameConfigCallbacks,
+          }}
+        />
+      )}
+      {showSetup && (
+        <GameSetup
+          settings={settings}
+          onChange={setSettings}
+          onClose={() => setShowSetup(false)}
+          files={setupCallbacks}
+        />
+      )}
+      {exporting && (
+        <ExportLock
+          name={exporting.name}
+          withFiles={exporting.withFiles}
+          progress={exporting.progress}
+          cancelling={Boolean(exporting.cancelling)}
+          onCancel={
+            exporting.withFiles
+              ? () => {
+                  exportCancelled.current = true;
+                  setExporting(
+                    (current) => current && { ...current, cancelling: true },
+                  );
+                  void cancelGameConfigExport();
+                }
+              : undefined
+          }
+        />
+      )}
+    </>
+  );
 
   if (!stateLoaded) return <LoadingView />;
 

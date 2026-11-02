@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { DolphinGame, GameConfigCatalog, SetupKind } from "../../app-model";
-import { internalResolutionLabel, normalizeBrawlTag } from "../../app-model";
+import { dolphinSettingLockReason, internalResolutionLabel, normalizeBrawlTag } from "../../app-model";
 import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, User, VideoBackend } from "../../types";
 import { countries } from "../../countries";
 import { GameConfigSettings, type GameConfigCallbacks } from "../GameConfigSettings";
@@ -30,6 +30,9 @@ export interface SettingsDialogProps {
   onOpenGravatar: () => Promise<void>;
   onClose: () => void;
   onConfigureDolphin: () => Promise<void>;
+  dolphinConfigureOpen: boolean;
+  dolphinGameRunning: boolean;
+  onInternalResolutionChange: (scale: number) => Promise<void>;
   onSelectOtherGamesFolder: () => Promise<string | null>;
   files: SetupCallbacks;
   gameConfigs: GameConfigSettingsProps;
@@ -55,10 +58,14 @@ export function SettingsDialog({
   onOpenGravatar,
   onClose,
   onConfigureDolphin,
+  dolphinConfigureOpen,
+  dolphinGameRunning,
+  onInternalResolutionChange,
   onSelectOtherGamesFolder,
   files,
   gameConfigs,
 }: SettingsDialogProps) {
+  const internalResolutionLock = dolphinSettingLockReason("internalResolution", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
@@ -77,6 +84,12 @@ export function SettingsDialog({
     try { await onConfigureDolphin(); }
     catch (reason) { setActionError(String(reason)); }
     finally { setOpeningDolphin(false); }
+  }
+
+  async function changeInternalResolution(scale: number) {
+    setActionError("");
+    try { await onInternalResolutionChange(scale); }
+    catch (reason) { setActionError(String(reason)); }
   }
 
   async function selectGameFile(kind: SetupKind) {
@@ -201,10 +214,13 @@ export function SettingsDialog({
                 </span>
               </label>
               <label className="settings-select">
-                <span><strong>Enhancements resolution</strong></span>
+                <span>
+                  <strong>Enhancements resolution</strong>
+                  {internalResolutionLock && <small>{internalResolutionLock}</small>}
+                </span>
                 <span className="native-selector">
-                  <select value={settings.internalResolution} onChange={(event) => onChange({ ...settings, internalResolution: Number(event.target.value) })}>
-                    {Array.from({ length: 12 }, (_, index) => index + 1).map((scale) => (
+                  <select value={settings.internalResolution} disabled={Boolean(internalResolutionLock)} onChange={(event) => void changeInternalResolution(Number(event.target.value))}>
+                    {Array.from({ length: 13 }, (_, scale) => scale).map((scale) => (
                       <option value={scale} key={scale}>{internalResolutionLabel(scale)}</option>
                     ))}
                   </select>

@@ -2738,7 +2738,8 @@ dialog.modal-backdrop::backdrop {
   grid-template-columns: minmax(0, 1fr) minmax(148px, 180px);
 }
 
-.settings-select > span:first-child strong {
+.settings-select > span:first-child strong,
+.settings-select > span:first-child small {
   display: block;
 }
 

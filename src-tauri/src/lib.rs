@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc, Mutex, OnceLock,
     },
     thread,
@@ -464,10 +464,22 @@ struct ActiveDolphinProcess {
     id: String,
     stop_request: Arc<AtomicU8>,
     lifecycle_log_path: PathBuf,
+    control: Arc<DolphinControl>,
+}
+
+/// The file a running managed Dolphin polls for settings the client changes.
+struct DolphinControl {
+    path: PathBuf,
+    match_id: String,
+    sequence: AtomicU64,
 }
 
 #[derive(Default)]
 struct DolphinProcessState(Mutex<Option<ActiveDolphinProcess>>);
+
+/// Whether the player has Dolphin open through Configure Dolphin.
+#[derive(Default)]
+struct DolphinConfigureState(AtomicBool);
 
 #[derive(Clone)]
 struct PreparedClientUpdate {
@@ -1194,6 +1206,16 @@ struct DolphinStatus {
     error_code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     process_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settings: Option<DolphinGraphicsSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied_control_sequence: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DolphinGraphicsSettings {
+    internal_resolution: u8,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1266,6 +1288,10 @@ struct ClientSettings {
     extra_game_files: Vec<String>,
     #[serde(default)]
     setup_complete: bool,
+    /// Whether this client's resolution has been written to Dolphin's GFX.ini once. GFX.ini wins
+    /// from then on.
+    #[serde(default)]
+    dolphin_graphics_synced: bool,
 }
 
 fn default_save_replays() -> bool {
@@ -1303,6 +1329,9 @@ fn default_video_backend() -> String {
 fn default_internal_resolution() -> u8 {
     1
 }
+
+/// Dolphin's scale: 0 is Auto, 1 is native, and 12 is the highest its Graphics window offers.
+const MAX_INTERNAL_RESOLUTION: u8 = 12;
 
 fn default_rumble() -> bool {
     true
@@ -1399,6 +1428,7 @@ impl Default for ClientSettings {
             other_games_path: String::new(),
             extra_game_files: Vec::new(),
             setup_complete: false,
+            dolphin_graphics_synced: false,
         }
     }
 }
@@ -1492,6 +1522,8 @@ struct ManagedLaunchTicketV1 {
     game_revision: u16,
     game_platform: u8,
     status_path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    control_path: String,
     replay_output_path: String,
     save_replays: bool,
     start_fullscreen: bool,
@@ -1573,6 +1605,7 @@ impl From<MatchAssignmentV1> for ManagedLaunchTicketV1 {
             game_revision: 0,
             game_platform: default_wii_platform(),
             status_path: String::new(),
+            control_path: String::new(),
             replay_output_path: String::new(),
             save_replays: true,
             start_fullscreen: false,
@@ -1783,7 +1816,7 @@ fn finalize_managed_launch_ticket(ticket: &mut ManagedLaunchTicketV1) -> Result<
         return Err("The managed launch roster is not contiguous".into());
     }
     if ticket.aspect_ratio > 5
-        || !(1..=12).contains(&ticket.internal_resolution)
+        || ticket.internal_resolution > MAX_INTERNAL_RESOLUTION
         || ticket.frame_boundary > 5
         || !matches!(
             ticket.video_backend.as_str(),
@@ -1951,6 +1984,56 @@ mod managed_contract_tests {
     fn native_settings_do_not_embed_a_server_endpoint() {
         assert!(ClientSettings::default().server_url.is_empty());
         assert_eq!(ClientSettings::default().video_backend, "Vulkan");
+    }
+
+    #[test]
+    fn gfx_internal_resolution_reads_only_the_settings_section() {
+        // Setup
+        let contents =
+            "[Hardware]\r\nInternalResolution = 9\r\n[Settings]\r\nInternalResolution = 3\r\n";
+        // System under test and validation
+        assert_eq!(parse_gfx_internal_resolution(contents), Some(3));
+        assert_eq!(
+            parse_gfx_internal_resolution("[Settings]\nInternalResolution = 0"),
+            Some(0)
+        );
+        assert_eq!(
+            parse_gfx_internal_resolution("[Settings]\nAspectRatio = 1"),
+            Some(1)
+        );
+        assert_eq!(parse_gfx_internal_resolution(""), Some(1));
+        assert_eq!(
+            parse_gfx_internal_resolution("[Settings]\nInternalResolution = 13"),
+            None
+        );
+        assert_eq!(
+            parse_gfx_internal_resolution("[Settings]\nInternalResolution = x"),
+            None
+        );
+    }
+
+    #[test]
+    fn gfx_internal_resolution_edit_preserves_the_rest_of_the_file() {
+        // System under test and validation
+        assert_eq!(
+            set_gfx_internal_resolution(
+                "[Hardware]\r\nVSync = True\r\n[Settings]\r\nAspectRatio = 1\r\nInternalResolution = 3\r\n[Hacks]\r\nA = True\r\n",
+                4
+            ),
+            "[Hardware]\r\nVSync = True\r\n[Settings]\r\nAspectRatio = 1\r\nInternalResolution = 4\r\n[Hacks]\r\nA = True\r\n"
+        );
+        assert_eq!(
+            set_gfx_internal_resolution("[Settings]\nAspectRatio = 1\n[Hacks]\nA = 1\n", 2),
+            "[Settings]\nInternalResolution = 2\nAspectRatio = 1\n[Hacks]\nA = 1\n"
+        );
+        assert_eq!(
+            set_gfx_internal_resolution("[Hacks]\nA = 1\n", 0),
+            "[Hacks]\nA = 1\n[Settings]\nInternalResolution = 0\n"
+        );
+        assert_eq!(
+            set_gfx_internal_resolution("", 2),
+            "[Settings]\nInternalResolution = 2\n"
+        );
     }
 
     #[test]
@@ -2521,6 +2604,8 @@ struct ManagedReplayLaunchTicketV1 {
     controller_profile: String,
     replay_path: String,
     status_path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    control_path: String,
     aspect_ratio: u8,
     video_backend: String,
     internal_resolution: u8,
@@ -2599,6 +2684,7 @@ fn prepare_replay_launch_ticket(
         },
         replay_path: request.replay_path,
         status_path: request.status_path,
+        control_path: String::new(),
         aspect_ratio: request.aspect_ratio,
         video_backend: request.video_backend,
         internal_resolution: request.internal_resolution,
@@ -2624,7 +2710,7 @@ fn validate_replay_launch_ticket(ticket: &ManagedReplayLaunchTicketV1) -> Result
         return Err("The managed replay launch identity is incomplete".into());
     }
     if ticket.aspect_ratio > 5
-        || !(1..=12).contains(&ticket.internal_resolution)
+        || ticket.internal_resolution > MAX_INTERNAL_RESOLUTION
         || !matches!(
             ticket.video_backend.as_str(),
             "D3D" | "D3D12" | "Vulkan" | "OGL"
@@ -4353,12 +4439,281 @@ fn save_client_state(mut state: ClientState) -> Result<(), String> {
         .map_err(|error| format!("Could not save client settings: {error}"))
 }
 
+// Dolphin settings: GFX.ini.
+// GFX.ini is Dolphin's saved graphics config and the source of truth for these settings. These
+// functions find it and read or change one key while leaving the rest of Dolphin's file alone.
+
+/// The bundled Dolphin is portable, so its config sits beside it like its logs do.
+fn dolphin_gfx_ini_path() -> Result<PathBuf, String> {
+    Ok(bundled_dolphin_path()?
+        .parent()
+        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
+        .join("User")
+        .join("Config")
+        .join("GFX.ini"))
+}
+
+fn is_ini_section(line: &str, section: &str) -> bool {
+    line.trim()
+        .strip_prefix('[')
+        .and_then(|name| name.strip_suffix(']'))
+        .is_some_and(|name| name.eq_ignore_ascii_case(section))
+}
+
+fn is_ini_key(line: &str, key: &str) -> bool {
+    line.split_once('=')
+        .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+}
+
+/// A missing key is Dolphin's default. Returns None for a value the client cannot represent.
+fn parse_gfx_internal_resolution(contents: &str) -> Option<u8> {
+    let mut in_section = false;
+    for line in contents.lines() {
+        if line.trim_start().starts_with('[') {
+            in_section = is_ini_section(line, "Settings");
+        } else if in_section && is_ini_key(line, "InternalResolution") {
+            return line
+                .split_once('=')
+                .and_then(|(_, value)| value.trim().parse::<u8>().ok())
+                .filter(|value| *value <= MAX_INTERNAL_RESOLUTION);
+        }
+    }
+    Some(default_internal_resolution())
+}
+
+/// Changes one key and leaves every other line of Dolphin's file as it was.
+fn set_gfx_internal_resolution(contents: &str, value: u8) -> String {
+    let newline = if contents.contains("\r\n") { "\r\n" } else { "\n" };
+    let entry = format!("InternalResolution = {value}");
+    let mut lines: Vec<String> = contents.lines().map(str::to_string).collect();
+    match lines
+        .iter()
+        .position(|line| is_ini_section(line, "Settings"))
+    {
+        Some(section) => {
+            let end = lines[section + 1..]
+                .iter()
+                .position(|line| line.trim_start().starts_with('['))
+                .map_or(lines.len(), |offset| section + 1 + offset);
+            match lines[section + 1..end]
+                .iter()
+                .position(|line| is_ini_key(line, "InternalResolution"))
+            {
+                Some(offset) => lines[section + 1 + offset] = entry,
+                None => lines.insert(section + 1, entry),
+            }
+        }
+        None => {
+            lines.push("[Settings]".into());
+            lines.push(entry);
+        }
+    }
+    let mut updated = lines.join(newline);
+    updated.push_str(newline);
+    updated
+}
+
+fn read_gfx_graphics_settings(path: &Path) -> Option<DolphinGraphicsSettings> {
+    let contents = fs::read_to_string(path).ok()?;
+    Some(DolphinGraphicsSettings {
+        internal_resolution: parse_gfx_internal_resolution(&contents)?,
+    })
+}
+
+// Dolphin settings: control file (client to running Dolphin).
+// Each game session gets its own control file. The client writes a change there with a new
+// sequence number, and Dolphin polls the file, applies the change and acknowledges it through its
+// status file. replace_shared_file is also used to edit GFX.ini.
+
+/// Windows refuses to replace a file while the other process has it open for its brief read.
+fn replace_shared_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let mut result = write_file_atomic(path, contents);
+    for _ in 0..10 {
+        if result.is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+        result = write_file_atomic(path, contents);
+    }
+    result
+}
+
+fn write_dolphin_control(control: &DolphinControl, internal_resolution: u8) -> Result<(), String> {
+    let sequence = control.sequence.fetch_add(1, Ordering::AcqRel) + 1;
+    let encoded = serde_json::to_vec(&serde_json::json!({
+        "schemaVersion": 1,
+        "matchId": control.match_id,
+        "sequence": sequence,
+        "settings": DolphinGraphicsSettings { internal_resolution },
+    }))
+    .map_err(|error| error.to_string())?;
+    replace_shared_file(&control.path, &encoded)
+}
+
+fn create_dolphin_control(
+    ticket_dir: &Path,
+    launch_name: &str,
+    match_id: &str,
+) -> Arc<DolphinControl> {
+    let path = ticket_dir.join(format!("{launch_name}.control.json"));
+    let _ = fs::remove_file(&path);
+    Arc::new(DolphinControl {
+        path,
+        match_id: match_id.to_string(),
+        sequence: AtomicU64::new(0),
+    })
+}
+
+// Dolphin settings: status reports (running Dolphin to client).
+// A running game reports its settings in its status file. The session monitors pass each report
+// here, which forwards it to the UI as a dolphin-settings event.
+
+/// Sends the client what Dolphin reports, unless a newer client change has not been applied yet:
+/// that report would briefly undo the player's latest choice.
+fn forward_dolphin_settings(
+    app: &tauri::AppHandle,
+    status: &DolphinStatus,
+    control: &DolphinControl,
+    last_settings: &mut Option<DolphinGraphicsSettings>,
+) {
+    let Some(settings) = status.settings else {
+        return;
+    };
+    if status.applied_control_sequence.unwrap_or(0) < control.sequence.load(Ordering::Acquire)
+        || settings.internal_resolution > MAX_INTERNAL_RESOLUTION
+        || *last_settings == Some(settings)
+    {
+        return;
+    }
+    *last_settings = Some(settings);
+    let _ = app.emit("dolphin-settings", settings);
+}
+
+// Dolphin settings: what the UI calls.
+// The commands read and change settings through whichever path fits: the control file during a
+// game, or GFX.ini when no game is running. The watcher reports GFX.ini saves made outside a game.
+
 #[tauri::command]
-fn configure_dolphin() -> Result<(), String> {
+fn read_dolphin_graphics_settings() -> Result<Option<DolphinGraphicsSettings>, String> {
+    Ok(read_gfx_graphics_settings(&dolphin_gfx_ini_path()?))
+}
+
+/// A running managed Dolphin applies the change live and saves GFX.ini itself; it would overwrite a
+/// direct edit. With no Dolphin running, GFX.ini is the place to change.
+#[tauri::command]
+fn set_dolphin_internal_resolution(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    internal_resolution: u8,
+) -> Result<(), String> {
+    if internal_resolution > MAX_INTERNAL_RESOLUTION {
+        return Err("The selected internal resolution is invalid".into());
+    }
+    if configure_state.0.load(Ordering::Acquire) {
+        return Err("Close Dolphin to change this here".into());
+    }
+    let active = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?
+        .clone();
+    if let Some(active) = active {
+        return write_dolphin_control(&active.control, internal_resolution);
+    }
+    let path = dolphin_gfx_ini_path()?;
+    let contents = match fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+    };
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    }
+    replace_shared_file(
+        &path,
+        set_gfx_internal_resolution(&contents, internal_resolution).as_bytes(),
+    )
+}
+
+/// Picks up saves from a Dolphin the client has no channel to. A managed session reports through
+/// its status file instead, so the baseline stays put until it exits and its final save is seen.
+fn watch_dolphin_graphics_settings(app: tauri::AppHandle) {
+    let Ok(path) = dolphin_gfx_ini_path() else {
+        return;
+    };
+    let modified = |path: &Path| fs::metadata(path).and_then(|file| file.modified()).ok();
+    thread::spawn(move || {
+        let mut baseline = modified(&path);
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            let managed_session_active = app
+                .state::<DolphinProcessState>()
+                .0
+                .lock()
+                .map_or(true, |active| active.is_some());
+            if managed_session_active {
+                continue;
+            }
+            let current = modified(&path);
+            if current == baseline {
+                continue;
+            }
+            baseline = current;
+            if let Some(settings) = read_gfx_graphics_settings(&path) {
+                let _ = app.emit("dolphin-settings", settings);
+            }
+        }
+    });
+}
+
+// Dolphin settings: Configure Dolphin.
+// The player can open Dolphin normally from the client to change its settings. While it is open,
+// the client locks its own copies of those settings and refuses to start a game.
+
+fn ensure_dolphin_configure_closed(state: &DolphinConfigureState) -> Result<(), String> {
+    if state.0.load(Ordering::Acquire) {
+        return Err("Close Dolphin before starting a game".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn configure_dolphin(
+    app: tauri::AppHandle,
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+) -> Result<(), String> {
+    // Held across the spawn so a match cannot start between the check and Dolphin opening.
+    let active = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
+    if active.is_some() {
+        return Err("Dolphin is already running a game".into());
+    }
+    if configure_state.0.load(Ordering::Acquire) {
+        return Err("Dolphin is already open".into());
+    }
     let executable = bundled_dolphin_path()?;
-    Command::new(executable)
+    let mut child = Command::new(executable)
         .spawn()
         .map_err(|error| format!("Could not open Dolphin: {error}"))?;
+    configure_state.0.store(true, Ordering::Release);
+    drop(active);
+    let _ = app.emit("dolphin-configure-open", true);
+    thread::spawn(move || {
+        let _ = child.wait();
+        app.state::<DolphinConfigureState>()
+            .0
+            .store(false, Ordering::Release);
+        let _ = app.emit("dolphin-configure-open", false);
+        if let Some(settings) = dolphin_gfx_ini_path()
+            .ok()
+            .and_then(|path| read_gfx_graphics_settings(&path))
+        {
+            let _ = app.emit("dolphin-settings", settings);
+        }
+    });
     Ok(())
 }
 
@@ -4519,7 +4874,7 @@ fn prepare_managed_launch_ticket(
     if !matches!(video_backend.as_str(), "D3D" | "D3D12" | "Vulkan" | "OGL") {
         return Err("The selected video backend is invalid".into());
     }
-    if !(1..=12).contains(&internal_resolution) {
+    if internal_resolution > MAX_INTERNAL_RESOLUTION {
         return Err("The selected internal resolution is invalid".into());
     }
     if latency_override_enabled && latency_override_delay > 60 {
@@ -4616,6 +4971,7 @@ pub fn build_managed_ticket_from_launch_request_file(
 fn launch_dolphin(
     app: tauri::AppHandle,
     process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
     request: ManagedLaunchRequest,
 ) -> Result<(), String> {
     // Serialize the complete prepare/write/spawn transition. A second request must not publish an
@@ -4630,6 +4986,7 @@ fn launch_dolphin(
             active.id
         ));
     }
+    ensure_dolphin_configure_closed(&configure_state)?;
     let match_id = request.assignment.match_id.clone();
     let player_id = request.assignment.player_id.clone();
     let ticket_dir = app
@@ -4648,7 +5005,13 @@ fn launch_dolphin(
         match_id, player_id
     ));
     let replay_output_path = replay_root()?;
-    let ticket = prepare_managed_launch_ticket(request, &status_path, &replay_output_path)?;
+    let mut ticket = prepare_managed_launch_ticket(request, &status_path, &replay_output_path)?;
+    let control = create_dolphin_control(
+        &ticket_dir,
+        &format!("{}-{}-{launch_suffix}", match_id, player_id),
+        &match_id,
+    );
+    ticket.control_path = control.path.to_string_lossy().into_owned();
     let _ = fs::remove_file(&status_path);
     publish_launch_ticket(&ticket_path, &ticket)?;
     let executable = bundled_dolphin_path()?;
@@ -4700,13 +5063,16 @@ fn launch_dolphin(
         id: match_id.clone(),
         stop_request: Arc::clone(&stop_request),
         lifecycle_log_path: lifecycle_log.clone(),
+        control: Arc::clone(&control),
     });
     drop(active_match);
+    let _ = app.emit("dolphin-game-running", true);
 
     thread::spawn(move || {
         append_dolphin_lifecycle_log(&lifecycle_log, "process supervisor started");
         let mut last_status = String::new();
         let mut last_status_sequence = 0;
+        let mut last_settings = None;
         let (mut result, exit_code) = loop {
             let requested_stop = stop_request.load(Ordering::Acquire);
             if requested_stop != STOP_NONE {
@@ -4742,12 +5108,16 @@ fn launch_dolphin(
                         && status.sequence > last_status_sequence
                     {
                         last_status_sequence = status.sequence;
-                        last_status = status.state.clone();
-                        append_dolphin_lifecycle_log(
-                            &lifecycle_log,
-                            &format!("managed Dolphin status changed state={}", status.state),
-                        );
-                        let _ = app.emit("dolphin-status", status);
+                        forward_dolphin_settings(&app, &status, &control, &mut last_settings);
+                        // Dolphin also republishes its state to report a settings change.
+                        if status.state != last_status {
+                            last_status = status.state.clone();
+                            append_dolphin_lifecycle_log(
+                                &lifecycle_log,
+                                &format!("managed Dolphin status changed state={}", status.state),
+                            );
+                            let _ = app.emit("dolphin-status", status);
+                        }
                     }
                 }
             }
@@ -4787,12 +5157,15 @@ fn launch_dolphin(
                     && status.sequence > last_status_sequence
                 {
                     last_status_sequence = status.sequence;
-                    last_status = status.state.clone();
-                    append_dolphin_lifecycle_log(
-                        &lifecycle_log,
-                        &format!("final managed Dolphin status state={}", status.state),
-                    );
-                    let _ = app.emit("dolphin-status", status);
+                    forward_dolphin_settings(&app, &status, &control, &mut last_settings);
+                    if status.state != last_status {
+                        last_status = status.state.clone();
+                        append_dolphin_lifecycle_log(
+                            &lifecycle_log,
+                            &format!("final managed Dolphin status state={}", status.state),
+                        );
+                        let _ = app.emit("dolphin-status", status);
+                    }
                 }
             }
         }
@@ -4812,10 +5185,13 @@ fn launch_dolphin(
                     reason: "Dolphin closed before the game started".into(),
                     error_code: Some("process_exited_before_start".into()),
                     process_id: None,
+                    settings: None,
+                    applied_control_sequence: None,
                 },
             );
         }
         let _ = fs::remove_file(status_path);
+        let _ = fs::remove_file(&control.path);
 
         if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
             if active
@@ -4824,6 +5200,7 @@ fn launch_dolphin(
             {
                 active.take();
                 append_dolphin_lifecycle_log(&lifecycle_log, "active process state cleared");
+                let _ = app.emit("dolphin-game-running", false);
             }
         }
         append_dolphin_lifecycle_log(
@@ -4933,6 +5310,7 @@ fn stop_active_dolphin_for_client_exit(app: &tauri::AppHandle) {
 fn launch_replay(
     app: tauri::AppHandle,
     process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
     replay_path: String,
     game: String,
     start_fullscreen: bool,
@@ -4956,6 +5334,7 @@ fn launch_replay(
     if active.is_some() {
         return Err("Dolphin is already running".into());
     }
+    ensure_dolphin_configure_closed(&configure_state)?;
     let executable = bundled_dolphin_path()?;
     if aspect_ratio > 5 {
         return Err("The selected aspect ratio is invalid".into());
@@ -4963,7 +5342,7 @@ fn launch_replay(
     if !matches!(video_backend.as_str(), "D3D" | "D3D12" | "Vulkan" | "OGL") {
         return Err("The selected video backend is invalid".into());
     }
-    if !(1..=12).contains(&internal_resolution) {
+    if internal_resolution > MAX_INTERNAL_RESOLUTION {
         return Err("The selected internal resolution is invalid".into());
     }
     let launch = resolve_launch_game(
@@ -5012,7 +5391,8 @@ fn launch_replay(
     let _ = fs::remove_file(&status_path);
     let replay_path = replay.to_string_lossy().into_owned();
     let status_path_text = status_path.to_string_lossy().into_owned();
-    let ticket = prepare_replay_launch_ticket(
+    let control = create_dolphin_control(&ticket_dir, &launch_id, &launch_id);
+    let mut ticket = prepare_replay_launch_ticket(
         ReplayTicketRequest {
             native_replay: is_bin,
             launch_id: launch_id.clone(),
@@ -5032,6 +5412,7 @@ fn launch_replay(
         gamecube_memory_card_path,
         wii_nand_path,
     )?;
+    ticket.control_path = control.path.to_string_lossy().into_owned();
     publish_launch_ticket(&ticket_path, &ticket)?;
 
     let lifecycle_log = executable
@@ -5060,11 +5441,25 @@ fn launch_replay(
         id: launch_id.clone(),
         stop_request: Arc::clone(&stop_request),
         lifecycle_log_path: lifecycle_log.clone(),
+        control: Arc::clone(&control),
     });
     drop(active);
+    let _ = app.emit("dolphin-game-running", true);
 
     thread::spawn(move || {
+        let mut last_status_sequence = 0;
+        let mut last_settings = None;
         let exit = loop {
+            if let Some(status) = fs::read(&status_path)
+                .ok()
+                .and_then(|encoded| serde_json::from_slice::<DolphinStatus>(&encoded).ok())
+                .filter(|status| {
+                    status.match_id == launch_id && status.sequence > last_status_sequence
+                })
+            {
+                last_status_sequence = status.sequence;
+                forward_dolphin_settings(&app, &status, &control, &mut last_settings);
+            }
             if stop_request.load(Ordering::Acquire) != STOP_NONE {
                 append_dolphin_lifecycle_log(
                     &lifecycle_log,
@@ -5091,12 +5486,14 @@ fn launch_replay(
         );
         let _ = fs::remove_file(ticket_path);
         let _ = fs::remove_file(status_path);
+        let _ = fs::remove_file(&control.path);
         if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
             if active
                 .as_ref()
                 .is_some_and(|process| process.id == launch_id)
             {
                 active.take();
+                let _ = app.emit("dolphin-game-running", false);
             }
         }
         let _ = app.emit(
@@ -5120,7 +5517,12 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(DolphinProcessState::default())
+        .manage(DolphinConfigureState::default())
         .manage(ClientUpdateState::default())
+        .setup(|app| {
+            watch_dolphin_graphics_settings(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             load_client_state,
             test_server_override,
@@ -5129,6 +5531,8 @@ pub fn run() {
             validate_setup_file,
             validate_save_path,
             configure_dolphin,
+            read_dolphin_graphics_settings,
+            set_dolphin_internal_resolution,
             refresh_dolphin_game_list,
             resolve_match_session_config,
             resolve_game_hash,

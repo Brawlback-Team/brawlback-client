@@ -104,6 +104,36 @@ export function subscribeDolphinExit(
   return listen<DolphinExited>("dolphin-exited", ({ payload }) => onExit(payload));
 }
 
+export interface DolphinGraphicsSettings {
+  internalResolution: number;
+}
+
+export function subscribeDolphinSettings(
+  onSettings: (settings: DolphinGraphicsSettings) => void,
+): Promise<() => void> {
+  return listen<DolphinGraphicsSettings>("dolphin-settings", ({ payload }) => onSettings(payload));
+}
+
+export function subscribeDolphinConfigureOpen(
+  onChange: (open: boolean) => void,
+): Promise<() => void> {
+  return listen<boolean>("dolphin-configure-open", ({ payload }) => onChange(payload));
+}
+
+export function subscribeDolphinGameRunning(
+  onChange: (running: boolean) => void,
+): Promise<() => void> {
+  return listen<boolean>("dolphin-game-running", ({ payload }) => onChange(payload));
+}
+
+export function readDolphinGraphicsSettings(): Promise<DolphinGraphicsSettings | null> {
+  return invoke("read_dolphin_graphics_settings");
+}
+
+export function setDolphinInternalResolution(internalResolution: number): Promise<void> {
+  return invoke("set_dolphin_internal_resolution", { internalResolution });
+}
+
 export function subscribePeerPingResult(
   onResult: (result: PeerPingResult) => void,
 ): Promise<() => void> {
