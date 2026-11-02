@@ -1013,6 +1013,13 @@ try {
     if (Test-Path -LiteralPath $previousGameConfigs -PathType Container) {
       Copy-MissingTree -Source $previousGameConfigs -Destination $currentGameConfigs
     }
+    # Delete the old vbrawl separate files if they exist in the configs
+    foreach ($retiredConfig in @('vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
+      $retiredPath = Join-Path $currentGameConfigs $retiredConfig
+      if (Test-Path -LiteralPath $retiredPath) {
+        Remove-Item -LiteralPath $retiredPath -Recurse -Force
+      }
+    }
     $payloadHash = Get-Sha256Hash $payloadExecutable
     Move-Item -LiteralPath $payloadExecutable -Destination $targetExecutable
     $archiveExecutable = Join-Path $payload 'Brawlback Client.exe'
