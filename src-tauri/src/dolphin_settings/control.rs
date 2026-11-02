@@ -32,14 +32,14 @@ pub(super) fn replace_shared_file(path: &Path, contents: &[u8]) -> Result<(), St
 
 pub(super) fn write_dolphin_control(
     control: &DolphinControl,
-    internal_resolution: u8,
+    settings: DolphinGraphicsSettings,
 ) -> Result<(), String> {
     let sequence = control.sequence.fetch_add(1, Ordering::AcqRel) + 1;
     let encoded = serde_json::to_vec(&serde_json::json!({
         "schemaVersion": 1,
         "matchId": control.match_id,
         "sequence": sequence,
-        "settings": DolphinGraphicsSettings { internal_resolution },
+        "settings": settings,
     }))
     .map_err(|error| error.to_string())?;
     replace_shared_file(&control.path, &encoded)

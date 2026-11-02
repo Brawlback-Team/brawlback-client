@@ -75,6 +75,7 @@ import {
   stopDolphinMatch,
   readDolphinGraphicsSettings,
   readDolphinStartupSettings,
+  setDolphinAspectRatio,
   setDolphinInternalResolution,
   setDolphinStartFullscreen,
   setDolphinVideoBackend,
@@ -121,13 +122,15 @@ async function syncDolphinGraphics(settings: ClientSettings) {
   try {
     if (!settings.dolphinGraphicsSynced) {
       await setDolphinInternalResolution(settings.internalResolution);
+      await setDolphinAspectRatio(settings.aspectRatio);
       await setDolphinStartFullscreen(settings.startFullscreen);
       await setDolphinVideoBackend(settings.videoBackend);
       settings.dolphinGraphicsSynced = true;
       return;
     }
     const graphics = await readDolphinGraphicsSettings();
-    if (graphics && isInternalResolution(graphics.internalResolution)) settings.internalResolution = graphics.internalResolution;
+    if (isInternalResolution(graphics?.internalResolution)) settings.internalResolution = graphics.internalResolution;
+    if (isAspectRatio(graphics?.aspectRatio)) settings.aspectRatio = graphics.aspectRatio;
     const startup = await readDolphinStartupSettings();
     if (typeof startup?.startFullscreen === "boolean") settings.startFullscreen = startup.startFullscreen;
     if (isVideoBackend(startup?.videoBackend)) settings.videoBackend = startup.videoBackend;
@@ -220,9 +223,10 @@ function App() {
     let disposed = false;
     const stops: Array<() => void> = [];
     const keep = (stop: () => void) => { if (disposed) stop(); else stops.push(stop); };
-    void subscribeDolphinSettings(({ internalResolution }) => {
-      if (!isInternalResolution(internalResolution) || settingsRef.current.internalResolution === internalResolution) return;
-      const updatedSettings = { ...settingsRef.current, internalResolution };
+    void subscribeDolphinSettings(({ internalResolution, aspectRatio }) => {
+      const updatedSettings = { ...settingsRef.current };
+      if (isInternalResolution(internalResolution)) updatedSettings.internalResolution = internalResolution;
+      if (isAspectRatio(aspectRatio)) updatedSettings.aspectRatio = aspectRatio;
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
@@ -1251,7 +1255,18 @@ function App() {
           onConfigureDolphin={openDolphinToConfigure}
           dolphinConfigureOpen={dolphinConfigureOpen}
           dolphinGameRunning={dolphinGameRunning}
-          onInternalResolutionChange={(scale) => changeDolphinSetting("internalResolution", scale, setDolphinInternalResolution)} onStartFullscreenChange={(startFullscreen) => changeDolphinSetting("startFullscreen", startFullscreen, setDolphinStartFullscreen)} onVideoBackendChange={(videoBackend) => changeDolphinSetting("videoBackend", videoBackend, setDolphinVideoBackend)}
+          onInternalResolutionChange = {
+            (scale) => changeDolphinSetting("internalResolution", scale, setDolphinInternalResolution)
+          }
+          onStartFullscreenChange = {
+            (startFullscreen) => changeDolphinSetting("startFullscreen", startFullscreen, setDolphinStartFullscreen)
+          }
+          onVideoBackendChange = {
+            (videoBackend) => changeDolphinSetting("videoBackend", videoBackend, setDolphinVideoBackend)
+          }
+          onAspectRatioChange = {
+            (aspectRatio) => changeDolphinSetting("aspectRatio", aspectRatio, setDolphinAspectRatio)
+          }
           onSelectOtherGamesFolder={selectOtherGamesFolder}
           files={setupCallbacks}
           gameConfigs={{

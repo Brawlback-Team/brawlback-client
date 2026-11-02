@@ -35,6 +35,7 @@ export interface SettingsDialogProps {
   onInternalResolutionChange: (scale: number) => Promise<void>;
   onStartFullscreenChange: (startFullscreen: boolean) => Promise<void>;
   onVideoBackendChange: (videoBackend: VideoBackend) => Promise<void>;
+  onAspectRatioChange: (aspectRatio: AspectRatio) => Promise<void>;
   onSelectOtherGamesFolder: () => Promise<string | null>;
   files: SetupCallbacks;
   gameConfigs: GameConfigSettingsProps;
@@ -65,6 +66,7 @@ export function SettingsDialog({
   onInternalResolutionChange,
   onStartFullscreenChange,
   onVideoBackendChange,
+  onAspectRatioChange,
   onSelectOtherGamesFolder,
   files,
   gameConfigs,
@@ -72,6 +74,7 @@ export function SettingsDialog({
   const internalResolutionLock = dolphinSettingLockReason("internalResolution", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const startFullscreenLock = dolphinSettingLockReason("startFullscreen", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const videoBackendLock = dolphinSettingLockReason("videoBackend", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const aspectRatioLock = dolphinSettingLockReason("aspectRatio", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
@@ -107,6 +110,12 @@ export function SettingsDialog({
   async function changeVideoBackend(videoBackend: VideoBackend) {
     setActionError("");
     try { await onVideoBackendChange(videoBackend); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeAspectRatio(aspectRatio: AspectRatio) {
+    setActionError("");
+    try { await onAspectRatioChange(aspectRatio); }
     catch (reason) { setActionError(String(reason)); }
   }
 
@@ -249,9 +258,12 @@ export function SettingsDialog({
                 </span>
               </label>
               <label className="settings-select">
-                <span><strong>Aspect ratio</strong></span>
+                <span>
+                  <strong>Aspect ratio</strong>
+                  {aspectRatioLock && <small>{aspectRatioLock}</small>}
+                </span>
                 <span className="native-selector">
-                  <select value={settings.aspectRatio} onChange={(event) => onChange({ ...settings, aspectRatio: Number(event.target.value) as AspectRatio })}>
+                  <select value={settings.aspectRatio} disabled={Boolean(aspectRatioLock)} onChange={(event) => void changeAspectRatio(Number(event.target.value) as AspectRatio)}>
                     <option value={0}>Auto</option>
                     <option value={1}>16:9</option>
                     <option value={2}>4:3</option>

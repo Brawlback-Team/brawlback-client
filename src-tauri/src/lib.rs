@@ -5204,6 +5204,7 @@ pub fn run() {
             dolphin_settings::configure::configure_dolphin,
             dolphin_settings::commands::read_dolphin_graphics_settings,
             dolphin_settings::commands::set_dolphin_internal_resolution,
+            dolphin_settings::commands::set_dolphin_aspect_ratio,
             dolphin_settings::commands::read_dolphin_startup_settings,
             dolphin_settings::commands::set_dolphin_start_fullscreen,
             dolphin_settings::commands::set_dolphin_video_backend,

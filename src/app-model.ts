@@ -295,6 +295,7 @@ export function internalResolutionLabel(scale: number): string {
 // listed stays locked.
 const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
   internalResolution: true,
+  aspectRatio: true,
   // Dolphin only reads these when a game starts.
   startFullscreen: false,
   videoBackend: false,

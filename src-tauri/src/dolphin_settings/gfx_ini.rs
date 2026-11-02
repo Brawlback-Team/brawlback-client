@@ -8,9 +8,9 @@ use std::{
 
 use super::{
     ini::{dolphin_config_path, ini_value, set_ini_value},
-    DolphinGraphicsSettings,
+    DolphinGraphicsSettings, MAX_ASPECT_RATIO,
 };
-use crate::{default_internal_resolution, MAX_INTERNAL_RESOLUTION};
+use crate::{default_aspect_ratio, default_internal_resolution, MAX_INTERNAL_RESOLUTION};
 
 pub(super) fn dolphin_gfx_ini_path() -> Result<PathBuf, String> {
     dolphin_config_path("GFX.ini")
@@ -36,16 +36,78 @@ pub(super) fn set_gfx_internal_resolution(contents: &str, value: u8) -> String {
     )
 }
 
+/// A missing key is Dolphin's default. Returns None for a mode the client has no selection for.
+fn parse_gfx_aspect_ratio(contents: &str) -> Option<u8> {
+    match ini_value(contents, "Settings", "AspectRatio") {
+        Some(value) => value
+            .parse::<u8>()
+            .ok()
+            .filter(|value| *value <= MAX_ASPECT_RATIO),
+        None => Some(default_aspect_ratio()),
+    }
+}
+
+pub(super) fn set_gfx_aspect_ratio(contents: &str, value: u8) -> String {
+    set_ini_value(contents, "Settings", "AspectRatio", &value.to_string())
+}
+
 pub(super) fn read_gfx_graphics_settings(path: &Path) -> Option<DolphinGraphicsSettings> {
     let contents = fs::read_to_string(path).ok()?;
     Some(DolphinGraphicsSettings {
-        internal_resolution: parse_gfx_internal_resolution(&contents)?,
+        internal_resolution: parse_gfx_internal_resolution(&contents),
+        aspect_ratio: parse_gfx_aspect_ratio(&contents),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gfx_aspect_ratio_reads_only_the_modes_the_client_offers() {
+        // System under test and validation
+        for mode in 0..=5 {
+            assert_eq!(
+                parse_gfx_aspect_ratio(&format!("[Settings]\nAspectRatio = {mode}\n")),
+                Some(mode)
+            );
+        }
+        assert_eq!(
+            parse_gfx_aspect_ratio("[Settings]\nAspectRatio = 6\n"),
+            None
+        );
+        assert_eq!(
+            parse_gfx_aspect_ratio("[Settings]\nAspectRatio = x\n"),
+            None
+        );
+        assert_eq!(
+            parse_gfx_aspect_ratio("[Hardware]\nAspectRatio = 2\n"),
+            Some(5)
+        );
+        assert_eq!(parse_gfx_aspect_ratio(""), Some(5));
+    }
+
+    #[test]
+    fn gfx_aspect_ratio_edit_preserves_the_rest_of_the_file() {
+        // System under test and validation
+        assert_eq!(
+            set_gfx_aspect_ratio(
+                "[Settings]\r\nAspectRatio = 5\r\nInternalResolution = 3\r\n[Hacks]\r\nA = True\r\n",
+                2
+            ),
+            "[Settings]\r\nAspectRatio = 2\r\nInternalResolution = 3\r\n[Hacks]\r\nA = True\r\n"
+        );
+    }
+
+    #[test]
+    fn a_custom_aspect_ratio_does_not_stop_the_resolution_syncing() {
+        // Setup
+        let contents = "[Settings]\nAspectRatio = 6\nInternalResolution = 3\n";
+
+        // System under test and validation
+        assert_eq!(parse_gfx_aspect_ratio(contents), None);
+        assert_eq!(parse_gfx_internal_resolution(contents), Some(3));
+    }
 
     #[test]
     fn gfx_internal_resolution_reads_only_the_settings_section() {

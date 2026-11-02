@@ -255,6 +255,9 @@ export function DesignGallery() {
           onVideoBackendChange={async (videoBackend) =>
             setSettings((current) => ({ ...current, videoBackend }))
           }
+          onAspectRatioChange={async (aspectRatio) =>
+            setSettings((current) => ({ ...current, aspectRatio }))
+          }
           onSelectOtherGamesFolder={async () => "C:\\Games"}
           files={setupFiles}
         />

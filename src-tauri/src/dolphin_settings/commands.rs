@@ -8,13 +8,16 @@ use tauri::{Emitter, Manager, State};
 
 use super::{
     control::write_dolphin_control,
-    gfx_ini::{dolphin_gfx_ini_path, read_gfx_graphics_settings, set_gfx_internal_resolution},
+    gfx_ini::{
+        dolphin_gfx_ini_path, read_gfx_graphics_settings, set_gfx_aspect_ratio,
+        set_gfx_internal_resolution,
+    },
     ini::edit_config_file,
     main_ini::{
         dolphin_main_ini_path, is_supported_video_backend, read_startup_settings,
         set_start_fullscreen, set_video_backend,
     },
-    DolphinGraphicsSettings, DolphinStartupSettings,
+    DolphinGraphicsSettings, DolphinStartupSettings, MAX_ASPECT_RATIO,
 };
 use crate::{DolphinConfigureState, DolphinProcessState, MAX_INTERNAL_RESOLUTION};
 
@@ -25,15 +28,12 @@ pub(crate) fn read_dolphin_graphics_settings() -> Result<Option<DolphinGraphicsS
 
 /// A running managed Dolphin applies the change live and saves GFX.ini itself; it would overwrite a
 /// direct edit. With no Dolphin running, GFX.ini is the place to change.
-#[tauri::command]
-pub(crate) fn set_dolphin_internal_resolution(
-    process_state: State<'_, DolphinProcessState>,
-    configure_state: State<'_, DolphinConfigureState>,
-    internal_resolution: u8,
+fn change_graphics_setting(
+    process_state: &DolphinProcessState,
+    configure_state: &DolphinConfigureState,
+    settings: DolphinGraphicsSettings,
+    edit: impl FnOnce(&str) -> String,
 ) -> Result<(), String> {
-    if internal_resolution > MAX_INTERNAL_RESOLUTION {
-        return Err("The selected internal resolution is invalid".into());
-    }
     if configure_state.0.load(Ordering::Acquire) {
         return Err("Close Dolphin to change this here".into());
     }
@@ -43,10 +43,44 @@ pub(crate) fn set_dolphin_internal_resolution(
         .map_err(|_| "Dolphin process state is unavailable".to_string())?
         .clone();
     if let Some(active) = active {
-        return write_dolphin_control(&active.control, internal_resolution);
+        return write_dolphin_control(&active.control, settings);
     }
-    edit_config_file(&dolphin_gfx_ini_path()?, |contents| {
+    edit_config_file(&dolphin_gfx_ini_path()?, edit)
+}
+
+#[tauri::command]
+pub(crate) fn set_dolphin_internal_resolution(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    internal_resolution: u8,
+) -> Result<(), String> {
+    if internal_resolution > MAX_INTERNAL_RESOLUTION {
+        return Err("The selected internal resolution is invalid".into());
+    }
+    let settings = DolphinGraphicsSettings {
+        internal_resolution: Some(internal_resolution),
+        ..Default::default()
+    };
+    change_graphics_setting(&process_state, &configure_state, settings, |contents| {
         set_gfx_internal_resolution(contents, internal_resolution)
+    })
+}
+
+#[tauri::command]
+pub(crate) fn set_dolphin_aspect_ratio(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    aspect_ratio: u8,
+) -> Result<(), String> {
+    if aspect_ratio > MAX_ASPECT_RATIO {
+        return Err("The selected aspect ratio is invalid".into());
+    }
+    let settings = DolphinGraphicsSettings {
+        aspect_ratio: Some(aspect_ratio),
+        ..Default::default()
+    };
+    change_graphics_setting(&process_state, &configure_state, settings, |contents| {
+        set_gfx_aspect_ratio(contents, aspect_ratio)
     })
 }
 

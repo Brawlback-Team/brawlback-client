@@ -105,13 +105,18 @@ export function subscribeDolphinExit(
 }
 
 export interface DolphinGraphicsSettings {
-  internalResolution: number;
+  internalResolution?: number;
+  aspectRatio?: number;
 }
 
 export function subscribeDolphinSettings(
   onSettings: (settings: DolphinGraphicsSettings) => void,
 ): Promise<() => void> {
   return listen<DolphinGraphicsSettings>("dolphin-settings", ({ payload }) => onSettings(payload));
+}
+
+export function setDolphinAspectRatio(aspectRatio: number): Promise<void> {
+  return invoke("set_dolphin_aspect_ratio", { aspectRatio });
 }
 
 export function subscribeDolphinConfigureOpen(
