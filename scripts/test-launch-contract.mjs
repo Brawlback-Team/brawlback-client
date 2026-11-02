@@ -31,6 +31,8 @@ assert.equal(appModel.internalResolutionLabel(3), "3× Native (1920x1584) for 10
 assert.equal(appModel.dolphinSettingLockReason("internalResolution", { configureOpen: false, gameRunning: false }), "");
 assert.equal(appModel.dolphinSettingLockReason("internalResolution", { configureOpen: false, gameRunning: true }), "");
 assert.equal(appModel.dolphinSettingLockReason("internalResolution", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+assert.equal(appModel.dolphinSettingLockReason("startFullscreen", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("startFullscreen", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: false, gameRunning: false }), "");
 assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 

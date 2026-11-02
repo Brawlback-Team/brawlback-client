@@ -6,7 +6,10 @@ use std::{process::Command, sync::atomic::Ordering, thread};
 
 use tauri::{Emitter, Manager, State};
 
-use super::gfx_ini::{dolphin_gfx_ini_path, read_gfx_graphics_settings};
+use super::{
+    gfx_ini::{dolphin_gfx_ini_path, read_gfx_graphics_settings},
+    main_ini::{dolphin_main_ini_path, read_startup_settings},
+};
 use crate::{bundled_dolphin_path, DolphinConfigureState, DolphinProcessState};
 
 pub(crate) fn ensure_dolphin_configure_closed(state: &DolphinConfigureState) -> Result<(), String> {
@@ -51,6 +54,12 @@ pub(crate) fn configure_dolphin(
             .and_then(|path| read_gfx_graphics_settings(&path))
         {
             let _ = app.emit("dolphin-settings", settings);
+        }
+        if let Some(settings) = dolphin_main_ini_path()
+            .ok()
+            .and_then(|path| read_startup_settings(&path))
+        {
+            let _ = app.emit("dolphin-startup-settings", settings);
         }
     });
     Ok(())

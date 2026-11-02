@@ -295,6 +295,8 @@ export function internalResolutionLabel(scale: number): string {
 // listed stays locked.
 const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
   internalResolution: true,
+  // Dolphin only reads this when a game starts.
+  startFullscreen: false,
 };
 
 /** Why a Dolphin-synced setting cannot be changed right now, or "" when it can. */

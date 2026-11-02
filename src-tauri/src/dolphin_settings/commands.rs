@@ -1,15 +1,17 @@
 //! Dolphin settings: what the UI calls.
 //! The commands read and change settings through whichever path fits: the control file during a
-//! game, or GFX.ini when no game is running. The watcher reports GFX.ini saves made outside a game.
+//! game, or the INI files when no game is running. The watcher reports INI saves made outside a game.
 
 use std::{fs, path::Path, sync::atomic::Ordering, thread, time::Duration};
 
 use tauri::{Emitter, Manager, State};
 
 use super::{
-    control::{replace_shared_file, write_dolphin_control},
+    control::write_dolphin_control,
     gfx_ini::{dolphin_gfx_ini_path, read_gfx_graphics_settings, set_gfx_internal_resolution},
-    DolphinGraphicsSettings,
+    ini::edit_config_file,
+    main_ini::{dolphin_main_ini_path, read_startup_settings, set_start_fullscreen},
+    DolphinGraphicsSettings, DolphinStartupSettings,
 };
 use crate::{DolphinConfigureState, DolphinProcessState, MAX_INTERNAL_RESOLUTION};
 
@@ -40,30 +42,49 @@ pub(crate) fn set_dolphin_internal_resolution(
     if let Some(active) = active {
         return write_dolphin_control(&active.control, internal_resolution);
     }
-    let path = dolphin_gfx_ini_path()?;
-    let contents = match fs::read_to_string(&path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
-    };
-    if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    edit_config_file(&dolphin_gfx_ini_path()?, |contents| {
+        set_gfx_internal_resolution(contents, internal_resolution)
+    })
+}
+
+#[tauri::command]
+pub(crate) fn read_dolphin_startup_settings() -> Result<Option<DolphinStartupSettings>, String> {
+    Ok(read_startup_settings(&dolphin_main_ini_path()?))
+}
+
+/// Refused while any Dolphin is open, because it would overwrite the edit when it saves.
+#[tauri::command]
+pub(crate) fn set_dolphin_start_fullscreen(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    start_fullscreen: bool,
+) -> Result<(), String> {
+    if configure_state.0.load(Ordering::Acquire) {
+        return Err("Close Dolphin to change this here".into());
     }
-    replace_shared_file(
-        &path,
-        set_gfx_internal_resolution(&contents, internal_resolution).as_bytes(),
-    )
+    // Held across the edit so a match cannot start between the check and the write.
+    let active = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
+    if active.is_some() {
+        return Err("Can't be changed during a game".into());
+    }
+    edit_config_file(&dolphin_main_ini_path()?, |contents| {
+        set_start_fullscreen(contents, start_fullscreen)
+    })
 }
 
 /// Picks up saves from a Dolphin the client has no channel to. A managed session reports through
 /// its status file instead, so the baseline stays put until it exits and its final save is seen.
-pub(crate) fn watch_dolphin_graphics_settings(app: tauri::AppHandle) {
-    let Ok(path) = dolphin_gfx_ini_path() else {
+pub(crate) fn watch_dolphin_settings(app: tauri::AppHandle) {
+    let (Ok(gfx_path), Ok(main_path)) = (dolphin_gfx_ini_path(), dolphin_main_ini_path()) else {
         return;
     };
     let modified = |path: &Path| fs::metadata(path).and_then(|file| file.modified()).ok();
     thread::spawn(move || {
-        let mut baseline = modified(&path);
+        let mut gfx_baseline = modified(&gfx_path);
+        let mut main_baseline = modified(&main_path);
         loop {
             thread::sleep(Duration::from_secs(1));
             let managed_session_active = app
@@ -74,13 +95,19 @@ pub(crate) fn watch_dolphin_graphics_settings(app: tauri::AppHandle) {
             if managed_session_active {
                 continue;
             }
-            let current = modified(&path);
-            if current == baseline {
-                continue;
+            let gfx_current = modified(&gfx_path);
+            if gfx_current != gfx_baseline {
+                gfx_baseline = gfx_current;
+                if let Some(settings) = read_gfx_graphics_settings(&gfx_path) {
+                    let _ = app.emit("dolphin-settings", settings);
+                }
             }
-            baseline = current;
-            if let Some(settings) = read_gfx_graphics_settings(&path) {
-                let _ = app.emit("dolphin-settings", settings);
+            let main_current = modified(&main_path);
+            if main_current != main_baseline {
+                main_baseline = main_current;
+                if let Some(settings) = read_startup_settings(&main_path) {
+                    let _ = app.emit("dolphin-startup-settings", settings);
+                }
             }
         }
     });

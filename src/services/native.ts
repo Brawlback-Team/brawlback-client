@@ -134,6 +134,24 @@ export function setDolphinInternalResolution(internalResolution: number): Promis
   return invoke("set_dolphin_internal_resolution", { internalResolution });
 }
 
+export interface DolphinStartupSettings {
+  startFullscreen: boolean;
+}
+
+export function subscribeDolphinStartupSettings(
+  onSettings: (settings: DolphinStartupSettings) => void,
+): Promise<() => void> {
+  return listen<DolphinStartupSettings>("dolphin-startup-settings", ({ payload }) => onSettings(payload));
+}
+
+export function readDolphinStartupSettings(): Promise<DolphinStartupSettings | null> {
+  return invoke("read_dolphin_startup_settings");
+}
+
+export function setDolphinStartFullscreen(startFullscreen: boolean): Promise<void> {
+  return invoke("set_dolphin_start_fullscreen", { startFullscreen });
+}
+
 export function subscribePeerPingResult(
   onResult: (result: PeerPingResult) => void,
 ): Promise<() => void> {

@@ -33,12 +33,13 @@ export interface SettingsDialogProps {
   dolphinConfigureOpen: boolean;
   dolphinGameRunning: boolean;
   onInternalResolutionChange: (scale: number) => Promise<void>;
+  onStartFullscreenChange: (startFullscreen: boolean) => Promise<void>;
   onSelectOtherGamesFolder: () => Promise<string | null>;
   files: SetupCallbacks;
   gameConfigs: GameConfigSettingsProps;
 }
 
-type ToggleSetting = "saveReplays" | "disableProjectPlusMusic" | "enableDeepLogging" | "startFullscreen" | "enableNetplayReplays" | "enableRandomInputs" | "remoteRamMatch";
+type ToggleSetting = "saveReplays" | "disableProjectPlusMusic" | "enableDeepLogging" | "enableNetplayReplays" | "enableRandomInputs" | "remoteRamMatch";
 
 const settingsMenu: ReadonlyArray<readonly [SettingsSection, string, IconName]> = [
   ["netplay", "Netplay", "gamepad"],
@@ -61,11 +62,13 @@ export function SettingsDialog({
   dolphinConfigureOpen,
   dolphinGameRunning,
   onInternalResolutionChange,
+  onStartFullscreenChange,
   onSelectOtherGamesFolder,
   files,
   gameConfigs,
 }: SettingsDialogProps) {
   const internalResolutionLock = dolphinSettingLockReason("internalResolution", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const startFullscreenLock = dolphinSettingLockReason("startFullscreen", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
@@ -89,6 +92,12 @@ export function SettingsDialog({
   async function changeInternalResolution(scale: number) {
     setActionError("");
     try { await onInternalResolutionChange(scale); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeStartFullscreen(startFullscreen: boolean) {
+    setActionError("");
+    try { await onStartFullscreenChange(startFullscreen); }
     catch (reason) { setActionError(String(reason)); }
   }
 
@@ -200,7 +209,7 @@ export function SettingsDialog({
           ) : section === "graphics" ? (
             <>
               <div><h3>Graphics</h3></div>
-              {toggle("Start in full screen", "startFullscreen")}
+              <SettingsToggle label="Start in full screen" description={startFullscreenLock} checked={settings.startFullscreen} disabled={Boolean(startFullscreenLock)} onChange={(checked) => void changeStartFullscreen(checked)} />
               <label className="settings-select">
                 <span><strong>Video backend</strong></span>
                 <span className="native-selector">

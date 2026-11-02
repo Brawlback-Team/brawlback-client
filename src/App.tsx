@@ -74,10 +74,13 @@ import {
   startPeerPing,
   stopDolphinMatch,
   readDolphinGraphicsSettings,
+  readDolphinStartupSettings,
   setDolphinInternalResolution,
+  setDolphinStartFullscreen,
   subscribeDolphinConfigureOpen,
   subscribeDolphinGameRunning,
   subscribeDolphinSettings,
+  subscribeDolphinStartupSettings,
   subscribeDolphinExit,
   subscribeClientUpdateProgress,
   subscribePeerPingResult,
@@ -110,17 +113,21 @@ function formatErrorMessage(message: string): string {
   return `${trimmed[0].toLocaleUpperCase()}${trimmed.slice(1)}`;
 }
 
-// Managed launches used to ignore GFX.ini, so the first sync keeps the resolution players have been
-// playing at. GFX.ini wins after that. A client without Dolphin beside it has nothing to sync.
+// Managed launches used to ignore Dolphin's config, so the first sync keeps the settings players have
+// been playing with. Dolphin's config wins after that. A client without Dolphin beside it has nothing
+// to sync.
 async function syncDolphinGraphics(settings: ClientSettings) {
   try {
     if (!settings.dolphinGraphicsSynced) {
       await setDolphinInternalResolution(settings.internalResolution);
+      await setDolphinStartFullscreen(settings.startFullscreen);
       settings.dolphinGraphicsSynced = true;
       return;
     }
     const graphics = await readDolphinGraphicsSettings();
     if (graphics && isInternalResolution(graphics.internalResolution)) settings.internalResolution = graphics.internalResolution;
+    const startup = await readDolphinStartupSettings();
+    if (startup) settings.startFullscreen = startup.startFullscreen;
   } catch (reason) {
     console.warn("Could not sync Dolphin graphics settings", reason);
   }
@@ -213,6 +220,12 @@ function App() {
     void subscribeDolphinSettings(({ internalResolution }) => {
       if (!isInternalResolution(internalResolution) || settingsRef.current.internalResolution === internalResolution) return;
       const updatedSettings = { ...settingsRef.current, internalResolution };
+      settingsRef.current = updatedSettings;
+      setSettings(updatedSettings);
+    }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
+    void subscribeDolphinStartupSettings(({ startFullscreen }) => {
+      if (settingsRef.current.startFullscreen === startFullscreen) return;
+      const updatedSettings = { ...settingsRef.current, startFullscreen };
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
@@ -1075,6 +1088,21 @@ function App() {
     }
   }
 
+  async function changeStartFullscreen(startFullscreen: boolean) {
+    const previous = settingsRef.current.startFullscreen;
+    const updatedSettings = { ...settingsRef.current, startFullscreen };
+    settingsRef.current = updatedSettings;
+    setSettings(updatedSettings);
+    try {
+      await setDolphinStartFullscreen(startFullscreen);
+    } catch (reason) {
+      const restoredSettings = { ...settingsRef.current, startFullscreen: previous };
+      settingsRef.current = restoredSettings;
+      setSettings(restoredSettings);
+      throw reason;
+    }
+  }
+
   async function openDolphinToConfigure() {
     if (queueState !== "idle" || gameLobby || match) throw new Error("Leave the queue, lobby, or match before opening Dolphin");
     await configureDolphin();
@@ -1234,7 +1262,7 @@ function App() {
           onConfigureDolphin={openDolphinToConfigure}
           dolphinConfigureOpen={dolphinConfigureOpen}
           dolphinGameRunning={dolphinGameRunning}
-          onInternalResolutionChange={changeInternalResolution}
+          onInternalResolutionChange={changeInternalResolution} onStartFullscreenChange={changeStartFullscreen}
           onSelectOtherGamesFolder={selectOtherGamesFolder}
           files={setupCallbacks}
           gameConfigs={{

@@ -5191,7 +5191,7 @@ pub fn run() {
         .manage(DolphinConfigureState::default())
         .manage(ClientUpdateState::default())
         .setup(|app| {
-            dolphin_settings::commands::watch_dolphin_graphics_settings(app.handle().clone());
+            dolphin_settings::commands::watch_dolphin_settings(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -5204,6 +5204,8 @@ pub fn run() {
             dolphin_settings::configure::configure_dolphin,
             dolphin_settings::commands::read_dolphin_graphics_settings,
             dolphin_settings::commands::set_dolphin_internal_resolution,
+            dolphin_settings::commands::read_dolphin_startup_settings,
+            dolphin_settings::commands::set_dolphin_start_fullscreen,
             refresh_dolphin_game_list,
             resolve_match_session_config,
             resolve_game_hash,

@@ -228,15 +228,101 @@ export function DesignGallery() {
   };
 
   const auth = scenario === "sign-in" || scenario === "register";
-  const dialogs = <>
-    {(scenario === "settings" || scenario === "settings-configs") && <SettingsDialog key={scenario} user={self} initialSection={scenario === "settings-configs" ? "configs" : "netplay"} settings={settings} gameConfigs={gameConfigs} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} dolphinConfigureOpen={false} dolphinGameRunning={false} onInternalResolutionChange={async (internalResolution) => setSettings((current) => ({ ...current, internalResolution }))} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
-    {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "setup-sd" && <GameSetup settings={{ ...settings, projectPlusSdPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "setup-games" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" displayName={self.display_name} settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
-    {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
-    {scenario === "update" && <UpdateDialog update={{ version: "0.2.0", downloadUrl: "https://example.invalid/client.zip", sha256: "preview", size: 1, publishedAt: new Date().toISOString() }} currentVersion="0.1.9" phase="downloading" progress={{ downloaded: 62, total: 100 }} onDownload={() => undefined} />}
-  </>;
+  const dialogs = (
+    <>
+      {(scenario === "settings" || scenario === "settings-configs") && (
+        <SettingsDialog
+          key={scenario}
+          user={self}
+          initialSection={
+            scenario === "settings-configs" ? "configs" : "netplay"
+          }
+          settings={settings}
+          gameConfigs={gameConfigs}
+          onChange={setSettings}
+          onUpdateProfile={async () => undefined}
+          onOpenGravatar={async () => undefined}
+          onClose={() => choose("play")}
+          onConfigureDolphin={async () => undefined}
+          dolphinConfigureOpen={false}
+          dolphinGameRunning={false}
+          onInternalResolutionChange={async (internalResolution) =>
+            setSettings((current) => ({ ...current, internalResolution }))
+          }
+          onStartFullscreenChange={async (startFullscreen) =>
+            setSettings((current) => ({ ...current, startFullscreen }))
+          }
+          onSelectOtherGamesFolder={async () => "C:\\Games"}
+          files={setupFiles}
+        />
+      )}
+      {scenario === "setup-iso" && (
+        <GameSetup
+          settings={{ ...settings, brawlIsoPath: "" }}
+          onChange={setSettings}
+          onClose={() => choose("play")}
+          files={setupFiles}
+        />
+      )}
+      {scenario === "setup-sd" && (
+        <GameSetup
+          settings={{ ...settings, projectPlusSdPath: "" }}
+          onChange={setSettings}
+          onClose={() => choose("play")}
+          files={setupFiles}
+        />
+      )}
+      {scenario === "setup-games" && (
+        <GameSetup
+          settings={settings}
+          onChange={setSettings}
+          onClose={() => choose("play")}
+          files={setupFiles}
+        />
+      )}
+      {scenario === "create-lobby" && (
+        <CreateLobbyDialog
+          defaultGame="project-plus"
+          displayName={self.display_name}
+          settings={settings}
+          games={games}
+          isAvailable={() => true}
+          onSubmit={(submission) => {
+            setSettings((current) => ({
+              ...current,
+              latencyOverrideEnabled: submission.latencyOverrideEnabled,
+              latencyOverrideDelay: submission.latencyOverrideDelay,
+              latencyOverrideRollback: submission.latencyOverrideRollback,
+            }));
+            choose("play");
+          }}
+          onClose={() => choose("play")}
+        />
+      )}
+      {scenario === "password-lobby" && (
+        <PasswordLobbyDialog
+          lobby={lobbies[1]}
+          onJoin={() => choose("play")}
+          onClose={() => choose("play")}
+        />
+      )}
+      {scenario === "update" && (
+        <UpdateDialog
+          update={{
+            version: "0.2.0",
+            downloadUrl: "https://example.invalid/client.zip",
+            sha256: "preview",
+            size: 1,
+            publishedAt: new Date().toISOString(),
+          }}
+          currentVersion="0.1.9"
+          phase="downloading"
+          progress={{ downloaded: 62, total: 100 }}
+          onDownload={() => undefined}
+        />
+      )}
+    </>
+  );
 
   const picker =
     <label className="design-gallery-picker">
