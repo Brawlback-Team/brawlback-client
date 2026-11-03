@@ -258,6 +258,12 @@ export function DesignGallery() {
           onAspectRatioChange={async (aspectRatio) =>
             setSettings((current) => ({ ...current, aspectRatio }))
           }
+          onShaderCompilationModeChange={async (shaderCompilationMode) =>
+            setSettings((current) => ({ ...current, shaderCompilationMode }))
+          }
+          onWaitForShadersChange={async (waitForShadersBeforeStarting) =>
+            setSettings((current) => ({ ...current, waitForShadersBeforeStarting }))
+          }
           onSelectOtherGamesFolder={async () => "C:\\Games"}
           files={setupFiles}
         />

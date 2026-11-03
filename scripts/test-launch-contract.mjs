@@ -38,6 +38,10 @@ assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: 
 assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
 assert.equal(appModel.dolphinSettingLockReason("aspectRatio", { configureOpen: false, gameRunning: true }), "");
 assert.equal(appModel.dolphinSettingLockReason("aspectRatio", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+assert.equal(appModel.dolphinSettingLockReason("shaderCompilationMode", { configureOpen: false, gameRunning: true }), "");
+assert.equal(appModel.dolphinSettingLockReason("shaderCompilationMode", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+assert.equal(appModel.dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 assert.equal(appModel.dolphinSettingLockReason("saveReplays", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 
 const matchFound = {

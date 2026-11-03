@@ -107,6 +107,7 @@ export function subscribeDolphinExit(
 export interface DolphinGraphicsSettings {
   internalResolution?: number;
   aspectRatio?: number;
+  shaderCompilationMode?: number;
 }
 
 export function subscribeDolphinSettings(
@@ -117,6 +118,10 @@ export function subscribeDolphinSettings(
 
 export function setDolphinAspectRatio(aspectRatio: number): Promise<void> {
   return invoke("set_dolphin_aspect_ratio", { aspectRatio });
+}
+
+export function setDolphinShaderCompilationMode(shaderCompilationMode: number): Promise<void> {
+  return invoke("set_dolphin_shader_compilation_mode", { shaderCompilationMode });
 }
 
 export function subscribeDolphinConfigureOpen(
@@ -142,6 +147,7 @@ export function setDolphinInternalResolution(internalResolution: number): Promis
 export interface DolphinStartupSettings {
   startFullscreen?: boolean;
   videoBackend?: string;
+  waitForShadersBeforeStarting?: boolean;
 }
 
 export function subscribeDolphinStartupSettings(
@@ -160,6 +166,10 @@ export function setDolphinStartFullscreen(startFullscreen: boolean): Promise<voi
 
 export function setDolphinVideoBackend(videoBackend: string): Promise<void> {
   return invoke("set_dolphin_video_backend", { videoBackend });
+}
+
+export function setDolphinWaitForShaders(waitForShaders: boolean): Promise<void> {
+  return invoke("set_dolphin_wait_for_shaders", { waitForShaders });
 }
 
 export function subscribePeerPingResult(

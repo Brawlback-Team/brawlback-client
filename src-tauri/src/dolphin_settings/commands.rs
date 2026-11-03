@@ -9,15 +9,16 @@ use tauri::{Emitter, Manager, State};
 use super::{
     control::write_dolphin_control,
     gfx_ini::{
-        dolphin_gfx_ini_path, read_gfx_graphics_settings, set_gfx_aspect_ratio,
-        set_gfx_internal_resolution,
+        dolphin_gfx_ini_path, parse_gfx_wait_for_shaders, read_gfx_graphics_settings,
+        set_gfx_aspect_ratio, set_gfx_internal_resolution, set_gfx_shader_compilation_mode,
+        set_gfx_wait_for_shaders,
     },
     ini::edit_config_file,
     main_ini::{
         dolphin_main_ini_path, is_supported_video_backend, read_startup_settings,
         set_start_fullscreen, set_video_backend,
     },
-    DolphinGraphicsSettings, DolphinStartupSettings, MAX_ASPECT_RATIO,
+    DolphinGraphicsSettings, DolphinStartupSettings, MAX_ASPECT_RATIO, MAX_SHADER_COMPILATION_MODE,
 };
 use crate::{DolphinConfigureState, DolphinProcessState, MAX_INTERNAL_RESOLUTION};
 
@@ -85,14 +86,50 @@ pub(crate) fn set_dolphin_aspect_ratio(
 }
 
 #[tauri::command]
+pub(crate) fn set_dolphin_shader_compilation_mode(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    shader_compilation_mode: u8,
+) -> Result<(), String> {
+    if shader_compilation_mode > MAX_SHADER_COMPILATION_MODE {
+        return Err("The selected shader compilation mode is invalid".into());
+    }
+    let settings = DolphinGraphicsSettings {
+        shader_compilation_mode: Some(shader_compilation_mode),
+        ..Default::default()
+    };
+    change_graphics_setting(&process_state, &configure_state, settings, |contents| {
+        set_gfx_shader_compilation_mode(contents, shader_compilation_mode)
+    })
+}
+
+/// Most startup settings are in Dolphin.ini, but a few are in GFX.ini. Returns None only when
+/// neither file can be read.
+fn read_all_startup_settings(main_path: &Path, gfx_path: &Path) -> Option<DolphinStartupSettings> {
+    let gfx_contents = fs::read_to_string(gfx_path).ok();
+    let mut settings = match read_startup_settings(main_path) {
+        Some(settings) => settings,
+        None if gfx_contents.is_some() => DolphinStartupSettings::default(),
+        None => return None,
+    };
+    settings.wait_for_shaders_before_starting =
+        gfx_contents.and_then(|contents| parse_gfx_wait_for_shaders(&contents));
+    Some(settings)
+}
+
+#[tauri::command]
 pub(crate) fn read_dolphin_startup_settings() -> Result<Option<DolphinStartupSettings>, String> {
-    Ok(read_startup_settings(&dolphin_main_ini_path()?))
+    Ok(read_all_startup_settings(
+        &dolphin_main_ini_path()?,
+        &dolphin_gfx_ini_path()?,
+    ))
 }
 
 /// Refused while any Dolphin is open, because it would overwrite the edit when it saves.
 fn edit_startup_setting(
     process_state: &DolphinProcessState,
     configure_state: &DolphinConfigureState,
+    path: &Path,
     edit: impl FnOnce(&str) -> String,
 ) -> Result<(), String> {
     if configure_state.0.load(Ordering::Acquire) {
@@ -106,7 +143,7 @@ fn edit_startup_setting(
     if active.is_some() {
         return Err("Can't be changed during a game".into());
     }
-    edit_config_file(&dolphin_main_ini_path()?, edit)
+    edit_config_file(path, edit)
 }
 
 #[tauri::command]
@@ -115,9 +152,26 @@ pub(crate) fn set_dolphin_start_fullscreen(
     configure_state: State<'_, DolphinConfigureState>,
     start_fullscreen: bool,
 ) -> Result<(), String> {
-    edit_startup_setting(&process_state, &configure_state, |contents| {
-        set_start_fullscreen(contents, start_fullscreen)
-    })
+    edit_startup_setting(
+        &process_state,
+        &configure_state,
+        &dolphin_main_ini_path()?,
+        |contents| set_start_fullscreen(contents, start_fullscreen),
+    )
+}
+
+#[tauri::command]
+pub(crate) fn set_dolphin_wait_for_shaders(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    wait_for_shaders: bool,
+) -> Result<(), String> {
+    edit_startup_setting(
+        &process_state,
+        &configure_state,
+        &dolphin_gfx_ini_path()?,
+        |contents| set_gfx_wait_for_shaders(contents, wait_for_shaders),
+    )
 }
 
 #[tauri::command]
@@ -129,9 +183,12 @@ pub(crate) fn set_dolphin_video_backend(
     if !is_supported_video_backend(&video_backend) {
         return Err("The selected video backend is invalid".into());
     }
-    edit_startup_setting(&process_state, &configure_state, |contents| {
-        set_video_backend(contents, &video_backend)
-    })
+    edit_startup_setting(
+        &process_state,
+        &configure_state,
+        &dolphin_main_ini_path()?,
+        |contents| set_video_backend(contents, &video_backend),
+    )
 }
 
 /// Picks up saves from a Dolphin the client has no channel to. A managed session reports through
@@ -155,16 +212,21 @@ pub(crate) fn watch_dolphin_settings(app: tauri::AppHandle) {
                 continue;
             }
             let gfx_current = modified(&gfx_path);
-            if gfx_current != gfx_baseline {
+            let gfx_changed = gfx_current != gfx_baseline;
+            if gfx_changed {
                 gfx_baseline = gfx_current;
                 if let Some(settings) = read_gfx_graphics_settings(&gfx_path) {
                     let _ = app.emit("dolphin-settings", settings);
                 }
             }
             let main_current = modified(&main_path);
-            if main_current != main_baseline {
+            let main_changed = main_current != main_baseline;
+            if main_changed {
                 main_baseline = main_current;
-                if let Some(settings) = read_startup_settings(&main_path) {
+            }
+            // GFX.ini holds some startup settings too.
+            if gfx_changed || main_changed {
+                if let Some(settings) = read_all_startup_settings(&main_path, &gfx_path) {
                     let _ = app.emit("dolphin-startup-settings", settings);
                 }
             }

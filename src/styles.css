@@ -2609,6 +2609,44 @@ dialog.modal-backdrop::backdrop {
   color: var(--color-accent);
 }
 
+.settings-menu-list a[aria-expanded] {
+  grid-template-columns: 20px minmax(0, 1fr) 16px;
+}
+
+.settings-menu-list li.open > a {
+  color: var(--color-ink);
+}
+
+.settings-menu-caret {
+  width: 16px;
+  height: 16px;
+  transform: rotate(-90deg);
+  transition: transform var(--dur-hover) var(--ease-out);
+}
+
+.settings-menu-list li.open .settings-menu-caret {
+  transform: none;
+}
+
+.settings-submenu {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-menu-list .settings-submenu a {
+  min-height: 36px;
+  display: flex;
+  padding-left: calc(var(--space-sm) + 20px + var(--space-xs));
+  font-size: var(--text-sm);
+}
+
+.settings-empty {
+  margin: 0;
+  color: var(--color-muted);
+}
+
 .settings-page {
   min-width: 0;
   overflow-y: auto;

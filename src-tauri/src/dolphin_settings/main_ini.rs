@@ -5,7 +5,7 @@
 use std::{fs, path::Path, path::PathBuf};
 
 use super::{
-    ini::{dolphin_config_path, ini_value, set_ini_value},
+    ini::{dolphin_config_path, ini_bool_value, ini_value, parse_ini_bool, set_ini_value},
     DolphinStartupSettings,
 };
 
@@ -17,15 +17,12 @@ pub(super) fn dolphin_main_ini_path() -> Result<PathBuf, String> {
 fn parse_start_fullscreen(contents: &str) -> Option<bool> {
     match ini_value(contents, "Display", "Fullscreen") {
         None => Some(false),
-        Some(value) if value == "1" || value.eq_ignore_ascii_case("true") => Some(true),
-        Some(value) if value == "0" || value.eq_ignore_ascii_case("false") => Some(false),
-        Some(_) => None,
+        Some(value) => parse_ini_bool(value),
     }
 }
 
 pub(super) fn set_start_fullscreen(contents: &str, value: bool) -> String {
-    let value = if value { "True" } else { "False" };
-    set_ini_value(contents, "Display", "Fullscreen", value)
+    set_ini_value(contents, "Display", "Fullscreen", ini_bool_value(value))
 }
 
 pub(super) fn is_supported_video_backend(value: &str) -> bool {
@@ -43,10 +40,12 @@ pub(super) fn set_video_backend(contents: &str, value: &str) -> String {
     set_ini_value(contents, "Core", "GFXBackend", value)
 }
 
+/// Leaves out the startup settings saved in GFX.ini, which the caller fills in.
 fn parse_startup_settings(contents: &str) -> DolphinStartupSettings {
     DolphinStartupSettings {
         start_fullscreen: parse_start_fullscreen(contents),
         video_backend: parse_video_backend(contents),
+        ..Default::default()
     }
 }
 

@@ -1262,6 +1262,10 @@ struct ClientSettings {
     video_backend: String,
     #[serde(default = "default_internal_resolution")]
     internal_resolution: u8,
+    #[serde(default = "dolphin_settings::default_shader_compilation_mode")]
+    shader_compilation_mode: u8,
+    #[serde(default)]
+    wait_for_shaders_before_starting: bool,
     #[serde(default)]
     controller_type: ControllerType,
     #[serde(default)]
@@ -1415,6 +1419,8 @@ impl Default for ClientSettings {
             aspect_ratio: default_aspect_ratio(),
             video_backend: default_video_backend(),
             internal_resolution: default_internal_resolution(),
+            shader_compilation_mode: dolphin_settings::default_shader_compilation_mode(),
+            wait_for_shaders_before_starting: false,
             controller_type: ControllerType::Gamecube,
             controller_tag_profile: ControllerTagProfile::default(),
             latency_mode: LatencyMode::Safe,
@@ -5205,9 +5211,11 @@ pub fn run() {
             dolphin_settings::commands::read_dolphin_graphics_settings,
             dolphin_settings::commands::set_dolphin_internal_resolution,
             dolphin_settings::commands::set_dolphin_aspect_ratio,
+            dolphin_settings::commands::set_dolphin_shader_compilation_mode,
             dolphin_settings::commands::read_dolphin_startup_settings,
             dolphin_settings::commands::set_dolphin_start_fullscreen,
             dolphin_settings::commands::set_dolphin_video_backend,
+            dolphin_settings::commands::set_dolphin_wait_for_shaders,
             refresh_dolphin_game_list,
             resolve_match_session_config,
             resolve_game_hash,

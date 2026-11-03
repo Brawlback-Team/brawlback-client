@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import type { DolphinGame, GameConfigCatalog, SetupKind } from "../../app-model";
 import { dolphinSettingLockReason, internalResolutionLabel, normalizeBrawlTag } from "../../app-model";
-import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, User, VideoBackend } from "../../types";
+import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, ShaderCompilationMode, User, VideoBackend } from "../../types";
 import { countries } from "../../countries";
 import { GameConfigSettings, type GameConfigCallbacks } from "../GameConfigSettings";
 import { Modal, ModalHeader, useClosingTransition } from "./ModalBase";
@@ -9,6 +9,7 @@ import type { SetupCallbacks } from "./SetupWizard";
 import { AnimatedDots, Icon, SettingsToggle, ThemeToggle, UserAvatar, type IconName } from "../shared";
 
 export type SettingsSection = "profile" | "netplay" | "controllers" | "graphics" | "game-files" | "configs" | "debug";
+type SettingsPane = "general" | "enhancements" | "advanced";
 
 export interface GameConfigSettingsProps {
   catalog: GameConfigCatalog;
@@ -36,6 +37,8 @@ export interface SettingsDialogProps {
   onStartFullscreenChange: (startFullscreen: boolean) => Promise<void>;
   onVideoBackendChange: (videoBackend: VideoBackend) => Promise<void>;
   onAspectRatioChange: (aspectRatio: AspectRatio) => Promise<void>;
+  onShaderCompilationModeChange: (mode: ShaderCompilationMode) => Promise<void>;
+  onWaitForShadersChange: (waitForShaders: boolean) => Promise<void>;
   onSelectOtherGamesFolder: () => Promise<string | null>;
   files: SetupCallbacks;
   gameConfigs: GameConfigSettingsProps;
@@ -52,6 +55,15 @@ const settingsMenu: ReadonlyArray<readonly [SettingsSection, string, IconName]> 
   ["debug", "Debug", "debug"],
 ];
 
+// Sections split into panes. Selecting the section opens its first pane and lists the rest under it.
+const settingsPanes: Partial<Record<SettingsSection, ReadonlyArray<readonly [SettingsPane, string]>>> = {
+  graphics: [
+    ["general", "General"],
+    ["enhancements", "Enhancements"],
+    ["advanced", "Advanced"],
+  ],
+};
+
 export function SettingsDialog({
   user,
   initialSection = "netplay",
@@ -67,6 +79,8 @@ export function SettingsDialog({
   onStartFullscreenChange,
   onVideoBackendChange,
   onAspectRatioChange,
+  onShaderCompilationModeChange,
+  onWaitForShadersChange,
   onSelectOtherGamesFolder,
   files,
   gameConfigs,
@@ -75,7 +89,10 @@ export function SettingsDialog({
   const startFullscreenLock = dolphinSettingLockReason("startFullscreen", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const videoBackendLock = dolphinSettingLockReason("videoBackend", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const aspectRatioLock = dolphinSettingLockReason("aspectRatio", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const shaderCompilationModeLock = dolphinSettingLockReason("shaderCompilationMode", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const waitForShadersLock = dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [pane, setPane] = useState<SettingsPane>("general");
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
@@ -119,6 +136,18 @@ export function SettingsDialog({
     catch (reason) { setActionError(String(reason)); }
   }
 
+  async function changeShaderCompilationMode(mode: ShaderCompilationMode) {
+    setActionError("");
+    try { await onShaderCompilationModeChange(mode); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeWaitForShaders(waitForShaders: boolean) {
+    setActionError("");
+    try { await onWaitForShadersChange(waitForShaders); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
   async function selectGameFile(kind: SetupKind) {
     setActionError("");
     setSelecting(kind);
@@ -156,20 +185,60 @@ export function SettingsDialog({
 
   function menuItem(item: SettingsSection, label: string, icon: IconName) {
     const active = section === item;
+    const panes = settingsPanes[item];
+    if (!panes) {
+      return (
+        <li className={active ? "active" : ""} key={item}>
+          <a
+            href={`#settings-${item}`}
+            aria-current={active ? "page" : undefined}
+            onClick={(event) => {
+              event.preventDefault();
+              setActionError("");
+              setSection(item);
+            }}
+          >
+            <Icon name={icon} className="settings-menu-icon" />
+            <strong>{label}</strong>
+          </a>
+        </li>
+      );
+    }
     return (
-      <li className={active ? "active" : ""} key={item}>
+      <li className={active ? "open" : ""} key={item}>
         <a
           href={`#settings-${item}`}
-          aria-current={active ? "page" : undefined}
+          aria-expanded={active}
           onClick={(event) => {
             event.preventDefault();
             setActionError("");
             setSection(item);
+            setPane(panes[0][0]);
           }}
         >
           <Icon name={icon} className="settings-menu-icon" />
           <strong>{label}</strong>
+          <Icon name="chevron-down" className="settings-menu-caret" />
         </a>
+        {active && (
+          <ul className="settings-submenu">
+            {panes.map(([paneItem, paneLabel]) => (
+              <li className={pane === paneItem ? "active" : ""} key={paneItem}>
+                <a
+                  href={`#settings-${item}-${paneItem}`}
+                  aria-current={pane === paneItem ? "page" : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    setActionError("");
+                    setPane(paneItem);
+                  }}
+                >
+                  {paneLabel}
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
       </li>
     );
   }
@@ -194,7 +263,7 @@ export function SettingsDialog({
             {menuItem("profile", "Profile", "user")}
           </ul>
         </nav>
-        <section className="settings-page" key={section}>
+        <section className="settings-page" key={settingsPanes[section] ? `${section}-${pane}` : section}>
           {section === "profile" ? (
             <ProfileSettings user={user} onUpdate={onUpdateProfile} onOpenGravatar={onOpenGravatar} onError={setActionError} />
           ) : section === "netplay" ? (
@@ -224,9 +293,32 @@ export function SettingsDialog({
               </label>
               <ControllerTagSettings user={user} settings={settings} onChange={onChange} />
             </>
+          ) : section === "graphics" && pane === "enhancements" ? (
+            <>
+              <div><h3>Enhancements</h3></div>
+              <label className="settings-select">
+                <span>
+                  <strong>Internal resolution</strong>
+                  {internalResolutionLock && <small>{internalResolutionLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={settings.internalResolution} disabled={Boolean(internalResolutionLock)} onChange={(event) => void changeInternalResolution(Number(event.target.value))}>
+                    {Array.from({ length: 13 }, (_, scale) => scale).map((scale) => (
+                      <option value={scale} key={scale}>{internalResolutionLabel(scale)}</option>
+                    ))}
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+            </>
+          ) : section === "graphics" && pane === "advanced" ? (
+            <>
+              <div><h3>Advanced</h3></div>
+              <p className="settings-empty">No advanced settings yet.</p>
+            </>
           ) : section === "graphics" ? (
             <>
-              <div><h3>Graphics</h3></div>
+              <div><h3>General</h3></div>
               <SettingsToggle label="Start in full screen" description={startFullscreenLock} checked={settings.startFullscreen} disabled={Boolean(startFullscreenLock)} onChange={(checked) => void changeStartFullscreen(checked)} />
               <label className="settings-select">
                 <span>
@@ -239,20 +331,6 @@ export function SettingsDialog({
                     <option value="D3D12">Direct3D 12</option>
                     <option value="Vulkan">Vulkan</option>
                     <option value="OGL">OpenGL</option>
-                  </select>
-                  <Icon name="chevron-down" />
-                </span>
-              </label>
-              <label className="settings-select">
-                <span>
-                  <strong>Enhancements resolution</strong>
-                  {internalResolutionLock && <small>{internalResolutionLock}</small>}
-                </span>
-                <span className="native-selector">
-                  <select value={settings.internalResolution} disabled={Boolean(internalResolutionLock)} onChange={(event) => void changeInternalResolution(Number(event.target.value))}>
-                    {Array.from({ length: 13 }, (_, scale) => scale).map((scale) => (
-                      <option value={scale} key={scale}>{internalResolutionLabel(scale)}</option>
-                    ))}
                   </select>
                   <Icon name="chevron-down" />
                 </span>
@@ -274,6 +352,22 @@ export function SettingsDialog({
                   <Icon name="chevron-down" />
                 </span>
               </label>
+              <label className="settings-select">
+                <span>
+                  <strong>Shaders</strong>
+                  {shaderCompilationModeLock && <small>{shaderCompilationModeLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={settings.shaderCompilationMode} disabled={Boolean(shaderCompilationModeLock)} onChange={(event) => void changeShaderCompilationMode(Number(event.target.value) as ShaderCompilationMode)}>
+                    <option value={0}>Specialized</option>
+                    <option value={1}>Exclusive Ubershaders</option>
+                    <option value={2}>Hybrid Ubershaders</option>
+                    <option value={3}>Skip Drawing</option>
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+              <SettingsToggle label="Compile shaders before starting" description={waitForShadersLock} checked={settings.waitForShadersBeforeStarting} disabled={Boolean(waitForShadersLock)} onChange={(checked) => void changeWaitForShaders(checked)} />
             </>
           ) : section === "game-files" ? (
             <>

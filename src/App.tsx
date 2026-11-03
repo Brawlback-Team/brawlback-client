@@ -14,6 +14,7 @@ import {
   gameName,
   isAspectRatio,
   isInternalResolution,
+  isShaderCompilationMode,
   isVideoBackend,
   resolveBaseDisc,
   rollbackWindowProposal,
@@ -77,8 +78,10 @@ import {
   readDolphinStartupSettings,
   setDolphinAspectRatio,
   setDolphinInternalResolution,
+  setDolphinShaderCompilationMode,
   setDolphinStartFullscreen,
   setDolphinVideoBackend,
+  setDolphinWaitForShaders,
   subscribeDolphinConfigureOpen,
   subscribeDolphinGameRunning,
   subscribeDolphinSettings,
@@ -123,16 +126,20 @@ async function syncDolphinGraphics(settings: ClientSettings) {
     if (!settings.dolphinGraphicsSynced) {
       await setDolphinInternalResolution(settings.internalResolution);
       await setDolphinAspectRatio(settings.aspectRatio);
+      await setDolphinShaderCompilationMode(settings.shaderCompilationMode);
       await setDolphinStartFullscreen(settings.startFullscreen);
       await setDolphinVideoBackend(settings.videoBackend);
+      await setDolphinWaitForShaders(settings.waitForShadersBeforeStarting);
       settings.dolphinGraphicsSynced = true;
       return;
     }
     const graphics = await readDolphinGraphicsSettings();
     if (isInternalResolution(graphics?.internalResolution)) settings.internalResolution = graphics.internalResolution;
     if (isAspectRatio(graphics?.aspectRatio)) settings.aspectRatio = graphics.aspectRatio;
+    if (isShaderCompilationMode(graphics?.shaderCompilationMode)) settings.shaderCompilationMode = graphics.shaderCompilationMode;
     const startup = await readDolphinStartupSettings();
     if (typeof startup?.startFullscreen === "boolean") settings.startFullscreen = startup.startFullscreen;
+    if (typeof startup?.waitForShadersBeforeStarting === "boolean") settings.waitForShadersBeforeStarting = startup.waitForShadersBeforeStarting;
     if (isVideoBackend(startup?.videoBackend)) settings.videoBackend = startup.videoBackend;
   } catch (reason) {
     console.warn("Could not sync Dolphin graphics settings", reason);
@@ -223,17 +230,19 @@ function App() {
     let disposed = false;
     const stops: Array<() => void> = [];
     const keep = (stop: () => void) => { if (disposed) stop(); else stops.push(stop); };
-    void subscribeDolphinSettings(({ internalResolution, aspectRatio }) => {
+    void subscribeDolphinSettings(({ internalResolution, aspectRatio, shaderCompilationMode }) => {
       const updatedSettings = { ...settingsRef.current };
       if (isInternalResolution(internalResolution)) updatedSettings.internalResolution = internalResolution;
       if (isAspectRatio(aspectRatio)) updatedSettings.aspectRatio = aspectRatio;
+      if (isShaderCompilationMode(shaderCompilationMode)) updatedSettings.shaderCompilationMode = shaderCompilationMode;
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
-    void subscribeDolphinStartupSettings(({ startFullscreen, videoBackend }) => {
+    void subscribeDolphinStartupSettings(({ startFullscreen, videoBackend, waitForShadersBeforeStarting }) => {
       const updatedSettings = { ...settingsRef.current };
       if (typeof startFullscreen === "boolean") updatedSettings.startFullscreen = startFullscreen;
       if (isVideoBackend(videoBackend)) updatedSettings.videoBackend = videoBackend;
+      if (typeof waitForShadersBeforeStarting === "boolean") updatedSettings.waitForShadersBeforeStarting = waitForShadersBeforeStarting;
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
@@ -362,6 +371,10 @@ function App() {
           internalResolution: isInternalResolution(state.settings?.internalResolution)
             ? state.settings.internalResolution
             : defaultSettings.internalResolution,
+          shaderCompilationMode: isShaderCompilationMode(state.settings?.shaderCompilationMode)
+            ? state.settings.shaderCompilationMode
+            : defaultSettings.shaderCompilationMode,
+          waitForShadersBeforeStarting: state.settings?.waitForShadersBeforeStarting ?? defaultSettings.waitForShadersBeforeStarting,
           controllerType: state.settings?.controllerType === "wiimote" ? "wiimote" : "gamecube",
           controllerTagProfile: normalizeControllerTagProfile(state.settings?.controllerTagProfile),
           latencyMode: SAFE_LATENCY_MODE,
@@ -1266,6 +1279,12 @@ function App() {
           }
           onAspectRatioChange = {
             (aspectRatio) => changeDolphinSetting("aspectRatio", aspectRatio, setDolphinAspectRatio)
+          }
+          onShaderCompilationModeChange = {
+            (mode) => changeDolphinSetting("shaderCompilationMode", mode, setDolphinShaderCompilationMode)
+          }
+          onWaitForShadersChange = {
+            (waitForShaders) => changeDolphinSetting("waitForShadersBeforeStarting", waitForShaders, setDolphinWaitForShaders)
           }
           onSelectOtherGamesFolder={selectOtherGamesFolder}
           files={setupCallbacks}

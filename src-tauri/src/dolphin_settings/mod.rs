@@ -18,6 +18,15 @@ pub(crate) use status::forward_dolphin_settings;
 /// The aspect ratios the client offers. Dolphin's custom modes come after these.
 const MAX_ASPECT_RATIO: u8 = 5;
 
+/// Dolphin's shader compilation modes: specialized, exclusive ubershaders, hybrid ubershaders and
+/// skip drawing.
+const MAX_SHADER_COMPILATION_MODE: u8 = 3;
+
+/// This Dolphin build defaults to skip drawing, unlike upstream Dolphin.
+pub(crate) fn default_shader_compilation_mode() -> u8 {
+    3
+}
+
 /// Settings a running game can change, also carried by the control file and status reports. A
 /// control file only names what changed, and a value the client cannot represent is left out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +36,8 @@ pub(crate) struct DolphinGraphicsSettings {
     internal_resolution: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     aspect_ratio: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shader_compilation_mode: Option<u8>,
 }
 
 impl DolphinGraphicsSettings {
@@ -37,19 +48,25 @@ impl DolphinGraphicsSettings {
                 .internal_resolution
                 .filter(|value| *value <= MAX_INTERNAL_RESOLUTION),
             aspect_ratio: self.aspect_ratio.filter(|value| *value <= MAX_ASPECT_RATIO),
+            shader_compilation_mode: self
+                .shader_compilation_mode
+                .filter(|value| *value <= MAX_SHADER_COMPILATION_MODE),
         }
     }
 }
 
 /// Settings Dolphin only reads when a game starts, unlike those a running game reports back. A value
 /// the client cannot represent is left out, so the client keeps its own and the rest still sync.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DolphinStartupSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     start_fullscreen: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     video_backend: Option<String>,
+    /// Saved in GFX.ini rather than Dolphin.ini.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wait_for_shaders_before_starting: Option<bool>,
 }
 
 #[cfg(test)]
@@ -62,6 +79,7 @@ mod tests {
         let settings = DolphinGraphicsSettings {
             internal_resolution: Some(3),
             aspect_ratio: Some(MAX_ASPECT_RATIO + 1),
+            shader_compilation_mode: Some(MAX_SHADER_COMPILATION_MODE + 1),
         };
 
         // System under test
@@ -70,6 +88,7 @@ mod tests {
         // Validation
         assert_eq!(representable.internal_resolution, Some(3));
         assert_eq!(representable.aspect_ratio, None);
+        assert_eq!(representable.shader_compilation_mode, None);
     }
 
     #[test]
@@ -81,6 +100,7 @@ mod tests {
         // Validation
         assert_eq!(settings.internal_resolution, Some(2));
         assert_eq!(settings.aspect_ratio, None);
+        assert_eq!(settings.shader_compilation_mode, None);
     }
 
     #[test]

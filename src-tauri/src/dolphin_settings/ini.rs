@@ -41,6 +41,25 @@ pub(super) fn ini_value<'a>(contents: &'a str, section: &str, key: &str) -> Opti
     None
 }
 
+/// Dolphin writes True or False but also reads 1 or 0. Returns None for anything else.
+pub(super) fn parse_ini_bool(value: &str) -> Option<bool> {
+    if value == "1" || value.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if value == "0" || value.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+pub(super) fn ini_bool_value(value: bool) -> &'static str {
+    if value {
+        "True"
+    } else {
+        "False"
+    }
+}
+
 /// Changes one key and leaves every other line of Dolphin's file as it was.
 pub(super) fn set_ini_value(contents: &str, section: &str, key: &str, value: &str) -> String {
     let newline = if contents.contains("\r\n") {

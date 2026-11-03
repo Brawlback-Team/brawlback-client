@@ -1,4 +1,4 @@
-import type { AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, User, VideoBackend } from "./types";
+import type { AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, ShaderCompilationMode, User, VideoBackend } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -247,6 +247,9 @@ export const defaultSettings: ClientSettings = {
   aspectRatio: 5,
   videoBackend: "Vulkan",
   internalResolution: 1,
+  // This Dolphin build defaults to skip drawing, unlike upstream Dolphin.
+  shaderCompilationMode: 3,
+  waitForShadersBeforeStarting: false,
   controllerType: "gamecube",
   controllerTagProfile: defaultControllerTagProfile,
   latencyMode: SAFE_LATENCY_MODE,
@@ -296,9 +299,11 @@ export function internalResolutionLabel(scale: number): string {
 const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
   internalResolution: true,
   aspectRatio: true,
+  shaderCompilationMode: true,
   // Dolphin only reads these when a game starts.
   startFullscreen: false,
   videoBackend: false,
+  waitForShadersBeforeStarting: false,
 };
 
 /** Why a Dolphin-synced setting cannot be changed right now, or "" when it can. */
@@ -313,6 +318,10 @@ export function dolphinSettingLockReason(
 
 export function isAspectRatio(value: unknown): value is AspectRatio {
   return value === 0 || value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
+}
+
+export function isShaderCompilationMode(value: unknown): value is ShaderCompilationMode {
+  return value === 0 || value === 1 || value === 2 || value === 3;
 }
 
 export function isVideoBackend(value: unknown): value is VideoBackend {

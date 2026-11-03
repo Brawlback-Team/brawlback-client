@@ -12,6 +12,7 @@ export type LatencyMode = "safe" | "normal" | "aggressive";
 export type FrameBoundary = 0 | 1 | 2 | 3 | 4 | 5;
 export type AspectRatio = 0 | 1 | 2 | 3 | 4 | 5;
 export type VideoBackend = "D3D" | "D3D12" | "Vulkan" | "OGL";
+export type ShaderCompilationMode = 0 | 1 | 2 | 3;
 export type ControllerType = "gamecube" | "wiimote";
 export type BrawlControllerAction = 0 | 1 | 2 | 3 | 4 | 5 | 10 | 11 | 12 | 14;
 
@@ -164,6 +165,8 @@ export interface ClientSettings {
   aspectRatio: AspectRatio;
   videoBackend: VideoBackend;
   internalResolution: number;
+  shaderCompilationMode: ShaderCompilationMode;
+  waitForShadersBeforeStarting: boolean;
   controllerType: ControllerType;
   controllerTagProfile: BrawlControllerTagProfile;
   latencyMode: LatencyMode;
