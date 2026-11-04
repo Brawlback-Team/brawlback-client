@@ -299,7 +299,7 @@ export function internalResolutionLabel(scale: number): string {
 
 // The Dolphin-synced settings that can be changed while Dolphin is running a game. Set one to false
 // to lock it during games, such as after finding it desyncs rollback, and a setting that is not
-// listed stays locked.
+// listed stays locked. All of them are locked while Configure Dolphin is open.
 const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
   internalResolution: true,
   aspectRatio: true,
@@ -312,6 +312,9 @@ const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
   videoBackend: false,
   waitForShadersBeforeStarting: false,
   loadCustomTextures: false,
+  // Not synced with Dolphin's config, but sent to Dolphin when a game starts.
+  controllerType: false,
+  controllerTagProfile: false,
 };
 
 /** Why a Dolphin-synced setting cannot be changed right now, or "" when it can. */

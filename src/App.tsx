@@ -941,13 +941,16 @@ function App() {
   async function sessionProposal(game: string) {
     const customGame = customGameMapRef.current.get(game);
     const sessionConfig = await resolveMatchSessionConfig(game, customGame);
+    const controllerType = controllerTypeForSession(settingsRef.current);
+    // A tag's layout only covers GameCube buttons, so a Wii Remote seat never sends one.
+    const supportsControllerTags = controllerType === "gamecube" && Boolean(gameDefinitionsRef.current.get(game)?.controllerTags);
     return buildSessionProposal({
       inputDelayMode: SAFE_LATENCY_MODE,
       rollback: rollbackWindowProposal(settingsRef.current),
       frameBoundary: sessionConfig.frameBoundary,
       disableProjectPlusMusic: settingsRef.current.disableProjectPlusMusic,
-      controllerType: controllerTypeForSession(settingsRef.current),
-      controllerTag: controllerTagSessionFields(settingsRef.current, Boolean(gameDefinitionsRef.current.get(game)?.controllerTags)),
+      controllerType,
+      controllerTag: controllerTagSessionFields(settingsRef.current, supportsControllerTags),
     });
   }
 

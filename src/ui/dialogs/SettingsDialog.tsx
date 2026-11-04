@@ -109,6 +109,8 @@ export function SettingsDialog({
   const aspectRatioLock = dolphinSettingLockReason("aspectRatio", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const shaderCompilationModeLock = dolphinSettingLockReason("shaderCompilationMode", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const waitForShadersLock = dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  // The controller type and tag share one lock, since Dolphin reads both when a game starts.
+  const controllerLock = dolphinSettingLockReason("controllerType", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const loadCustomTexturesLock = dolphinSettingLockReason("loadCustomTextures", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const antiAliasingLock = dolphinSettingLockReason("antiAliasing", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const textureFilteringLock = dolphinSettingLockReason("textureFiltering", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
@@ -343,16 +345,24 @@ export function SettingsDialog({
             <>
               <div><h3>Controllers</h3></div>
               <label className="settings-select">
-                <span><strong>Controller type</strong></span>
+                <span>
+                  <strong>Controller type</strong>
+                  {controllerLock && <small>{controllerLock}</small>}
+                </span>
                 <span className="native-selector">
-                  <select value={settings.controllerType} onChange={(event) => onChange({ ...settings, controllerType: event.target.value as ControllerType })}>
+                  <select value={settings.controllerType} disabled={Boolean(controllerLock)}
+                    onChange = {
+                        (event) => onChange(
+                          { ...settings, controllerType: event.target.value as ControllerType }
+                        )
+                      }>
                     <option value="gamecube">GameCube</option>
                     <option value="wiimote">Wii Remote</option>
                   </select>
                   <Icon name="chevron-down" />
                 </span>
               </label>
-              <ControllerTagSettings user={user} settings={settings} onChange={onChange} />
+              <ControllerTagSettings user={user} settings={settings} lockReason={controllerLock} onChange={onChange} />
             </>
           ) : section === "graphics" && pane === "enhancements" ? (
             <>
@@ -555,25 +565,37 @@ const controllerBindings: ReadonlyArray<readonly [ControllerBinding, string]> = 
 interface ControllerTagSettingsProps {
   user: User;
   settings: ClientSettings;
+  /** Why the tag cannot be changed right now, or "" when it can. */
+  lockReason: string;
   onChange: (settings: ClientSettings) => void;
 }
 
-function ControllerTagSettings({ user, settings, onChange }: ControllerTagSettingsProps) {
+function ControllerTagSettings({ user, settings, lockReason, onChange }: ControllerTagSettingsProps) {
   const profile = settings.controllerTagProfile;
+  // Wii Remotes map their buttons differently, which the tag's layout does not cover. The saved tag
+  // is kept for when the player switches back to GameCube.
+  const wiimote = settings.controllerType === "wiimote";
+  const enabled = profile.enabled && !wiimote;
   const update = (changes: Partial<ControllerTagProfile>) => onChange({
     ...settings,
     controllerTagProfile: { ...profile, ...changes },
   });
 
-  function enable(enabled: boolean) {
-    update({ enabled, tag: profile.tag || normalizeBrawlTag(user.display_name || user.username) });
+  function enable(checked: boolean) {
+    update({ enabled: checked, tag: profile.tag || normalizeBrawlTag(user.display_name || user.username) });
   }
 
   return (
     <div className="controller-tag-settings">
-      <SettingsToggle label="Enable Custom Controller Tag" checked={profile.enabled} onChange={enable} />
-      {profile.enabled && (
-        <div className="controller-tag-editor">
+      <SettingsToggle
+        label="Enable Custom Controller Tag"
+        description={wiimote ? "Not available with a Wii Remote" : lockReason}
+        checked={enabled}
+        disabled={wiimote || Boolean(lockReason)}
+        onChange={enable}
+      />
+      {enabled && (
+        <fieldset className="controller-tag-editor" disabled={Boolean(lockReason)}>
           <label className="controller-tag-name">
             <span>Tag</span>
             <input value={profile.tag} maxLength={5} autoCapitalize="none" spellCheck={false} onChange={(event) => update({ tag: normalizeBrawlTag(event.target.value) })} />
@@ -593,32 +615,28 @@ function ControllerTagSettings({ user, settings, onChange }: ControllerTagSettin
                 </label>
               );
             })}
-            <EnabledSelect label="Rumble" value={profile.rumble} onChange={(rumble) => update({ rumble })} />
-            <EnabledSelect label="Tap jump" value={profile.tapJump} onChange={(tapJump) => update({ tapJump })} />
+            <MappingToggle label="Rumble" checked={profile.rumble} onChange={(rumble) => update({ rumble })} />
+            <MappingToggle label="Tap jump" checked={profile.tapJump} onChange={(tapJump) => update({ tapJump })} />
           </div>
-        </div>
+        </fieldset>
       )}
     </div>
   );
 }
 
-interface EnabledSelectProps {
+interface MappingToggleProps {
   label: string;
-  value: boolean;
-  onChange: (value: boolean) => void;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
 }
 
-function EnabledSelect({ label, value, onChange }: EnabledSelectProps) {
+/** A switch sized to sit in the mapping grid beside the button selects. */
+function MappingToggle({ label, checked, onChange }: MappingToggleProps) {
   return (
-    <label className="controller-mapping-row">
+    <label className="controller-mapping-row controller-mapping-toggle">
       <span>{label}</span>
-      <span className="native-selector">
-        <select value={value ? "enabled" : "disabled"} onChange={(event) => onChange(event.target.value === "enabled")}>
-          <option value="enabled">Enabled</option>
-          <option value="disabled">Disabled</option>
-        </select>
-        <Icon name="chevron-down" />
-      </span>
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span className="settings-toggle-track" aria-hidden="true"><span /></span>
     </label>
   );
 }
