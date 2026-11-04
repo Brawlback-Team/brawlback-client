@@ -6,17 +6,18 @@ import {
   dolphinSettingLockReason,
   internalResolutionLabel,
   normalizeBrawlTag,
+  ON_SCREEN_DISPLAY_TOGGLES,
   TEXTURE_FILTERING_CHOICES,
   textureFilteringChoice,
 } from "../../app-model";
-import type { AntiAliasing, AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "../../types";
+import type { AntiAliasing, AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, OnScreenDisplayToggle, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "../../types";
 import { countries } from "../../countries";
 import { GameConfigSettings, type GameConfigCallbacks } from "../GameConfigSettings";
 import { Modal, ModalHeader, useClosingTransition } from "./ModalBase";
 import type { SetupCallbacks } from "./SetupWizard";
 import { AnimatedDots, Icon, SettingsToggle, ThemeToggle, UserAvatar, type IconName } from "../shared";
 
-export type SettingsSection = "profile" | "netplay" | "controllers" | "graphics" | "game-files" | "configs" | "debug";
+export type SettingsSection = "profile" | "netplay" | "controllers" | "graphics" | "on-screen-display" | "game-files" | "configs" | "debug";
 type SettingsPane = "general" | "enhancements" | "advanced";
 
 export interface GameConfigSettingsProps {
@@ -52,6 +53,7 @@ export interface SettingsDialogProps {
   onTextureFilteringChange: (textureFiltering: TextureFiltering) => Promise<void>;
   onPostProcessingShaderChange: (shader: string) => Promise<void>;
   loadPostProcessingShaders: () => Promise<string[]>;
+  onOnScreenDisplayChange: (toggle: OnScreenDisplayToggle, enabled: boolean) => Promise<void>;
   onSelectOtherGamesFolder: () => Promise<string | null>;
   files: SetupCallbacks;
   gameConfigs: GameConfigSettingsProps;
@@ -63,6 +65,7 @@ const settingsMenu: ReadonlyArray<readonly [SettingsSection, string, IconName]> 
   ["netplay", "Netplay", "gamepad"],
   ["controllers", "Controllers", "gamepad"],
   ["graphics", "Graphics", "display"],
+  ["on-screen-display", "On-Screen Display", "overlay"],
   ["game-files", "Game Files", "files"],
   ["configs", "Configs", "play"],
   ["debug", "Debug", "debug"],
@@ -99,6 +102,7 @@ export function SettingsDialog({
   onTextureFilteringChange,
   onPostProcessingShaderChange,
   loadPostProcessingShaders,
+  onOnScreenDisplayChange,
   onSelectOtherGamesFolder,
   files,
   gameConfigs,
@@ -190,6 +194,12 @@ export function SettingsDialog({
   async function changeLoadCustomTextures(loadCustomTextures: boolean) {
     setActionError("");
     try { await onLoadCustomTexturesChange(loadCustomTextures); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeOnScreenDisplay(toggle: OnScreenDisplayToggle, enabled: boolean) {
+    setActionError("");
+    try { await onOnScreenDisplayChange(toggle, enabled); }
     catch (reason) { setActionError(String(reason)); }
   }
 
@@ -427,6 +437,23 @@ export function SettingsDialog({
             <>
               <div><h3>Advanced</h3></div>
               <SettingsToggle label="Load custom textures" description={loadCustomTexturesLock} checked={settings.loadCustomTextures} disabled={Boolean(loadCustomTexturesLock)} onChange={(checked) => void changeLoadCustomTextures(checked)} />
+            </>
+          ) : section === "on-screen-display" ? (
+            <>
+              <div><h3>On-Screen Display</h3></div>
+              {ON_SCREEN_DISPLAY_TOGGLES.map(([toggle, label]) => {
+                const lock = dolphinSettingLockReason(toggle, {
+                  configureOpen: dolphinConfigureOpen,
+                  gameRunning: dolphinGameRunning
+                });
+                return <SettingsToggle
+                  key={toggle}
+                  label={label}
+                  description={lock}
+                  checked={settings[toggle]}
+                  disabled={Boolean(lock)}
+                  onChange={(checked) => void changeOnScreenDisplay(toggle, checked)} />;
+              })}
             </>
           ) : section === "graphics" ? (
             <>

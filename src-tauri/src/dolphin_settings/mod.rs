@@ -82,6 +82,37 @@ impl TextureFiltering {
     }
 }
 
+/// The on-screen display toggles the client offers, all in GFX.ini's [Settings].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum OnScreenDisplayToggle {
+    ShowFps,
+    ShowFrameTimes,
+    ShowNetplayPing,
+    ShowNetplayChat,
+}
+
+impl OnScreenDisplayToggle {
+    fn ini_key(self) -> &'static str {
+        match self {
+            Self::ShowFps => "ShowFPS",
+            Self::ShowFrameTimes => "ShowFTimes",
+            Self::ShowNetplayPing => "ShowNetPlayPing",
+            Self::ShowNetplayChat => "ShowNetPlayMessages",
+        }
+    }
+
+    /// This Dolphin build shows FPS by default, unlike upstream Dolphin.
+    fn default_value(self) -> bool {
+        !matches!(self, Self::ShowFrameTimes)
+    }
+}
+
+/// The ClientSettings default for the toggles Dolphin shows by default.
+pub(crate) fn default_shown() -> bool {
+    true
+}
+
 /// Settings a running game can change, also carried by the control file and status reports. A
 /// control file only names what changed, and a value the client cannot represent is left out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,9 +131,26 @@ pub(crate) struct DolphinGraphicsSettings {
     /// The shader's file name without .glsl, or empty for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     post_processing_shader: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    show_fps: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    show_frame_times: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    show_netplay_ping: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    show_netplay_chat: Option<bool>,
 }
 
 impl DolphinGraphicsSettings {
+    fn on_screen_display_mut(&mut self, toggle: OnScreenDisplayToggle) -> &mut Option<bool> {
+        match toggle {
+            OnScreenDisplayToggle::ShowFps => &mut self.show_fps,
+            OnScreenDisplayToggle::ShowFrameTimes => &mut self.show_frame_times,
+            OnScreenDisplayToggle::ShowNetplayPing => &mut self.show_netplay_ping,
+            OnScreenDisplayToggle::ShowNetplayChat => &mut self.show_netplay_chat,
+        }
+    }
+
     /// Drops the values the client has no selection for. `post_processing_shaders` is what the
     /// client offers, from `post_processing::available_shaders`.
     fn representable(self, post_processing_shaders: &[String]) -> Self {
@@ -121,6 +169,7 @@ impl DolphinGraphicsSettings {
             post_processing_shader: self
                 .post_processing_shader
                 .filter(|shader| shader.is_empty() || post_processing_shaders.contains(shader)),
+            ..self
         }
     }
 }

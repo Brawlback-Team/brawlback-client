@@ -11,8 +11,9 @@ use super::{
     gfx_ini::{
         dolphin_gfx_ini_path, parse_gfx_custom_textures, parse_gfx_wait_for_shaders,
         read_gfx_graphics_settings, set_gfx_anti_aliasing, set_gfx_aspect_ratio,
-        set_gfx_custom_textures, set_gfx_internal_resolution, set_gfx_post_processing_shader,
-        set_gfx_shader_compilation_mode, set_gfx_texture_filtering, set_gfx_wait_for_shaders,
+        set_gfx_custom_textures, set_gfx_internal_resolution, set_gfx_on_screen_display,
+        set_gfx_post_processing_shader, set_gfx_shader_compilation_mode, set_gfx_texture_filtering,
+        set_gfx_wait_for_shaders,
     },
     ini::edit_config_file,
     main_ini::{
@@ -20,8 +21,8 @@ use super::{
         set_start_fullscreen, set_video_backend,
     },
     post_processing::available_shaders,
-    AntiAliasing, DolphinGraphicsSettings, DolphinStartupSettings, TextureFiltering,
-    MAX_ASPECT_RATIO, MAX_SHADER_COMPILATION_MODE,
+    AntiAliasing, DolphinGraphicsSettings, DolphinStartupSettings, OnScreenDisplayToggle,
+    TextureFiltering, MAX_ASPECT_RATIO, MAX_SHADER_COMPILATION_MODE,
 };
 use crate::{DolphinConfigureState, DolphinProcessState, MAX_INTERNAL_RESOLUTION};
 
@@ -167,6 +168,20 @@ pub(crate) fn set_dolphin_post_processing_shader(
     };
     change_graphics_setting(&process_state, &configure_state, settings, |contents| {
         set_gfx_post_processing_shader(contents, &post_processing_shader)
+    })
+}
+
+#[tauri::command]
+pub(crate) fn set_dolphin_on_screen_display(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    toggle: OnScreenDisplayToggle,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut settings = DolphinGraphicsSettings::default();
+    *settings.on_screen_display_mut(toggle) = Some(enabled);
+    change_graphics_setting(&process_state, &configure_state, settings, |contents| {
+        set_gfx_on_screen_display(contents, toggle, enabled)
     })
 }
 

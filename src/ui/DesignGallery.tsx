@@ -277,6 +277,9 @@ export function DesignGallery() {
             setSettings((current) => ({ ...current, postProcessingShader }))
           }
           loadPostProcessingShaders={async () => ["16bit", "FXAA", "grayscale", "sepia"]}
+          onOnScreenDisplayChange={async (toggle, enabled) =>
+            setSettings((current) => ({ ...current, [toggle]: enabled }))
+          }
           onSelectOtherGamesFolder={async () => "C:\\Games"}
           files={setupFiles}
         />

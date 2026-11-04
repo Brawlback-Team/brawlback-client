@@ -1,4 +1,4 @@
-import type { AntiAliasing, AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "./types";
+import type { AntiAliasing, AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, OnScreenDisplayToggle, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -254,6 +254,11 @@ export const defaultSettings: ClientSettings = {
   antiAliasing: { samples: 1, supersampling: false },
   textureFiltering: { mode: 0, anisotropy: -1 },
   postProcessingShader: "",
+  // This Dolphin build shows FPS by default, unlike upstream Dolphin.
+  showFps: true,
+  showFrameTimes: false,
+  showNetplayPing: true,
+  showNetplayChat: true,
   controllerType: "gamecube",
   controllerTagProfile: defaultControllerTagProfile,
   latencyMode: SAFE_LATENCY_MODE,
@@ -297,6 +302,13 @@ export function internalResolutionLabel(scale: number): string {
   return target ? `${base} for ${target}` : base;
 }
 
+export const ON_SCREEN_DISPLAY_TOGGLES: ReadonlyArray<readonly [OnScreenDisplayToggle, string]> = [
+  ["showFps", "Show FPS"],
+  ["showFrameTimes", "Show frame times"],
+  ["showNetplayPing", "Show netplay ping"],
+  ["showNetplayChat", "Show netplay chat"],
+];
+
 // The Dolphin-synced settings that can be changed while Dolphin is running a game. Set one to false
 // to lock it during games, such as after finding it desyncs rollback, and a setting that is not
 // listed stays locked. All of them are locked while Configure Dolphin is open.
@@ -307,6 +319,10 @@ const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
   antiAliasing: true,
   textureFiltering: true,
   postProcessingShader: true,
+  showFps: true,
+  showFrameTimes: true,
+  showNetplayPing: true,
+  showNetplayChat: true,
   // Dolphin only reads these when a game starts.
   startFullscreen: false,
   videoBackend: false,

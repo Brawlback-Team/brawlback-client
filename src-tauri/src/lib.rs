@@ -1274,6 +1274,14 @@ struct ClientSettings {
     texture_filtering: dolphin_settings::TextureFiltering,
     #[serde(default)]
     post_processing_shader: String,
+    #[serde(default = "dolphin_settings::default_shown")]
+    show_fps: bool,
+    #[serde(default)]
+    show_frame_times: bool,
+    #[serde(default = "dolphin_settings::default_shown")]
+    show_netplay_ping: bool,
+    #[serde(default = "dolphin_settings::default_shown")]
+    show_netplay_chat: bool,
     #[serde(default)]
     controller_type: ControllerType,
     #[serde(default)]
@@ -1433,6 +1441,10 @@ impl Default for ClientSettings {
             anti_aliasing: dolphin_settings::AntiAliasing::default(),
             texture_filtering: dolphin_settings::TextureFiltering::default(),
             post_processing_shader: String::new(),
+            show_fps: true,
+            show_frame_times: false,
+            show_netplay_ping: true,
+            show_netplay_chat: true,
             controller_type: ControllerType::Gamecube,
             controller_tag_profile: ControllerTagProfile::default(),
             latency_mode: LatencyMode::Safe,
@@ -5228,6 +5240,7 @@ pub fn run() {
             dolphin_settings::commands::set_dolphin_texture_filtering,
             dolphin_settings::commands::set_dolphin_post_processing_shader,
             dolphin_settings::commands::list_dolphin_post_processing_shaders,
+            dolphin_settings::commands::set_dolphin_on_screen_display,
             dolphin_settings::commands::read_dolphin_startup_settings,
             dolphin_settings::commands::set_dolphin_start_fullscreen,
             dolphin_settings::commands::set_dolphin_video_backend,

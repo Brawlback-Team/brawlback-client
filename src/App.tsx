@@ -21,6 +21,7 @@ import {
   resolveBaseDisc,
   rollbackWindowProposal,
   SAFE_LATENCY_MODE,
+  ON_SCREEN_DISPLAY_TOGGLES,
   type ActiveView,
   type AuthMode,
   type ChatLine,
@@ -84,6 +85,7 @@ import {
   setDolphinAntiAliasing,
   setDolphinTextureFiltering,
   setDolphinPostProcessingShader,
+  setDolphinOnScreenDisplay,
   listDolphinPostProcessingShaders,
   setDolphinStartFullscreen,
   setDolphinVideoBackend,
@@ -137,6 +139,7 @@ async function syncDolphinGraphics(settings: ClientSettings) {
       await setDolphinAntiAliasing(settings.antiAliasing);
       await setDolphinTextureFiltering(settings.textureFiltering);
       await setDolphinPostProcessingShader(settings.postProcessingShader);
+      for (const [toggle] of ON_SCREEN_DISPLAY_TOGGLES) await setDolphinOnScreenDisplay(toggle, settings[toggle]);
       await setDolphinStartFullscreen(settings.startFullscreen);
       await setDolphinVideoBackend(settings.videoBackend);
       await setDolphinWaitForShaders(settings.waitForShadersBeforeStarting);
@@ -151,6 +154,10 @@ async function syncDolphinGraphics(settings: ClientSettings) {
     if (isAntiAliasing(graphics?.antiAliasing)) settings.antiAliasing = graphics.antiAliasing;
     if (isTextureFiltering(graphics?.textureFiltering)) settings.textureFiltering = graphics.textureFiltering;
     if (typeof graphics?.postProcessingShader === "string") settings.postProcessingShader = graphics.postProcessingShader;
+    for (const [toggle] of ON_SCREEN_DISPLAY_TOGGLES) {
+      const shown = graphics?.[toggle];
+      if (typeof shown === "boolean") settings[toggle] = shown;
+    }
     const startup = await readDolphinStartupSettings();
     if (typeof startup?.startFullscreen === "boolean") settings.startFullscreen = startup.startFullscreen;
     if (typeof startup?.waitForShadersBeforeStarting === "boolean") settings.waitForShadersBeforeStarting = startup.waitForShadersBeforeStarting;
@@ -245,7 +252,8 @@ function App() {
     let disposed = false;
     const stops: Array<() => void> = [];
     const keep = (stop: () => void) => { if (disposed) stop(); else stops.push(stop); };
-    void subscribeDolphinSettings(({ internalResolution, aspectRatio, shaderCompilationMode, antiAliasing, textureFiltering, postProcessingShader }) => {
+    void subscribeDolphinSettings((graphics) => {
+      const { internalResolution, aspectRatio, shaderCompilationMode, antiAliasing, textureFiltering, postProcessingShader } = graphics;
       const updatedSettings = { ...settingsRef.current };
       if (isInternalResolution(internalResolution)) updatedSettings.internalResolution = internalResolution;
       if (isAspectRatio(aspectRatio)) updatedSettings.aspectRatio = aspectRatio;
@@ -253,6 +261,10 @@ function App() {
       if (isAntiAliasing(antiAliasing)) updatedSettings.antiAliasing = antiAliasing;
       if (isTextureFiltering(textureFiltering)) updatedSettings.textureFiltering = textureFiltering;
       if (typeof postProcessingShader === "string") updatedSettings.postProcessingShader = postProcessingShader;
+      for (const [toggle] of ON_SCREEN_DISPLAY_TOGGLES) {
+        const shown = graphics[toggle];
+        if (typeof shown === "boolean") updatedSettings[toggle] = shown;
+      }
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
@@ -404,6 +416,10 @@ function App() {
             : defaultSettings.postProcessingShader,
           waitForShadersBeforeStarting: state.settings?.waitForShadersBeforeStarting ?? defaultSettings.waitForShadersBeforeStarting,
           loadCustomTextures: state.settings?.loadCustomTextures ?? defaultSettings.loadCustomTextures,
+          showFps: state.settings?.showFps ?? defaultSettings.showFps,
+          showFrameTimes: state.settings?.showFrameTimes ?? defaultSettings.showFrameTimes,
+          showNetplayPing: state.settings?.showNetplayPing ?? defaultSettings.showNetplayPing,
+          showNetplayChat: state.settings?.showNetplayChat ?? defaultSettings.showNetplayChat,
           controllerType: state.settings?.controllerType === "wiimote" ? "wiimote" : "gamecube",
           controllerTagProfile: normalizeControllerTagProfile(state.settings?.controllerTagProfile),
           latencyMode: SAFE_LATENCY_MODE,
@@ -1325,6 +1341,9 @@ function App() {
             (shader) => changeDolphinSetting("postProcessingShader", shader, setDolphinPostProcessingShader)
           }
           loadPostProcessingShaders={listDolphinPostProcessingShaders}
+          onOnScreenDisplayChange = {
+            (toggle, enabled) => changeDolphinSetting(toggle, enabled, (shown) => setDolphinOnScreenDisplay(toggle, shown))
+          }
           onWaitForShadersChange = {
             (waitForShaders) => changeDolphinSetting("waitForShadersBeforeStarting", waitForShaders, setDolphinWaitForShaders)
           }

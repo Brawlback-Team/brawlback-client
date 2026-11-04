@@ -9,8 +9,8 @@ use std::{
 use super::{
     default_shader_compilation_mode,
     ini::{dolphin_config_path, ini_bool_value, ini_value, parse_ini_bool, set_ini_value},
-    AntiAliasing, DolphinGraphicsSettings, TextureFiltering, MAX_ASPECT_RATIO,
-    MAX_SHADER_COMPILATION_MODE,
+    AntiAliasing, DolphinGraphicsSettings, OnScreenDisplayToggle, TextureFiltering,
+    MAX_ASPECT_RATIO, MAX_SHADER_COMPILATION_MODE,
 };
 use crate::{default_aspect_ratio, default_internal_resolution, MAX_INTERNAL_RESOLUTION};
 
@@ -170,6 +170,27 @@ pub(super) fn set_gfx_post_processing_shader(contents: &str, shader: &str) -> St
     set_ini_value(contents, "Enhancements", "PostProcessingShader", shader)
 }
 
+/// A missing key is Dolphin's default. Returns None for a value that is not a bool.
+fn parse_gfx_on_screen_display(contents: &str, toggle: OnScreenDisplayToggle) -> Option<bool> {
+    match ini_value(contents, "Settings", toggle.ini_key()) {
+        None => Some(toggle.default_value()),
+        Some(value) => parse_ini_bool(value),
+    }
+}
+
+pub(super) fn set_gfx_on_screen_display(
+    contents: &str,
+    toggle: OnScreenDisplayToggle,
+    enabled: bool,
+) -> String {
+    set_ini_value(
+        contents,
+        "Settings",
+        toggle.ini_key(),
+        ini_bool_value(enabled),
+    )
+}
+
 /// Leaves out what the client cannot represent. `post_processing_shaders` is what the client
 /// offers, from `post_processing::available_shaders`.
 pub(super) fn read_gfx_graphics_settings(
@@ -184,6 +205,19 @@ pub(super) fn read_gfx_graphics_settings(
         anti_aliasing: parse_gfx_anti_aliasing(&contents),
         texture_filtering: parse_gfx_texture_filtering(&contents),
         post_processing_shader: Some(parse_gfx_post_processing_shader(&contents)),
+        show_fps: parse_gfx_on_screen_display(&contents, OnScreenDisplayToggle::ShowFps),
+        show_frame_times: parse_gfx_on_screen_display(
+            &contents,
+            OnScreenDisplayToggle::ShowFrameTimes,
+        ),
+        show_netplay_ping: parse_gfx_on_screen_display(
+            &contents,
+            OnScreenDisplayToggle::ShowNetplayPing,
+        ),
+        show_netplay_chat: parse_gfx_on_screen_display(
+            &contents,
+            OnScreenDisplayToggle::ShowNetplayChat,
+        ),
     };
     Some(settings.representable(post_processing_shaders))
 }
@@ -191,6 +225,50 @@ pub(super) fn read_gfx_graphics_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gfx_on_screen_display_reads_each_key_and_its_default() {
+        // Setup
+        let contents = "[Settings]
+ShowFPS = False
+ShowNetPlayMessages = maybe
+";
+
+        // System under test and validation
+        assert_eq!(
+            parse_gfx_on_screen_display(contents, OnScreenDisplayToggle::ShowFps),
+            Some(false)
+        );
+        assert_eq!(
+            parse_gfx_on_screen_display(contents, OnScreenDisplayToggle::ShowFrameTimes),
+            Some(false)
+        );
+        assert_eq!(
+            parse_gfx_on_screen_display(contents, OnScreenDisplayToggle::ShowNetplayPing),
+            Some(true)
+        );
+        assert_eq!(
+            parse_gfx_on_screen_display(contents, OnScreenDisplayToggle::ShowNetplayChat),
+            None
+        );
+    }
+
+    #[test]
+    fn gfx_on_screen_display_edit_sets_only_its_key() {
+        // System under test and validation
+        assert_eq!(
+            set_gfx_on_screen_display(
+                "[Settings]
+ShowFPS = True
+",
+                OnScreenDisplayToggle::ShowFps,
+                false
+            ),
+            "[Settings]
+ShowFPS = False
+"
+        );
+    }
 
     #[test]
     fn gfx_anti_aliasing_reads_both_keys() {

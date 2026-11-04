@@ -29,6 +29,7 @@ import type {
   IncomingChallenge,
   MatchFound,
   MatchProbe,
+  OnScreenDisplayToggle,
   OutgoingChallenge,
   PeerPingResult,
   TextureFiltering,
@@ -113,6 +114,10 @@ export interface DolphinGraphicsSettings {
   antiAliasing?: AntiAliasing;
   textureFiltering?: TextureFiltering;
   postProcessingShader?: string;
+  showFps?: boolean;
+  showFrameTimes?: boolean;
+  showNetplayPing?: boolean;
+  showNetplayChat?: boolean;
 }
 
 export function subscribeDolphinSettings(
@@ -136,6 +141,10 @@ export function setDolphinTextureFiltering(textureFiltering: TextureFiltering): 
 /** An empty name turns post-processing off. */
 export function setDolphinPostProcessingShader(postProcessingShader: string): Promise<void> {
   return invoke("set_dolphin_post_processing_shader", { postProcessingShader });
+}
+
+export function setDolphinOnScreenDisplay(toggle: OnScreenDisplayToggle, enabled: boolean): Promise<void> {
+  return invoke("set_dolphin_on_screen_display", { toggle, enabled });
 }
 
 /** The post-processing shaders the client offers: Dolphin's, less those with options. */

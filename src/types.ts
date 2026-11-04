@@ -184,6 +184,10 @@ export interface ClientSettings {
   textureFiltering: TextureFiltering;
   /** A shader's file name without .glsl, or empty for none. */
   postProcessingShader: string;
+  showFps: boolean;
+  showFrameTimes: boolean;
+  showNetplayPing: boolean;
+  showNetplayChat: boolean;
   controllerType: ControllerType;
   controllerTagProfile: BrawlControllerTagProfile;
   latencyMode: LatencyMode;
@@ -198,3 +202,6 @@ export interface ClientSettings {
   setupComplete: boolean;
   dolphinGraphicsSynced: boolean;
 }
+
+/** Dolphin's on-screen display toggles that the client offers, named as in ClientSettings. */
+export type OnScreenDisplayToggle = "showFps" | "showFrameTimes" | "showNetplayPing" | "showNetplayChat";

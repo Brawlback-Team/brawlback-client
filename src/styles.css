@@ -2514,7 +2514,7 @@ dialog.modal-backdrop::backdrop {
 
 .settings-modal {
   width: min(760px, 92vw);
-  min-height: 540px;
+  min-height: min(712px, calc(100vh - 2 * var(--space-md)));
   max-height: calc(100vh - 2 * var(--space-md));
   overflow: hidden;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -2552,9 +2552,10 @@ dialog.modal-backdrop::backdrop {
 
 .settings-menu {
   min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  padding: var(--space-sm) 0;
+  padding: var(--space-sm) 0 var(--space-xs);
   border-right: var(--rule-hair) solid var(--color-rule);
 }
 
