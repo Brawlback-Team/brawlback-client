@@ -91,6 +91,19 @@ pub(super) fn set_gfx_wait_for_shaders(contents: &str, value: bool) -> String {
     )
 }
 
+/// Dolphin's "Load Custom Textures". Dolphin only reads this when a game starts, so it syncs with the
+/// startup settings. A missing key is Dolphin's default. Returns None for a value that is not a bool.
+pub(super) fn parse_gfx_custom_textures(contents: &str) -> Option<bool> {
+    match ini_value(contents, "Settings", "HiresTextures") {
+        None => Some(false),
+        Some(value) => parse_ini_bool(value),
+    }
+}
+
+pub(super) fn set_gfx_custom_textures(contents: &str, value: bool) -> String {
+    set_ini_value(contents, "Settings", "HiresTextures", ini_bool_value(value))
+}
+
 /// Missing keys are Dolphin's defaults. Returns None for a value that does not parse.
 fn parse_gfx_anti_aliasing(contents: &str) -> Option<AntiAliasing> {
     let samples = match ini_value(contents, "Settings", "MSAA") {
@@ -262,6 +275,36 @@ mod tests {
             ""
         );
         assert_eq!(parse_gfx_post_processing_shader(""), "");
+    }
+
+    #[test]
+    fn gfx_custom_textures_reads_the_settings_section() {
+        // System under test and validation
+        assert_eq!(
+            parse_gfx_custom_textures("[Settings]\nHiresTextures = True\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_gfx_custom_textures("[Hacks]\nHiresTextures = True\n"),
+            Some(false)
+        );
+        assert_eq!(parse_gfx_custom_textures(""), Some(false));
+        assert_eq!(
+            parse_gfx_custom_textures("[Settings]\nHiresTextures = maybe\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn gfx_custom_textures_edit_preserves_the_rest_of_the_file() {
+        // System under test and validation
+        assert_eq!(
+            set_gfx_custom_textures(
+                "[Settings]\r\nHiresTextures = False\r\nCacheHiresTextures = True\r\n",
+                true
+            ),
+            "[Settings]\r\nHiresTextures = True\r\nCacheHiresTextures = True\r\n"
+        );
     }
 
     #[test]

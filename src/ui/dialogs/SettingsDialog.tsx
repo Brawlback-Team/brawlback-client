@@ -47,6 +47,7 @@ export interface SettingsDialogProps {
   onAspectRatioChange: (aspectRatio: AspectRatio) => Promise<void>;
   onShaderCompilationModeChange: (mode: ShaderCompilationMode) => Promise<void>;
   onWaitForShadersChange: (waitForShaders: boolean) => Promise<void>;
+  onLoadCustomTexturesChange: (loadCustomTextures: boolean) => Promise<void>;
   onAntiAliasingChange: (antiAliasing: AntiAliasing) => Promise<void>;
   onTextureFilteringChange: (textureFiltering: TextureFiltering) => Promise<void>;
   onPostProcessingShaderChange: (shader: string) => Promise<void>;
@@ -93,6 +94,7 @@ export function SettingsDialog({
   onAspectRatioChange,
   onShaderCompilationModeChange,
   onWaitForShadersChange,
+  onLoadCustomTexturesChange,
   onAntiAliasingChange,
   onTextureFilteringChange,
   onPostProcessingShaderChange,
@@ -107,6 +109,7 @@ export function SettingsDialog({
   const aspectRatioLock = dolphinSettingLockReason("aspectRatio", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const shaderCompilationModeLock = dolphinSettingLockReason("shaderCompilationMode", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const waitForShadersLock = dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const loadCustomTexturesLock = dolphinSettingLockReason("loadCustomTextures", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const antiAliasingLock = dolphinSettingLockReason("antiAliasing", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const textureFilteringLock = dolphinSettingLockReason("textureFiltering", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const postProcessingLock = dolphinSettingLockReason("postProcessingShader", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
@@ -179,6 +182,12 @@ export function SettingsDialog({
   async function changeWaitForShaders(waitForShaders: boolean) {
     setActionError("");
     try { await onWaitForShadersChange(waitForShaders); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeLoadCustomTextures(loadCustomTextures: boolean) {
+    setActionError("");
+    try { await onLoadCustomTexturesChange(loadCustomTextures); }
     catch (reason) { setActionError(String(reason)); }
   }
 
@@ -407,7 +416,7 @@ export function SettingsDialog({
           ) : section === "graphics" && pane === "advanced" ? (
             <>
               <div><h3>Advanced</h3></div>
-              <p className="settings-empty">No advanced settings yet.</p>
+              <SettingsToggle label="Load custom textures" description={loadCustomTexturesLock} checked={settings.loadCustomTextures} disabled={Boolean(loadCustomTexturesLock)} onChange={(checked) => void changeLoadCustomTextures(checked)} />
             </>
           ) : section === "graphics" ? (
             <>

@@ -264,6 +264,9 @@ export function DesignGallery() {
           onWaitForShadersChange={async (waitForShadersBeforeStarting) =>
             setSettings((current) => ({ ...current, waitForShadersBeforeStarting }))
           }
+          onLoadCustomTexturesChange={async (loadCustomTextures) =>
+            setSettings((current) => ({ ...current, loadCustomTextures }))
+          }
           onAntiAliasingChange={async (antiAliasing) =>
             setSettings((current) => ({ ...current, antiAliasing }))
           }

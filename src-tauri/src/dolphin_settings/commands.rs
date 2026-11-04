@@ -9,10 +9,10 @@ use tauri::{Emitter, Manager, State};
 use super::{
     control::write_dolphin_control,
     gfx_ini::{
-        dolphin_gfx_ini_path, parse_gfx_wait_for_shaders, read_gfx_graphics_settings,
-        set_gfx_anti_aliasing, set_gfx_aspect_ratio, set_gfx_internal_resolution,
-        set_gfx_post_processing_shader, set_gfx_shader_compilation_mode, set_gfx_texture_filtering,
-        set_gfx_wait_for_shaders,
+        dolphin_gfx_ini_path, parse_gfx_custom_textures, parse_gfx_wait_for_shaders,
+        read_gfx_graphics_settings, set_gfx_anti_aliasing, set_gfx_aspect_ratio,
+        set_gfx_custom_textures, set_gfx_internal_resolution, set_gfx_post_processing_shader,
+        set_gfx_shader_compilation_mode, set_gfx_texture_filtering, set_gfx_wait_for_shaders,
     },
     ini::edit_config_file,
     main_ini::{
@@ -182,8 +182,10 @@ pub(super) fn read_all_startup_settings(
         None if gfx_contents.is_some() => DolphinStartupSettings::default(),
         None => return None,
     };
-    settings.wait_for_shaders_before_starting =
-        gfx_contents.and_then(|contents| parse_gfx_wait_for_shaders(&contents));
+    if let Some(contents) = gfx_contents {
+        settings.wait_for_shaders_before_starting = parse_gfx_wait_for_shaders(&contents);
+        settings.load_custom_textures = parse_gfx_custom_textures(&contents);
+    }
     Some(settings)
 }
 
@@ -241,6 +243,20 @@ pub(crate) fn set_dolphin_wait_for_shaders(
         &configure_state,
         &dolphin_gfx_ini_path()?,
         |contents| set_gfx_wait_for_shaders(contents, wait_for_shaders),
+    )
+}
+
+#[tauri::command]
+pub(crate) fn set_dolphin_load_custom_textures(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    load_custom_textures: bool,
+) -> Result<(), String> {
+    edit_startup_setting(
+        &process_state,
+        &configure_state,
+        &dolphin_gfx_ini_path()?,
+        |contents| set_gfx_custom_textures(contents, load_custom_textures),
     )
 }
 

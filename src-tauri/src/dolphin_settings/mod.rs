@@ -137,6 +137,9 @@ pub(crate) struct DolphinStartupSettings {
     /// Saved in GFX.ini rather than Dolphin.ini.
     #[serde(skip_serializing_if = "Option::is_none")]
     wait_for_shaders_before_starting: Option<bool>,
+    /// Saved in GFX.ini rather than Dolphin.ini.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    load_custom_textures: Option<bool>,
 }
 
 #[cfg(test)]

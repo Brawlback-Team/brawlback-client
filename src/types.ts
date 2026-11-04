@@ -179,6 +179,7 @@ export interface ClientSettings {
   internalResolution: number;
   shaderCompilationMode: ShaderCompilationMode;
   waitForShadersBeforeStarting: boolean;
+  loadCustomTextures: boolean;
   antiAliasing: AntiAliasing;
   textureFiltering: TextureFiltering;
   /** A shader's file name without .glsl, or empty for none. */

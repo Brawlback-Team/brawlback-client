@@ -51,6 +51,9 @@ assert.equal(appModel.textureFilteringChoice({ mode: 0, anisotropy: -1 }), 0);
 assert.equal(appModel.textureFilteringChoice({ mode: 2, anisotropy: 4 }), 11);
 assert.equal(appModel.textureFilteringChoice({ mode: 1, anisotropy: 2 }), -1);
 assert.equal(appModel.dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("loadCustomTextures", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("loadCustomTextures", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
+assert.equal(appModel.dolphinSettingLockReason("loadCustomTextures", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
 assert.equal(appModel.dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 assert.equal(appModel.dolphinSettingLockReason("saveReplays", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 

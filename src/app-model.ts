@@ -250,6 +250,7 @@ export const defaultSettings: ClientSettings = {
   // This Dolphin build defaults to skip drawing, unlike upstream Dolphin.
   shaderCompilationMode: 3,
   waitForShadersBeforeStarting: false,
+  loadCustomTextures: false,
   antiAliasing: { samples: 1, supersampling: false },
   textureFiltering: { mode: 0, anisotropy: -1 },
   postProcessingShader: "",
@@ -310,6 +311,7 @@ const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
   startFullscreen: false,
   videoBackend: false,
   waitForShadersBeforeStarting: false,
+  loadCustomTextures: false,
 };
 
 /** Why a Dolphin-synced setting cannot be changed right now, or "" when it can. */

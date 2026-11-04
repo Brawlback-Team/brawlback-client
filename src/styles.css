@@ -2642,11 +2642,6 @@ dialog.modal-backdrop::backdrop {
   font-size: var(--text-sm);
 }
 
-.settings-empty {
-  margin: 0;
-  color: var(--color-muted);
-}
-
 .settings-page {
   min-width: 0;
   overflow-y: auto;

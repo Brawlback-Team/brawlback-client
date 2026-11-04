@@ -171,6 +171,7 @@ export interface DolphinStartupSettings {
   startFullscreen?: boolean;
   videoBackend?: string;
   waitForShadersBeforeStarting?: boolean;
+  loadCustomTextures?: boolean;
 }
 
 export function subscribeDolphinStartupSettings(
@@ -193,6 +194,10 @@ export function setDolphinVideoBackend(videoBackend: string): Promise<void> {
 
 export function setDolphinWaitForShaders(waitForShaders: boolean): Promise<void> {
   return invoke("set_dolphin_wait_for_shaders", { waitForShaders });
+}
+
+export function setDolphinLoadCustomTextures(loadCustomTextures: boolean): Promise<void> {
+  return invoke("set_dolphin_load_custom_textures", { loadCustomTextures });
 }
 
 export function subscribePeerPingResult(

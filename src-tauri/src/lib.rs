@@ -1267,6 +1267,8 @@ struct ClientSettings {
     #[serde(default)]
     wait_for_shaders_before_starting: bool,
     #[serde(default)]
+    load_custom_textures: bool,
+    #[serde(default)]
     anti_aliasing: dolphin_settings::AntiAliasing,
     #[serde(default)]
     texture_filtering: dolphin_settings::TextureFiltering,
@@ -1427,6 +1429,7 @@ impl Default for ClientSettings {
             internal_resolution: default_internal_resolution(),
             shader_compilation_mode: dolphin_settings::default_shader_compilation_mode(),
             wait_for_shaders_before_starting: false,
+            load_custom_textures: false,
             anti_aliasing: dolphin_settings::AntiAliasing::default(),
             texture_filtering: dolphin_settings::TextureFiltering::default(),
             post_processing_shader: String::new(),
@@ -5229,6 +5232,7 @@ pub fn run() {
             dolphin_settings::commands::set_dolphin_start_fullscreen,
             dolphin_settings::commands::set_dolphin_video_backend,
             dolphin_settings::commands::set_dolphin_wait_for_shaders,
+            dolphin_settings::commands::set_dolphin_load_custom_textures,
             refresh_dolphin_game_list,
             resolve_match_session_config,
             resolve_game_hash,

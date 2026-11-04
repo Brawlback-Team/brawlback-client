@@ -88,6 +88,7 @@ import {
   setDolphinStartFullscreen,
   setDolphinVideoBackend,
   setDolphinWaitForShaders,
+  setDolphinLoadCustomTextures,
   subscribeDolphinConfigureOpen,
   subscribeDolphinGameRunning,
   subscribeDolphinSettings,
@@ -139,6 +140,7 @@ async function syncDolphinGraphics(settings: ClientSettings) {
       await setDolphinStartFullscreen(settings.startFullscreen);
       await setDolphinVideoBackend(settings.videoBackend);
       await setDolphinWaitForShaders(settings.waitForShadersBeforeStarting);
+      await setDolphinLoadCustomTextures(settings.loadCustomTextures);
       settings.dolphinGraphicsSynced = true;
       return;
     }
@@ -152,6 +154,7 @@ async function syncDolphinGraphics(settings: ClientSettings) {
     const startup = await readDolphinStartupSettings();
     if (typeof startup?.startFullscreen === "boolean") settings.startFullscreen = startup.startFullscreen;
     if (typeof startup?.waitForShadersBeforeStarting === "boolean") settings.waitForShadersBeforeStarting = startup.waitForShadersBeforeStarting;
+    if (typeof startup?.loadCustomTextures === "boolean") settings.loadCustomTextures = startup.loadCustomTextures;
     if (isVideoBackend(startup?.videoBackend)) settings.videoBackend = startup.videoBackend;
   } catch (reason) {
     console.warn("Could not sync Dolphin graphics settings", reason);
@@ -253,11 +256,12 @@ function App() {
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
-    void subscribeDolphinStartupSettings(({ startFullscreen, videoBackend, waitForShadersBeforeStarting }) => {
+    void subscribeDolphinStartupSettings(({ startFullscreen, videoBackend, waitForShadersBeforeStarting, loadCustomTextures }) => {
       const updatedSettings = { ...settingsRef.current };
       if (typeof startFullscreen === "boolean") updatedSettings.startFullscreen = startFullscreen;
       if (isVideoBackend(videoBackend)) updatedSettings.videoBackend = videoBackend;
       if (typeof waitForShadersBeforeStarting === "boolean") updatedSettings.waitForShadersBeforeStarting = waitForShadersBeforeStarting;
+      if (typeof loadCustomTextures === "boolean") updatedSettings.loadCustomTextures = loadCustomTextures;
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
@@ -399,6 +403,7 @@ function App() {
             ? state.settings.postProcessingShader
             : defaultSettings.postProcessingShader,
           waitForShadersBeforeStarting: state.settings?.waitForShadersBeforeStarting ?? defaultSettings.waitForShadersBeforeStarting,
+          loadCustomTextures: state.settings?.loadCustomTextures ?? defaultSettings.loadCustomTextures,
           controllerType: state.settings?.controllerType === "wiimote" ? "wiimote" : "gamecube",
           controllerTagProfile: normalizeControllerTagProfile(state.settings?.controllerTagProfile),
           latencyMode: SAFE_LATENCY_MODE,
@@ -1319,6 +1324,9 @@ function App() {
           loadPostProcessingShaders={listDolphinPostProcessingShaders}
           onWaitForShadersChange = {
             (waitForShaders) => changeDolphinSetting("waitForShadersBeforeStarting", waitForShaders, setDolphinWaitForShaders)
+          }
+          onLoadCustomTexturesChange = {
+            (loadCustomTextures) => changeDolphinSetting("loadCustomTextures", loadCustomTextures, setDolphinLoadCustomTextures)
           }
           onSelectOtherGamesFolder={selectOtherGamesFolder}
           files={setupCallbacks}
