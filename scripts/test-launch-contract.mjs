@@ -40,6 +40,16 @@ assert.equal(appModel.dolphinSettingLockReason("aspectRatio", { configureOpen: f
 assert.equal(appModel.dolphinSettingLockReason("aspectRatio", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
 assert.equal(appModel.dolphinSettingLockReason("shaderCompilationMode", { configureOpen: false, gameRunning: true }), "");
 assert.equal(appModel.dolphinSettingLockReason("shaderCompilationMode", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+for (const setting of ["antiAliasing", "textureFiltering", "postProcessingShader"]) {
+  assert.equal(appModel.dolphinSettingLockReason(setting, { configureOpen: false, gameRunning: true }), "");
+  assert.equal(appModel.dolphinSettingLockReason(setting, { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+}
+assert.equal(appModel.antiAliasingChoice({ samples: 1, supersampling: true }), 0);
+assert.equal(appModel.antiAliasingChoice({ samples: 4, supersampling: true }), 5);
+assert.equal(appModel.antiAliasingChoice({ samples: 16, supersampling: false }), -1);
+assert.equal(appModel.textureFilteringChoice({ mode: 0, anisotropy: -1 }), 0);
+assert.equal(appModel.textureFilteringChoice({ mode: 2, anisotropy: 4 }), 11);
+assert.equal(appModel.textureFilteringChoice({ mode: 1, anisotropy: 2 }), -1);
 assert.equal(appModel.dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: false, gameRunning: false }), "");
 assert.equal(appModel.dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 assert.equal(appModel.dolphinSettingLockReason("saveReplays", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");

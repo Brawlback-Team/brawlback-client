@@ -23,6 +23,7 @@ import {
   type SetupKind,
 } from "../app-model";
 import type {
+  AntiAliasing,
   ClientSettings,
   FrameBoundary,
   IncomingChallenge,
@@ -30,6 +31,7 @@ import type {
   MatchProbe,
   OutgoingChallenge,
   PeerPingResult,
+  TextureFiltering,
 } from "../types";
 import { buildManagedLaunchRequest, type LaunchGameFiles } from "../launch-contract";
 
@@ -108,6 +110,9 @@ export interface DolphinGraphicsSettings {
   internalResolution?: number;
   aspectRatio?: number;
   shaderCompilationMode?: number;
+  antiAliasing?: AntiAliasing;
+  textureFiltering?: TextureFiltering;
+  postProcessingShader?: string;
 }
 
 export function subscribeDolphinSettings(
@@ -118,6 +123,24 @@ export function subscribeDolphinSettings(
 
 export function setDolphinAspectRatio(aspectRatio: number): Promise<void> {
   return invoke("set_dolphin_aspect_ratio", { aspectRatio });
+}
+
+export function setDolphinAntiAliasing(antiAliasing: AntiAliasing): Promise<void> {
+  return invoke("set_dolphin_anti_aliasing", { antiAliasing });
+}
+
+export function setDolphinTextureFiltering(textureFiltering: TextureFiltering): Promise<void> {
+  return invoke("set_dolphin_texture_filtering", { textureFiltering });
+}
+
+/** An empty name turns post-processing off. */
+export function setDolphinPostProcessingShader(postProcessingShader: string): Promise<void> {
+  return invoke("set_dolphin_post_processing_shader", { postProcessingShader });
+}
+
+/** The post-processing shaders the client offers: Dolphin's, less those with options. */
+export function listDolphinPostProcessingShaders(): Promise<string[]> {
+  return invoke("list_dolphin_post_processing_shaders");
 }
 
 export function setDolphinShaderCompilationMode(shaderCompilationMode: number): Promise<void> {

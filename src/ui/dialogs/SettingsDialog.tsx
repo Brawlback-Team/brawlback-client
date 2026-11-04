@@ -1,7 +1,15 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { DolphinGame, GameConfigCatalog, SetupKind } from "../../app-model";
-import { dolphinSettingLockReason, internalResolutionLabel, normalizeBrawlTag } from "../../app-model";
-import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, ShaderCompilationMode, User, VideoBackend } from "../../types";
+import {
+  ANTI_ALIASING_CHOICES,
+  antiAliasingChoice,
+  dolphinSettingLockReason,
+  internalResolutionLabel,
+  normalizeBrawlTag,
+  TEXTURE_FILTERING_CHOICES,
+  textureFilteringChoice,
+} from "../../app-model";
+import type { AntiAliasing, AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "../../types";
 import { countries } from "../../countries";
 import { GameConfigSettings, type GameConfigCallbacks } from "../GameConfigSettings";
 import { Modal, ModalHeader, useClosingTransition } from "./ModalBase";
@@ -39,6 +47,10 @@ export interface SettingsDialogProps {
   onAspectRatioChange: (aspectRatio: AspectRatio) => Promise<void>;
   onShaderCompilationModeChange: (mode: ShaderCompilationMode) => Promise<void>;
   onWaitForShadersChange: (waitForShaders: boolean) => Promise<void>;
+  onAntiAliasingChange: (antiAliasing: AntiAliasing) => Promise<void>;
+  onTextureFilteringChange: (textureFiltering: TextureFiltering) => Promise<void>;
+  onPostProcessingShaderChange: (shader: string) => Promise<void>;
+  loadPostProcessingShaders: () => Promise<string[]>;
   onSelectOtherGamesFolder: () => Promise<string | null>;
   files: SetupCallbacks;
   gameConfigs: GameConfigSettingsProps;
@@ -81,6 +93,10 @@ export function SettingsDialog({
   onAspectRatioChange,
   onShaderCompilationModeChange,
   onWaitForShadersChange,
+  onAntiAliasingChange,
+  onTextureFilteringChange,
+  onPostProcessingShaderChange,
+  loadPostProcessingShaders,
   onSelectOtherGamesFolder,
   files,
   gameConfigs,
@@ -91,8 +107,26 @@ export function SettingsDialog({
   const aspectRatioLock = dolphinSettingLockReason("aspectRatio", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const shaderCompilationModeLock = dolphinSettingLockReason("shaderCompilationMode", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const waitForShadersLock = dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const antiAliasingLock = dolphinSettingLockReason("antiAliasing", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const textureFilteringLock = dolphinSettingLockReason("textureFiltering", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const postProcessingLock = dolphinSettingLockReason("postProcessingShader", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [pane, setPane] = useState<SettingsPane>("general");
+  const [postProcessingShaders, setPostProcessingShaders] = useState<string[]>([]);
+  const showingEnhancements = section === "graphics" && pane === "enhancements";
+
+  // Reloaded each time the pane opens, since shaders can be added to Dolphin's folders at any time.
+  // Read through a ref so a loader recreated on every render does not reload in a loop.
+  const loadPostProcessingShadersRef = useRef(loadPostProcessingShaders);
+  loadPostProcessingShadersRef.current = loadPostProcessingShaders;
+  useEffect(() => {
+    if (!showingEnhancements) return;
+    let current = true;
+    loadPostProcessingShadersRef.current()
+      .then((shaders) => { if (current) setPostProcessingShaders(shaders); })
+      .catch((reason) => { if (current) setActionError(String(reason)); });
+    return () => { current = false; };
+  }, [showingEnhancements]);
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
@@ -145,6 +179,24 @@ export function SettingsDialog({
   async function changeWaitForShaders(waitForShaders: boolean) {
     setActionError("");
     try { await onWaitForShadersChange(waitForShaders); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeAntiAliasing(antiAliasing: AntiAliasing) {
+    setActionError("");
+    try { await onAntiAliasingChange(antiAliasing); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeTextureFiltering(textureFiltering: TextureFiltering) {
+    setActionError("");
+    try { await onTextureFilteringChange(textureFiltering); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changePostProcessingShader(shader: string) {
+    setActionError("");
+    try { await onPostProcessingShaderChange(shader); }
     catch (reason) { setActionError(String(reason)); }
   }
 
@@ -306,6 +358,47 @@ export function SettingsDialog({
                     {Array.from({ length: 13 }, (_, scale) => scale).map((scale) => (
                       <option value={scale} key={scale}>{internalResolutionLabel(scale)}</option>
                     ))}
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+              <label className="settings-select">
+                <span>
+                  <strong>Anti-aliasing</strong>
+                  {antiAliasingLock && <small>{antiAliasingLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={antiAliasingChoice(settings.antiAliasing)} disabled={Boolean(antiAliasingLock)} onChange={(event) => void changeAntiAliasing(ANTI_ALIASING_CHOICES[Number(event.target.value)][0])}>
+                    {ANTI_ALIASING_CHOICES.map(([, label], index) => <option value={index} key={label}>{label}</option>)}
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+              <label className="settings-select">
+                <span>
+                  <strong>Texture filtering</strong>
+                  {textureFilteringLock && <small>{textureFilteringLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={textureFilteringChoice(settings.textureFiltering)} disabled={Boolean(textureFilteringLock)} onChange={(event) => void changeTextureFiltering(TEXTURE_FILTERING_CHOICES[Number(event.target.value)][0])}>
+                    {TEXTURE_FILTERING_CHOICES.map(([, label], index) => <option value={index} key={label}>{label}</option>)}
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+              <label className="settings-select">
+                <span>
+                  <strong>Post-processing effect</strong>
+                  {postProcessingLock && <small>{postProcessingLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={settings.postProcessingShader} disabled={Boolean(postProcessingLock)} onChange={(event) => void changePostProcessingShader(event.target.value)}>
+                    <option value="">None</option>
+                    {/* Kept while the list loads, or if its file has since been removed. */}
+                    {settings.postProcessingShader && !postProcessingShaders.includes(settings.postProcessingShader) && (
+                      <option value={settings.postProcessingShader}>{settings.postProcessingShader}</option>
+                    )}
+                    {postProcessingShaders.map((shader) => <option value={shader} key={shader}>{shader}</option>)}
                   </select>
                   <Icon name="chevron-down" />
                 </span>

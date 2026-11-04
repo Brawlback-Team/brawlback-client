@@ -15,6 +15,8 @@ import {
   isAspectRatio,
   isInternalResolution,
   isShaderCompilationMode,
+  isAntiAliasing,
+  isTextureFiltering,
   isVideoBackend,
   resolveBaseDisc,
   rollbackWindowProposal,
@@ -79,6 +81,10 @@ import {
   setDolphinAspectRatio,
   setDolphinInternalResolution,
   setDolphinShaderCompilationMode,
+  setDolphinAntiAliasing,
+  setDolphinTextureFiltering,
+  setDolphinPostProcessingShader,
+  listDolphinPostProcessingShaders,
   setDolphinStartFullscreen,
   setDolphinVideoBackend,
   setDolphinWaitForShaders,
@@ -127,6 +133,9 @@ async function syncDolphinGraphics(settings: ClientSettings) {
       await setDolphinInternalResolution(settings.internalResolution);
       await setDolphinAspectRatio(settings.aspectRatio);
       await setDolphinShaderCompilationMode(settings.shaderCompilationMode);
+      await setDolphinAntiAliasing(settings.antiAliasing);
+      await setDolphinTextureFiltering(settings.textureFiltering);
+      await setDolphinPostProcessingShader(settings.postProcessingShader);
       await setDolphinStartFullscreen(settings.startFullscreen);
       await setDolphinVideoBackend(settings.videoBackend);
       await setDolphinWaitForShaders(settings.waitForShadersBeforeStarting);
@@ -137,6 +146,9 @@ async function syncDolphinGraphics(settings: ClientSettings) {
     if (isInternalResolution(graphics?.internalResolution)) settings.internalResolution = graphics.internalResolution;
     if (isAspectRatio(graphics?.aspectRatio)) settings.aspectRatio = graphics.aspectRatio;
     if (isShaderCompilationMode(graphics?.shaderCompilationMode)) settings.shaderCompilationMode = graphics.shaderCompilationMode;
+    if (isAntiAliasing(graphics?.antiAliasing)) settings.antiAliasing = graphics.antiAliasing;
+    if (isTextureFiltering(graphics?.textureFiltering)) settings.textureFiltering = graphics.textureFiltering;
+    if (typeof graphics?.postProcessingShader === "string") settings.postProcessingShader = graphics.postProcessingShader;
     const startup = await readDolphinStartupSettings();
     if (typeof startup?.startFullscreen === "boolean") settings.startFullscreen = startup.startFullscreen;
     if (typeof startup?.waitForShadersBeforeStarting === "boolean") settings.waitForShadersBeforeStarting = startup.waitForShadersBeforeStarting;
@@ -230,11 +242,14 @@ function App() {
     let disposed = false;
     const stops: Array<() => void> = [];
     const keep = (stop: () => void) => { if (disposed) stop(); else stops.push(stop); };
-    void subscribeDolphinSettings(({ internalResolution, aspectRatio, shaderCompilationMode }) => {
+    void subscribeDolphinSettings(({ internalResolution, aspectRatio, shaderCompilationMode, antiAliasing, textureFiltering, postProcessingShader }) => {
       const updatedSettings = { ...settingsRef.current };
       if (isInternalResolution(internalResolution)) updatedSettings.internalResolution = internalResolution;
       if (isAspectRatio(aspectRatio)) updatedSettings.aspectRatio = aspectRatio;
       if (isShaderCompilationMode(shaderCompilationMode)) updatedSettings.shaderCompilationMode = shaderCompilationMode;
+      if (isAntiAliasing(antiAliasing)) updatedSettings.antiAliasing = antiAliasing;
+      if (isTextureFiltering(textureFiltering)) updatedSettings.textureFiltering = textureFiltering;
+      if (typeof postProcessingShader === "string") updatedSettings.postProcessingShader = postProcessingShader;
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
@@ -374,6 +389,15 @@ function App() {
           shaderCompilationMode: isShaderCompilationMode(state.settings?.shaderCompilationMode)
             ? state.settings.shaderCompilationMode
             : defaultSettings.shaderCompilationMode,
+          antiAliasing: isAntiAliasing(state.settings?.antiAliasing)
+            ? state.settings.antiAliasing
+            : defaultSettings.antiAliasing,
+          textureFiltering: isTextureFiltering(state.settings?.textureFiltering)
+            ? state.settings.textureFiltering
+            : defaultSettings.textureFiltering,
+          postProcessingShader: typeof state.settings?.postProcessingShader === "string"
+            ? state.settings.postProcessingShader
+            : defaultSettings.postProcessingShader,
           waitForShadersBeforeStarting: state.settings?.waitForShadersBeforeStarting ?? defaultSettings.waitForShadersBeforeStarting,
           controllerType: state.settings?.controllerType === "wiimote" ? "wiimote" : "gamecube",
           controllerTagProfile: normalizeControllerTagProfile(state.settings?.controllerTagProfile),
@@ -1283,6 +1307,16 @@ function App() {
           onShaderCompilationModeChange = {
             (mode) => changeDolphinSetting("shaderCompilationMode", mode, setDolphinShaderCompilationMode)
           }
+          onAntiAliasingChange = {
+            (antiAliasing) => changeDolphinSetting("antiAliasing", antiAliasing, setDolphinAntiAliasing)
+          }
+          onTextureFilteringChange = {
+            (textureFiltering) => changeDolphinSetting("textureFiltering", textureFiltering, setDolphinTextureFiltering)
+          }
+          onPostProcessingShaderChange = {
+            (shader) => changeDolphinSetting("postProcessingShader", shader, setDolphinPostProcessingShader)
+          }
+          loadPostProcessingShaders={listDolphinPostProcessingShaders}
           onWaitForShadersChange = {
             (waitForShaders) => changeDolphinSetting("waitForShadersBeforeStarting", waitForShaders, setDolphinWaitForShaders)
           }

@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use tauri::Emitter;
 
-use super::DolphinGraphicsSettings;
+use super::{post_processing::available_shaders, DolphinGraphicsSettings};
 use crate::{DolphinControl, DolphinStatus};
 
 /// Sends the client what Dolphin reports, unless a newer client change has not been applied yet:
@@ -17,14 +17,15 @@ pub(crate) fn forward_dolphin_settings(
     control: &DolphinControl,
     last_settings: &mut Option<DolphinGraphicsSettings>,
 ) {
-    let Some(settings) = status.settings.map(DolphinGraphicsSettings::representable) else {
+    let Some(settings) = status.settings.clone() else {
         return;
     };
+    let settings = settings.representable(&available_shaders());
     if status.applied_control_sequence.unwrap_or(0) < control.sequence.load(Ordering::Acquire)
-        || *last_settings == Some(settings)
+        || last_settings.as_ref() == Some(&settings)
     {
         return;
     }
+    let _ = app.emit("dolphin-settings", &settings);
     *last_settings = Some(settings);
-    let _ = app.emit("dolphin-settings", settings);
 }

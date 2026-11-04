@@ -1,4 +1,4 @@
-import type { AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, ShaderCompilationMode, User, VideoBackend } from "./types";
+import type { AntiAliasing, AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -250,6 +250,9 @@ export const defaultSettings: ClientSettings = {
   // This Dolphin build defaults to skip drawing, unlike upstream Dolphin.
   shaderCompilationMode: 3,
   waitForShadersBeforeStarting: false,
+  antiAliasing: { samples: 1, supersampling: false },
+  textureFiltering: { mode: 0, anisotropy: -1 },
+  postProcessingShader: "",
   controllerType: "gamecube",
   controllerTagProfile: defaultControllerTagProfile,
   latencyMode: SAFE_LATENCY_MODE,
@@ -300,6 +303,9 @@ const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
   internalResolution: true,
   aspectRatio: true,
   shaderCompilationMode: true,
+  antiAliasing: true,
+  textureFiltering: true,
+  postProcessingShader: true,
   // Dolphin only reads these when a game starts.
   startFullscreen: false,
   videoBackend: false,
@@ -322,6 +328,59 @@ export function isAspectRatio(value: unknown): value is AspectRatio {
 
 export function isShaderCompilationMode(value: unknown): value is ShaderCompilationMode {
   return value === 0 || value === 1 || value === 2 || value === 3;
+}
+
+// Dolphin's Graphics window lists the sample counts the GPU supports. These are the common ones, and
+// Dolphin falls back to none for one the GPU lacks.
+export const ANTI_ALIASING_CHOICES: ReadonlyArray<readonly [AntiAliasing, string]> = [
+  [{ samples: 1, supersampling: false }, "None"],
+  [{ samples: 2, supersampling: false }, "2x MSAA"],
+  [{ samples: 4, supersampling: false }, "4x MSAA"],
+  [{ samples: 8, supersampling: false }, "8x MSAA"],
+  [{ samples: 2, supersampling: true }, "2x SSAA"],
+  [{ samples: 4, supersampling: true }, "4x SSAA"],
+  [{ samples: 8, supersampling: true }, "8x SSAA"],
+];
+
+/** The choice's index, or -1. One sample is no anti-aliasing whatever SSAA says, as in Dolphin. */
+export function antiAliasingChoice(value: AntiAliasing): number {
+  if (value.samples === 1) return 0;
+  return ANTI_ALIASING_CHOICES.findIndex(([choice]) =>
+    choice.samples === value.samples && choice.supersampling === value.supersampling);
+}
+
+export function isAntiAliasing(value: unknown): value is AntiAliasing {
+  const candidate = value as AntiAliasing | null | undefined;
+  return typeof candidate?.samples === "number" && typeof candidate.supersampling === "boolean"
+    && antiAliasingChoice(candidate) >= 0;
+}
+
+// Dolphin's Graphics window choices, in its order.
+export const TEXTURE_FILTERING_CHOICES: ReadonlyArray<readonly [TextureFiltering, string]> = [
+  [{ mode: 0, anisotropy: -1 }, "Default"],
+  [{ mode: 0, anisotropy: 0 }, "1x Anisotropic"],
+  [{ mode: 0, anisotropy: 1 }, "2x Anisotropic"],
+  [{ mode: 0, anisotropy: 2 }, "4x Anisotropic"],
+  [{ mode: 0, anisotropy: 3 }, "8x Anisotropic"],
+  [{ mode: 0, anisotropy: 4 }, "16x Anisotropic"],
+  [{ mode: 1, anisotropy: 0 }, "Force Nearest and 1x Anisotropic"],
+  [{ mode: 2, anisotropy: 0 }, "Force Linear and 1x Anisotropic"],
+  [{ mode: 2, anisotropy: 1 }, "Force Linear and 2x Anisotropic"],
+  [{ mode: 2, anisotropy: 2 }, "Force Linear and 4x Anisotropic"],
+  [{ mode: 2, anisotropy: 3 }, "Force Linear and 8x Anisotropic"],
+  [{ mode: 2, anisotropy: 4 }, "Force Linear and 16x Anisotropic"],
+];
+
+/** The choice's index, or -1. */
+export function textureFilteringChoice(value: TextureFiltering): number {
+  return TEXTURE_FILTERING_CHOICES.findIndex(([choice]) =>
+    choice.mode === value.mode && choice.anisotropy === value.anisotropy);
+}
+
+export function isTextureFiltering(value: unknown): value is TextureFiltering {
+  const candidate = value as TextureFiltering | null | undefined;
+  return typeof candidate?.mode === "number" && typeof candidate.anisotropy === "number"
+    && textureFilteringChoice(candidate) >= 0;
 }
 
 export function isVideoBackend(value: unknown): value is VideoBackend {

@@ -7,8 +7,10 @@ use std::{process::Command, sync::atomic::Ordering, thread};
 use tauri::{Emitter, Manager, State};
 
 use super::{
+    commands::read_all_startup_settings,
     gfx_ini::{dolphin_gfx_ini_path, read_gfx_graphics_settings},
-    main_ini::{dolphin_main_ini_path, read_startup_settings},
+    main_ini::dolphin_main_ini_path,
+    post_processing::available_shaders,
 };
 use crate::{bundled_dolphin_path, DolphinConfigureState, DolphinProcessState};
 
@@ -49,16 +51,14 @@ pub(crate) fn configure_dolphin(
             .0
             .store(false, Ordering::Release);
         let _ = app.emit("dolphin-configure-open", false);
-        if let Some(settings) = dolphin_gfx_ini_path()
-            .ok()
-            .and_then(|path| read_gfx_graphics_settings(&path))
-        {
+        let (Ok(gfx_path), Ok(main_path)) = (dolphin_gfx_ini_path(), dolphin_main_ini_path())
+        else {
+            return;
+        };
+        if let Some(settings) = read_gfx_graphics_settings(&gfx_path, &available_shaders()) {
             let _ = app.emit("dolphin-settings", settings);
         }
-        if let Some(settings) = dolphin_main_ini_path()
-            .ok()
-            .and_then(|path| read_startup_settings(&path))
-        {
+        if let Some(settings) = read_all_startup_settings(&main_path, &gfx_path) {
             let _ = app.emit("dolphin-startup-settings", settings);
         }
     });

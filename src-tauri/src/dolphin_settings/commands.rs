@@ -10,7 +10,8 @@ use super::{
     control::write_dolphin_control,
     gfx_ini::{
         dolphin_gfx_ini_path, parse_gfx_wait_for_shaders, read_gfx_graphics_settings,
-        set_gfx_aspect_ratio, set_gfx_internal_resolution, set_gfx_shader_compilation_mode,
+        set_gfx_anti_aliasing, set_gfx_aspect_ratio, set_gfx_internal_resolution,
+        set_gfx_post_processing_shader, set_gfx_shader_compilation_mode, set_gfx_texture_filtering,
         set_gfx_wait_for_shaders,
     },
     ini::edit_config_file,
@@ -18,13 +19,23 @@ use super::{
         dolphin_main_ini_path, is_supported_video_backend, read_startup_settings,
         set_start_fullscreen, set_video_backend,
     },
-    DolphinGraphicsSettings, DolphinStartupSettings, MAX_ASPECT_RATIO, MAX_SHADER_COMPILATION_MODE,
+    post_processing::available_shaders,
+    AntiAliasing, DolphinGraphicsSettings, DolphinStartupSettings, TextureFiltering,
+    MAX_ASPECT_RATIO, MAX_SHADER_COMPILATION_MODE,
 };
 use crate::{DolphinConfigureState, DolphinProcessState, MAX_INTERNAL_RESOLUTION};
 
 #[tauri::command]
 pub(crate) fn read_dolphin_graphics_settings() -> Result<Option<DolphinGraphicsSettings>, String> {
-    Ok(read_gfx_graphics_settings(&dolphin_gfx_ini_path()?))
+    Ok(read_gfx_graphics_settings(
+        &dolphin_gfx_ini_path()?,
+        &available_shaders(),
+    ))
+}
+
+#[tauri::command]
+pub(crate) fn list_dolphin_post_processing_shaders() -> Vec<String> {
+    available_shaders()
 }
 
 /// A running managed Dolphin applies the change live and saves GFX.ini itself; it would overwrite a
@@ -103,9 +114,68 @@ pub(crate) fn set_dolphin_shader_compilation_mode(
     })
 }
 
+#[tauri::command]
+pub(crate) fn set_dolphin_anti_aliasing(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    anti_aliasing: AntiAliasing,
+) -> Result<(), String> {
+    if !anti_aliasing.is_representable() {
+        return Err("The selected anti-aliasing is invalid".into());
+    }
+    let settings = DolphinGraphicsSettings {
+        anti_aliasing: Some(anti_aliasing),
+        ..Default::default()
+    };
+    change_graphics_setting(&process_state, &configure_state, settings, |contents| {
+        set_gfx_anti_aliasing(contents, anti_aliasing)
+    })
+}
+
+#[tauri::command]
+pub(crate) fn set_dolphin_texture_filtering(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    texture_filtering: TextureFiltering,
+) -> Result<(), String> {
+    if !texture_filtering.is_representable() {
+        return Err("The selected texture filtering is invalid".into());
+    }
+    let settings = DolphinGraphicsSettings {
+        texture_filtering: Some(texture_filtering),
+        ..Default::default()
+    };
+    change_graphics_setting(&process_state, &configure_state, settings, |contents| {
+        set_gfx_texture_filtering(contents, texture_filtering)
+    })
+}
+
+/// An empty name turns post-processing off.
+#[tauri::command]
+pub(crate) fn set_dolphin_post_processing_shader(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    post_processing_shader: String,
+) -> Result<(), String> {
+    if !post_processing_shader.is_empty() && !available_shaders().contains(&post_processing_shader)
+    {
+        return Err("The selected post-processing effect is unavailable".into());
+    }
+    let settings = DolphinGraphicsSettings {
+        post_processing_shader: Some(post_processing_shader.clone()),
+        ..Default::default()
+    };
+    change_graphics_setting(&process_state, &configure_state, settings, |contents| {
+        set_gfx_post_processing_shader(contents, &post_processing_shader)
+    })
+}
+
 /// Most startup settings are in Dolphin.ini, but a few are in GFX.ini. Returns None only when
 /// neither file can be read.
-fn read_all_startup_settings(main_path: &Path, gfx_path: &Path) -> Option<DolphinStartupSettings> {
+pub(super) fn read_all_startup_settings(
+    main_path: &Path,
+    gfx_path: &Path,
+) -> Option<DolphinStartupSettings> {
     let gfx_contents = fs::read_to_string(gfx_path).ok();
     let mut settings = match read_startup_settings(main_path) {
         Some(settings) => settings,
@@ -215,7 +285,8 @@ pub(crate) fn watch_dolphin_settings(app: tauri::AppHandle) {
             let gfx_changed = gfx_current != gfx_baseline;
             if gfx_changed {
                 gfx_baseline = gfx_current;
-                if let Some(settings) = read_gfx_graphics_settings(&gfx_path) {
+                if let Some(settings) = read_gfx_graphics_settings(&gfx_path, &available_shaders())
+                {
                     let _ = app.emit("dolphin-settings", settings);
                 }
             }

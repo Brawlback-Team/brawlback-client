@@ -10,6 +10,7 @@ mod control;
 mod gfx_ini;
 mod ini;
 mod main_ini;
+mod post_processing;
 mod status;
 
 pub(crate) use control::create_dolphin_control;
@@ -27,9 +28,63 @@ pub(crate) fn default_shader_compilation_mode() -> u8 {
     3
 }
 
+/// Dolphin's MSAA and SSAA keys, which its Graphics window sets together. One sample is no
+/// anti-aliasing, whatever SSAA says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AntiAliasing {
+    samples: u32,
+    supersampling: bool,
+}
+
+impl Default for AntiAliasing {
+    fn default() -> Self {
+        Self {
+            samples: 1,
+            supersampling: false,
+        }
+    }
+}
+
+impl AntiAliasing {
+    /// The sample counts the client offers. Which ones work depends on the GPU, and Dolphin falls
+    /// back to none for one it does not support.
+    fn is_representable(self) -> bool {
+        matches!(self.samples, 1 | 2 | 4 | 8)
+    }
+}
+
+/// Dolphin's ForceTextureFiltering and MaxAnisotropy keys, which its Graphics window sets together.
+/// Mode is default, nearest or linear; anisotropy is -1 for default, or 0 to 4 for 1x to 16x.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TextureFiltering {
+    mode: u8,
+    anisotropy: i8,
+}
+
+impl Default for TextureFiltering {
+    fn default() -> Self {
+        Self {
+            mode: 0,
+            anisotropy: -1,
+        }
+    }
+}
+
+impl TextureFiltering {
+    /// The pairs Dolphin's Graphics window offers. Other pairs only come from editing GFX.ini.
+    fn is_representable(self) -> bool {
+        match (self.mode, self.anisotropy) {
+            (0, -1..=4) | (1, 0) | (2, 0..=4) => true,
+            _ => false,
+        }
+    }
+}
+
 /// Settings a running game can change, also carried by the control file and status reports. A
 /// control file only names what changed, and a value the client cannot represent is left out.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DolphinGraphicsSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -38,11 +93,19 @@ pub(crate) struct DolphinGraphicsSettings {
     aspect_ratio: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shader_compilation_mode: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anti_aliasing: Option<AntiAliasing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    texture_filtering: Option<TextureFiltering>,
+    /// The shader's file name without .glsl, or empty for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    post_processing_shader: Option<String>,
 }
 
 impl DolphinGraphicsSettings {
-    /// Drops the values the client has no selection for.
-    fn representable(self) -> Self {
+    /// Drops the values the client has no selection for. `post_processing_shaders` is what the
+    /// client offers, from `post_processing::available_shaders`.
+    fn representable(self, post_processing_shaders: &[String]) -> Self {
         Self {
             internal_resolution: self
                 .internal_resolution
@@ -51,6 +114,13 @@ impl DolphinGraphicsSettings {
             shader_compilation_mode: self
                 .shader_compilation_mode
                 .filter(|value| *value <= MAX_SHADER_COMPILATION_MODE),
+            anti_aliasing: self.anti_aliasing.filter(|value| value.is_representable()),
+            texture_filtering: self
+                .texture_filtering
+                .filter(|value| value.is_representable()),
+            post_processing_shader: self
+                .post_processing_shader
+                .filter(|shader| shader.is_empty() || post_processing_shaders.contains(shader)),
         }
     }
 }
@@ -80,15 +150,70 @@ mod tests {
             internal_resolution: Some(3),
             aspect_ratio: Some(MAX_ASPECT_RATIO + 1),
             shader_compilation_mode: Some(MAX_SHADER_COMPILATION_MODE + 1),
+            ..Default::default()
         };
 
         // System under test
-        let representable = settings.representable();
+        let representable = settings.representable(&[]);
 
         // Validation
         assert_eq!(representable.internal_resolution, Some(3));
         assert_eq!(representable.aspect_ratio, None);
         assert_eq!(representable.shader_compilation_mode, None);
+    }
+
+    #[test]
+    fn representable_keeps_only_the_enhancements_the_client_offers() {
+        // Setup
+        let shaders = vec!["FXAA".to_string()];
+        let offered = DolphinGraphicsSettings {
+            anti_aliasing: Some(AntiAliasing {
+                samples: 4,
+                supersampling: true,
+            }),
+            texture_filtering: Some(TextureFiltering {
+                mode: 2,
+                anisotropy: 4,
+            }),
+            post_processing_shader: Some("FXAA".into()),
+            ..Default::default()
+        };
+        let not_offered = DolphinGraphicsSettings {
+            anti_aliasing: Some(AntiAliasing {
+                samples: 16,
+                supersampling: false,
+            }),
+            // Dolphin's window has no nearest filtering with more than 1x anisotropic.
+            texture_filtering: Some(TextureFiltering {
+                mode: 1,
+                anisotropy: 2,
+            }),
+            post_processing_shader: Some("crt_lottes_fast".into()),
+            ..Default::default()
+        };
+
+        // System under test
+        let kept = offered.clone().representable(&shaders);
+        let dropped = not_offered.representable(&shaders);
+
+        // Validation
+        assert_eq!(kept, offered);
+        assert_eq!(dropped, DolphinGraphicsSettings::default());
+    }
+
+    #[test]
+    fn no_post_processing_shader_is_always_representable() {
+        // Setup
+        let settings = DolphinGraphicsSettings {
+            post_processing_shader: Some(String::new()),
+            ..Default::default()
+        };
+
+        // System under test
+        let representable = settings.representable(&[]);
+
+        // Validation
+        assert_eq!(representable.post_processing_shader, Some(String::new()));
     }
 
     #[test]

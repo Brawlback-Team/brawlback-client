@@ -9,7 +9,8 @@ use std::{
 use super::{
     default_shader_compilation_mode,
     ini::{dolphin_config_path, ini_bool_value, ini_value, parse_ini_bool, set_ini_value},
-    DolphinGraphicsSettings, MAX_ASPECT_RATIO, MAX_SHADER_COMPILATION_MODE,
+    AntiAliasing, DolphinGraphicsSettings, TextureFiltering, MAX_ASPECT_RATIO,
+    MAX_SHADER_COMPILATION_MODE,
 };
 use crate::{default_aspect_ratio, default_internal_resolution, MAX_INTERNAL_RESOLUTION};
 
@@ -90,18 +91,178 @@ pub(super) fn set_gfx_wait_for_shaders(contents: &str, value: bool) -> String {
     )
 }
 
-pub(super) fn read_gfx_graphics_settings(path: &Path) -> Option<DolphinGraphicsSettings> {
+/// Missing keys are Dolphin's defaults. Returns None for a value that does not parse.
+fn parse_gfx_anti_aliasing(contents: &str) -> Option<AntiAliasing> {
+    let samples = match ini_value(contents, "Settings", "MSAA") {
+        Some(value) => value.parse::<u32>().ok()?,
+        None => AntiAliasing::default().samples,
+    };
+    let supersampling = match ini_value(contents, "Settings", "SSAA") {
+        Some(value) => parse_ini_bool(value)?,
+        None => AntiAliasing::default().supersampling,
+    };
+    Some(AntiAliasing {
+        samples,
+        supersampling,
+    })
+}
+
+pub(super) fn set_gfx_anti_aliasing(contents: &str, value: AntiAliasing) -> String {
+    let contents = set_ini_value(contents, "Settings", "MSAA", &value.samples.to_string());
+    set_ini_value(
+        &contents,
+        "Settings",
+        "SSAA",
+        ini_bool_value(value.supersampling),
+    )
+}
+
+/// Missing keys are Dolphin's defaults. Returns None for a value that does not parse.
+fn parse_gfx_texture_filtering(contents: &str) -> Option<TextureFiltering> {
+    let mode = match ini_value(contents, "Enhancements", "ForceTextureFiltering") {
+        Some(value) => value.parse::<u8>().ok()?,
+        None => TextureFiltering::default().mode,
+    };
+    let anisotropy = match ini_value(contents, "Enhancements", "MaxAnisotropy") {
+        Some(value) => value.parse::<i8>().ok()?,
+        None => TextureFiltering::default().anisotropy,
+    };
+    Some(TextureFiltering { mode, anisotropy })
+}
+
+pub(super) fn set_gfx_texture_filtering(contents: &str, value: TextureFiltering) -> String {
+    let contents = set_ini_value(
+        contents,
+        "Enhancements",
+        "ForceTextureFiltering",
+        &value.mode.to_string(),
+    );
+    set_ini_value(
+        &contents,
+        "Enhancements",
+        "MaxAnisotropy",
+        &value.anisotropy.to_string(),
+    )
+}
+
+/// A missing key is no shader. Older Dolphin builds saved "(off)" for none.
+fn parse_gfx_post_processing_shader(contents: &str) -> String {
+    match ini_value(contents, "Enhancements", "PostProcessingShader") {
+        None | Some("(off)") => String::new(),
+        Some(value) => value.to_string(),
+    }
+}
+
+pub(super) fn set_gfx_post_processing_shader(contents: &str, shader: &str) -> String {
+    set_ini_value(contents, "Enhancements", "PostProcessingShader", shader)
+}
+
+/// Leaves out what the client cannot represent. `post_processing_shaders` is what the client
+/// offers, from `post_processing::available_shaders`.
+pub(super) fn read_gfx_graphics_settings(
+    path: &Path,
+    post_processing_shaders: &[String],
+) -> Option<DolphinGraphicsSettings> {
     let contents = fs::read_to_string(path).ok()?;
-    Some(DolphinGraphicsSettings {
+    let settings = DolphinGraphicsSettings {
         internal_resolution: parse_gfx_internal_resolution(&contents),
         aspect_ratio: parse_gfx_aspect_ratio(&contents),
         shader_compilation_mode: parse_gfx_shader_compilation_mode(&contents),
-    })
+        anti_aliasing: parse_gfx_anti_aliasing(&contents),
+        texture_filtering: parse_gfx_texture_filtering(&contents),
+        post_processing_shader: Some(parse_gfx_post_processing_shader(&contents)),
+    };
+    Some(settings.representable(post_processing_shaders))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gfx_anti_aliasing_reads_both_keys() {
+        // System under test and validation
+        assert_eq!(
+            parse_gfx_anti_aliasing("[Settings]\nMSAA = 4\nSSAA = True\n"),
+            Some(AntiAliasing {
+                samples: 4,
+                supersampling: true
+            })
+        );
+        assert_eq!(parse_gfx_anti_aliasing(""), Some(AntiAliasing::default()));
+        assert_eq!(parse_gfx_anti_aliasing("[Settings]\nMSAA = x\n"), None);
+        assert_eq!(parse_gfx_anti_aliasing("[Settings]\nSSAA = maybe\n"), None);
+    }
+
+    #[test]
+    fn gfx_anti_aliasing_edit_preserves_the_rest_of_the_file() {
+        // System under test and validation
+        assert_eq!(
+            set_gfx_anti_aliasing(
+                "[Settings]\r\nMSAA = 1\r\nAspectRatio = 5\r\n[Hacks]\r\nA = True\r\n",
+                AntiAliasing {
+                    samples: 8,
+                    supersampling: false
+                }
+            ),
+            "[Settings]\r\nSSAA = False\r\nMSAA = 8\r\nAspectRatio = 5\r\n[Hacks]\r\nA = True\r\n"
+        );
+    }
+
+    #[test]
+    fn gfx_texture_filtering_reads_both_keys() {
+        // System under test and validation
+        assert_eq!(
+            parse_gfx_texture_filtering(
+                "[Enhancements]\nForceTextureFiltering = 2\nMaxAnisotropy = 3\n"
+            ),
+            Some(TextureFiltering {
+                mode: 2,
+                anisotropy: 3
+            })
+        );
+        assert_eq!(
+            parse_gfx_texture_filtering("[Settings]\nMaxAnisotropy = 3\n"),
+            Some(TextureFiltering::default())
+        );
+        assert_eq!(
+            parse_gfx_texture_filtering("[Enhancements]\nMaxAnisotropy = x\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn gfx_texture_filtering_edit_writes_both_keys() {
+        // System under test and validation
+        assert_eq!(
+            set_gfx_texture_filtering(
+                "[Enhancements]\nMaxAnisotropy = 2\n",
+                TextureFiltering {
+                    mode: 0,
+                    anisotropy: -1
+                }
+            ),
+            "[Enhancements]\nForceTextureFiltering = 0\nMaxAnisotropy = -1\n"
+        );
+    }
+
+    #[test]
+    fn gfx_post_processing_shader_treats_off_as_none() {
+        // System under test and validation
+        assert_eq!(
+            parse_gfx_post_processing_shader("[Enhancements]\nPostProcessingShader = FXAA\n"),
+            "FXAA"
+        );
+        assert_eq!(
+            parse_gfx_post_processing_shader("[Enhancements]\nPostProcessingShader = (off)\n"),
+            ""
+        );
+        assert_eq!(
+            parse_gfx_post_processing_shader("[Enhancements]\nPostProcessingShader = \n"),
+            ""
+        );
+        assert_eq!(parse_gfx_post_processing_shader(""), "");
+    }
 
     #[test]
     fn gfx_wait_for_shaders_reads_only_the_settings_section() {

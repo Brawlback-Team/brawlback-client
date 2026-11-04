@@ -1267,6 +1267,12 @@ struct ClientSettings {
     #[serde(default)]
     wait_for_shaders_before_starting: bool,
     #[serde(default)]
+    anti_aliasing: dolphin_settings::AntiAliasing,
+    #[serde(default)]
+    texture_filtering: dolphin_settings::TextureFiltering,
+    #[serde(default)]
+    post_processing_shader: String,
+    #[serde(default)]
     controller_type: ControllerType,
     #[serde(default)]
     controller_tag_profile: ControllerTagProfile,
@@ -1421,6 +1427,9 @@ impl Default for ClientSettings {
             internal_resolution: default_internal_resolution(),
             shader_compilation_mode: dolphin_settings::default_shader_compilation_mode(),
             wait_for_shaders_before_starting: false,
+            anti_aliasing: dolphin_settings::AntiAliasing::default(),
+            texture_filtering: dolphin_settings::TextureFiltering::default(),
+            post_processing_shader: String::new(),
             controller_type: ControllerType::Gamecube,
             controller_tag_profile: ControllerTagProfile::default(),
             latency_mode: LatencyMode::Safe,
@@ -5212,6 +5221,10 @@ pub fn run() {
             dolphin_settings::commands::set_dolphin_internal_resolution,
             dolphin_settings::commands::set_dolphin_aspect_ratio,
             dolphin_settings::commands::set_dolphin_shader_compilation_mode,
+            dolphin_settings::commands::set_dolphin_anti_aliasing,
+            dolphin_settings::commands::set_dolphin_texture_filtering,
+            dolphin_settings::commands::set_dolphin_post_processing_shader,
+            dolphin_settings::commands::list_dolphin_post_processing_shaders,
             dolphin_settings::commands::read_dolphin_startup_settings,
             dolphin_settings::commands::set_dolphin_start_fullscreen,
             dolphin_settings::commands::set_dolphin_video_backend,

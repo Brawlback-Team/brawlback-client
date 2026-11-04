@@ -13,6 +13,18 @@ export type FrameBoundary = 0 | 1 | 2 | 3 | 4 | 5;
 export type AspectRatio = 0 | 1 | 2 | 3 | 4 | 5;
 export type VideoBackend = "D3D" | "D3D12" | "Vulkan" | "OGL";
 export type ShaderCompilationMode = 0 | 1 | 2 | 3;
+
+/** Dolphin's MSAA and SSAA settings. One sample is no anti-aliasing. */
+export interface AntiAliasing {
+  samples: number;
+  supersampling: boolean;
+}
+
+/** Dolphin's ForceTextureFiltering (default, nearest, linear) and MaxAnisotropy (-1 default, 0-4 for 1x-16x). */
+export interface TextureFiltering {
+  mode: number;
+  anisotropy: number;
+}
 export type ControllerType = "gamecube" | "wiimote";
 export type BrawlControllerAction = 0 | 1 | 2 | 3 | 4 | 5 | 10 | 11 | 12 | 14;
 
@@ -167,6 +179,10 @@ export interface ClientSettings {
   internalResolution: number;
   shaderCompilationMode: ShaderCompilationMode;
   waitForShadersBeforeStarting: boolean;
+  antiAliasing: AntiAliasing;
+  textureFiltering: TextureFiltering;
+  /** A shader's file name without .glsl, or empty for none. */
+  postProcessingShader: string;
   controllerType: ControllerType;
   controllerTagProfile: BrawlControllerTagProfile;
   latencyMode: LatencyMode;

@@ -264,6 +264,16 @@ export function DesignGallery() {
           onWaitForShadersChange={async (waitForShadersBeforeStarting) =>
             setSettings((current) => ({ ...current, waitForShadersBeforeStarting }))
           }
+          onAntiAliasingChange={async (antiAliasing) =>
+            setSettings((current) => ({ ...current, antiAliasing }))
+          }
+          onTextureFilteringChange={async (textureFiltering) =>
+            setSettings((current) => ({ ...current, textureFiltering }))
+          }
+          onPostProcessingShaderChange={async (postProcessingShader) =>
+            setSettings((current) => ({ ...current, postProcessingShader }))
+          }
+          loadPostProcessingShaders={async () => ["16bit", "FXAA", "grayscale", "sepia"]}
           onSelectOtherGamesFolder={async () => "C:\\Games"}
           files={setupFiles}
         />
