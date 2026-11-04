@@ -2835,7 +2835,7 @@ dialog.modal-backdrop::backdrop {
 }
 
 .settings-action:hover:not(:disabled),
-.settings-toggle:hover {
+.settings-toggle:hover:not(:has(input:disabled)) {
   border-color: var(--color-rule-2);
   color: var(--color-ink);
 }
@@ -2895,6 +2895,10 @@ dialog.modal-backdrop::backdrop {
 .settings-toggle {
   grid-template-columns: minmax(0, 1fr) auto;
   cursor: pointer;
+}
+
+.settings-toggle:has(input:disabled) {
+  cursor: not-allowed;
 }
 
 .settings-toggle input {
