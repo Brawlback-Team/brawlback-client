@@ -218,6 +218,8 @@ pub(super) fn read_gfx_graphics_settings(
             &contents,
             OnScreenDisplayToggle::ShowNetplayChat,
         ),
+        // In Dolphin.ini, which the caller reads.
+        volume: None,
     };
     Some(settings.representable(post_processing_shaders))
 }

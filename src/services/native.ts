@@ -118,6 +118,7 @@ export interface DolphinGraphicsSettings {
   showFrameTimes?: boolean;
   showNetplayPing?: boolean;
   showNetplayChat?: boolean;
+  volume?: number;
 }
 
 export function subscribeDolphinSettings(
@@ -181,6 +182,7 @@ export interface DolphinStartupSettings {
   videoBackend?: string;
   waitForShadersBeforeStarting?: boolean;
   loadCustomTextures?: boolean;
+  audioBackend?: string;
 }
 
 export function subscribeDolphinStartupSettings(
@@ -199,6 +201,15 @@ export function setDolphinStartFullscreen(startFullscreen: boolean): Promise<voi
 
 export function setDolphinVideoBackend(videoBackend: string): Promise<void> {
   return invoke("set_dolphin_video_backend", { videoBackend });
+}
+
+export function setDolphinAudioBackend(audioBackend: string): Promise<void> {
+  return invoke("set_dolphin_audio_backend", { audioBackend });
+}
+
+/** Also applies while Dolphin is open through Configure Dolphin. */
+export function setDolphinVolume(volume: number): Promise<void> {
+  return invoke("set_dolphin_volume", { volume });
 }
 
 export function setDolphinWaitForShaders(waitForShaders: boolean): Promise<void> {

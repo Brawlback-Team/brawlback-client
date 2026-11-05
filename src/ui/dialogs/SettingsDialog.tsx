@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { DolphinGame, GameConfigCatalog, SetupKind } from "../../app-model";
 import {
   ANTI_ALIASING_CHOICES,
+  AUDIO_BACKEND_CHOICES,
   antiAliasingChoice,
   dolphinSettingLockReason,
   internalResolutionLabel,
@@ -10,12 +11,12 @@ import {
   TEXTURE_FILTERING_CHOICES,
   textureFilteringChoice,
 } from "../../app-model";
-import type { AntiAliasing, AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, OnScreenDisplayToggle, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "../../types";
+import type { AntiAliasing, AspectRatio, AudioBackend, BrawlControllerAction, ClientSettings, ControllerType, OnScreenDisplayToggle, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "../../types";
 import { countries } from "../../countries";
 import { GameConfigSettings, type GameConfigCallbacks } from "../GameConfigSettings";
 import { Modal, ModalHeader, useClosingTransition } from "./ModalBase";
 import type { SetupCallbacks } from "./SetupWizard";
-import { AnimatedDots, Icon, SettingsToggle, ThemeToggle, UserAvatar, type IconName } from "../shared";
+import { AnimatedDots, Icon, SettingsToggle, ThemeToggle, UserAvatar, VolumeSlider, type IconName } from "../shared";
 
 export type SettingsSection = "profile" | "netplay" | "controllers" | "graphics" | "on-screen-display" | "game-files" | "configs" | "debug";
 type SettingsPane = "general" | "enhancements" | "advanced";
@@ -54,6 +55,10 @@ export interface SettingsDialogProps {
   onPostProcessingShaderChange: (shader: string) => Promise<void>;
   loadPostProcessingShaders: () => Promise<string[]>;
   onOnScreenDisplayChange: (toggle: OnScreenDisplayToggle, enabled: boolean) => Promise<void>;
+  onVolumeChange: (volume: number) => Promise<void>;
+  onAudioBackendChange: (audioBackend: AudioBackend) => Promise<void>;
+  /** Refused while Dolphin is open. */
+  onResetAllSettings: () => Promise<void>;
   onSelectOtherGamesFolder: () => Promise<string | null>;
   files: SetupCallbacks;
   gameConfigs: GameConfigSettingsProps;
@@ -103,6 +108,9 @@ export function SettingsDialog({
   onPostProcessingShaderChange,
   loadPostProcessingShaders,
   onOnScreenDisplayChange,
+  onVolumeChange,
+  onAudioBackendChange,
+  onResetAllSettings,
   onSelectOtherGamesFolder,
   files,
   gameConfigs,
@@ -119,6 +127,12 @@ export function SettingsDialog({
   const antiAliasingLock = dolphinSettingLockReason("antiAliasing", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const textureFilteringLock = dolphinSettingLockReason("textureFiltering", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
   const postProcessingLock = dolphinSettingLockReason("postProcessingShader", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const audioBackendLock = dolphinSettingLockReason("audioBackend", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  // Reset writes every Dolphin-synced setting, so it waits until Dolphin is closed.
+  const resetLock = dolphinConfigureOpen ? "Close Dolphin to reset settings"
+    : dolphinGameRunning ? "Can't reset settings during a game" : "";
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [pane, setPane] = useState<SettingsPane>("general");
   const [postProcessingShaders, setPostProcessingShaders] = useState<string[]>([]);
@@ -195,6 +209,29 @@ export function SettingsDialog({
     setActionError("");
     try { await onLoadCustomTexturesChange(loadCustomTextures); }
     catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeVolume(volume: number) {
+    setActionError("");
+    try { await onVolumeChange(volume); }
+    catch (reason) { setActionError(String(reason)); throw reason; }
+  }
+
+  async function changeAudioBackend(audioBackend: AudioBackend) {
+    setActionError("");
+    try { await onAudioBackendChange(audioBackend); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function resetAll() {
+    setActionError("");
+    setResetting(true);
+    try { await onResetAllSettings(); }
+    catch (reason) { setActionError(String(reason)); }
+    finally {
+      setResetting(false);
+      setConfirmingReset(false);
+    }
   }
 
   async function changeOnScreenDisplay(toggle: OnScreenDisplayToggle, enabled: boolean) {
@@ -350,6 +387,22 @@ export function SettingsDialog({
               {toggle("Save replays", "saveReplays")}
               {toggle("Disable Music (Brawl/P+)", "disableProjectPlusMusic")}
               {toggle("Enable Deep Logging", "enableDeepLogging")}
+              <label className="settings-select">
+                <span>
+                  <strong>Audio backend</strong>
+                  {audioBackendLock && <small>{audioBackendLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={settings.audioBackend} disabled={Boolean(audioBackendLock)} onChange={(event) => void changeAudioBackend(event.target.value as AudioBackend)}>
+                    {AUDIO_BACKEND_CHOICES.map(([backend, label]) => <option value={backend} key={backend}>{label}</option>)}
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+              <div className="settings-select settings-volume">
+                <span><strong>Volume</strong></span>
+                <VolumeSlider value={settings.volume} onCommit={changeVolume} />
+              </div>
             </>
           ) : section === "controllers" ? (
             <>
@@ -558,6 +611,22 @@ export function SettingsDialog({
               {toggle("Enable Netplay Replays", "enableNetplayReplays")}
               {toggle("Enable Random Inputs", "enableRandomInputs")}
               {toggle("Remote RAM Match", "remoteRamMatch")}
+              <div className="settings-select settings-reset">
+                <span>
+                  <strong>Reset all settings</strong>
+                  <small>{resetLock || (confirmingReset ? "Reset every setting to its default?" : "Keeps your game files and folders")}</small>
+                </span>
+                {confirmingReset && !resetLock ? (
+                  <span className="settings-reset-actions">
+                    <button type="button" className="text-button" disabled={resetting} onClick={() => setConfirmingReset(false)}>Cancel</button>
+                    <button type="button" className="danger" disabled={resetting} onClick={() => void resetAll()}>
+                      {resetting ? <>Resetting<AnimatedDots /></> : "Reset"}
+                    </button>
+                  </span>
+                ) : (
+                  <button type="button" className="danger" disabled={Boolean(resetLock)} onClick={() => setConfirmingReset(true)}>Reset</button>
+                )}
+              </div>
             </>
           )}
           {actionError && <p className="error">{actionError}</p>}

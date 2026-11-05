@@ -23,6 +23,19 @@ const MAX_ASPECT_RATIO: u8 = 5;
 /// skip drawing.
 const MAX_SHADER_COMPILATION_MODE: u8 = 3;
 
+/// Dolphin's volume slider runs from 0 to 100 percent.
+const MAX_VOLUME: u8 = 100;
+
+/// This Dolphin build defaults to 10 percent, unlike upstream Dolphin.
+pub(crate) fn default_volume() -> u8 {
+    10
+}
+
+/// Dolphin's default on Windows, where Cubeb is always available.
+pub(crate) fn default_audio_backend() -> String {
+    "Cubeb".into()
+}
+
 /// This Dolphin build defaults to skip drawing, unlike upstream Dolphin.
 pub(crate) fn default_shader_compilation_mode() -> u8 {
     3
@@ -139,6 +152,9 @@ pub(crate) struct DolphinGraphicsSettings {
     show_netplay_ping: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     show_netplay_chat: Option<bool>,
+    /// Saved in Dolphin.ini rather than GFX.ini. The only setting Configure Dolphin applies live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume: Option<u8>,
 }
 
 impl DolphinGraphicsSettings {
@@ -169,6 +185,7 @@ impl DolphinGraphicsSettings {
             post_processing_shader: self
                 .post_processing_shader
                 .filter(|shader| shader.is_empty() || post_processing_shaders.contains(shader)),
+            volume: self.volume.filter(|value| *value <= MAX_VOLUME),
             ..self
         }
     }
@@ -189,6 +206,8 @@ pub(crate) struct DolphinStartupSettings {
     /// Saved in GFX.ini rather than Dolphin.ini.
     #[serde(skip_serializing_if = "Option::is_none")]
     load_custom_textures: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_backend: Option<String>,
 }
 
 #[cfg(test)]

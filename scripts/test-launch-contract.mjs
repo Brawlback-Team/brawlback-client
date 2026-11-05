@@ -49,6 +49,22 @@ for (const setting of ["antiAliasing", "textureFiltering", "postProcessingShader
   assert.equal(appModel.dolphinSettingLockReason(setting, { configureOpen: false, gameRunning: true }), "");
   assert.equal(appModel.dolphinSettingLockReason(setting, { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
 }
+// Volume is the one setting Configure Dolphin also applies, and the audio backend only applies at startup.
+assert.equal(appModel.dolphinSettingLockReason("volume", { configureOpen: true, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("volume", { configureOpen: false, gameRunning: true }), "");
+assert.equal(appModel.dolphinSettingLockReason("audioBackend", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
+assert.equal(appModel.dolphinSettingLockReason("audioBackend", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+{
+  const customized = { ...appModel.defaultSettings, brawlIsoPath: "C:/Brawl.iso", extraGameFiles: ["C:/Other.iso"], setupComplete: true, dolphinGraphicsSynced: true, volume: 80, showFps: false, saveReplays: false };
+  const reset = appModel.resetSettings(customized);
+  assert.equal(reset.brawlIsoPath, "C:/Brawl.iso");
+  assert.deepEqual(reset.extraGameFiles, ["C:/Other.iso"]);
+  assert.equal(reset.setupComplete, true);
+  assert.equal(reset.dolphinGraphicsSynced, true);
+  assert.equal(reset.volume, appModel.defaultSettings.volume);
+  assert.equal(reset.showFps, appModel.defaultSettings.showFps);
+  assert.equal(reset.saveReplays, appModel.defaultSettings.saveReplays);
+}
 assert.equal(appModel.antiAliasingChoice({ samples: 1, supersampling: true }), 0);
 assert.equal(appModel.antiAliasingChoice({ samples: 4, supersampling: true }), 5);
 assert.equal(appModel.antiAliasingChoice({ samples: 16, supersampling: false }), -1);

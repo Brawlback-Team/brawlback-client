@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { defaultSettings, type ActiveView, type AuthMode, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
+import { defaultSettings, resetSettings, type ActiveView, type AuthMode, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
 import type { GameLobbySummary, IncomingChallenge, User } from "../types";
 import { AuthView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
@@ -197,6 +197,8 @@ export function DesignGallery() {
     onPlayerMenuOpen: () => undefined,
     onSignOut: () => choose("sign-in"),
     onOpenSettings: () => choose("settings"),
+    volume: settings.volume,
+    onVolumeChange: async (volume) => setSettings((current) => ({ ...current, volume })),
     onOpenProfile: () => choose("settings"),
     onDismissError: () => undefined,
     onSendChat: () => true,
@@ -277,6 +279,9 @@ export function DesignGallery() {
             setSettings((current) => ({ ...current, postProcessingShader }))
           }
           loadPostProcessingShaders={async () => ["16bit", "FXAA", "grayscale", "sepia"]}
+          onVolumeChange={async (volume) => setSettings((current) => ({ ...current, volume }))}
+          onAudioBackendChange={async (audioBackend) => setSettings((current) => ({ ...current, audioBackend }))}
+          onResetAllSettings={async () => setSettings((current) => resetSettings(current))}
           onOnScreenDisplayChange={async (toggle, enabled) =>
             setSettings((current) => ({ ...current, [toggle]: enabled }))
           }

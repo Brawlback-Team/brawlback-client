@@ -22,6 +22,9 @@ import {
   rollbackWindowProposal,
   SAFE_LATENCY_MODE,
   ON_SCREEN_DISPLAY_TOGGLES,
+  isAudioBackend,
+  isVolume,
+  resetSettings,
   type ActiveView,
   type AuthMode,
   type ChatLine,
@@ -86,6 +89,8 @@ import {
   setDolphinTextureFiltering,
   setDolphinPostProcessingShader,
   setDolphinOnScreenDisplay,
+  setDolphinAudioBackend,
+  setDolphinVolume,
   listDolphinPostProcessingShaders,
   setDolphinStartFullscreen,
   setDolphinVideoBackend,
@@ -130,20 +135,27 @@ function formatErrorMessage(message: string): string {
 // Managed launches used to ignore Dolphin's config, so the first sync keeps the settings players have
 // been playing with. Dolphin's config wins after that. A client without Dolphin beside it has nothing
 // to sync.
+/** Writes every Dolphin-synced setting to Dolphin's config. Refused while any Dolphin is open. */
+async function writeDolphinSettings(settings: ClientSettings) {
+  await setDolphinInternalResolution(settings.internalResolution);
+  await setDolphinAspectRatio(settings.aspectRatio);
+  await setDolphinShaderCompilationMode(settings.shaderCompilationMode);
+  await setDolphinAntiAliasing(settings.antiAliasing);
+  await setDolphinTextureFiltering(settings.textureFiltering);
+  await setDolphinPostProcessingShader(settings.postProcessingShader);
+  for (const [toggle] of ON_SCREEN_DISPLAY_TOGGLES) await setDolphinOnScreenDisplay(toggle, settings[toggle]);
+  await setDolphinVolume(settings.volume);
+  await setDolphinStartFullscreen(settings.startFullscreen);
+  await setDolphinVideoBackend(settings.videoBackend);
+  await setDolphinWaitForShaders(settings.waitForShadersBeforeStarting);
+  await setDolphinLoadCustomTextures(settings.loadCustomTextures);
+  await setDolphinAudioBackend(settings.audioBackend);
+}
+
 async function syncDolphinGraphics(settings: ClientSettings) {
   try {
     if (!settings.dolphinGraphicsSynced) {
-      await setDolphinInternalResolution(settings.internalResolution);
-      await setDolphinAspectRatio(settings.aspectRatio);
-      await setDolphinShaderCompilationMode(settings.shaderCompilationMode);
-      await setDolphinAntiAliasing(settings.antiAliasing);
-      await setDolphinTextureFiltering(settings.textureFiltering);
-      await setDolphinPostProcessingShader(settings.postProcessingShader);
-      for (const [toggle] of ON_SCREEN_DISPLAY_TOGGLES) await setDolphinOnScreenDisplay(toggle, settings[toggle]);
-      await setDolphinStartFullscreen(settings.startFullscreen);
-      await setDolphinVideoBackend(settings.videoBackend);
-      await setDolphinWaitForShaders(settings.waitForShadersBeforeStarting);
-      await setDolphinLoadCustomTextures(settings.loadCustomTextures);
+      await writeDolphinSettings(settings);
       settings.dolphinGraphicsSynced = true;
       return;
     }
@@ -158,11 +170,13 @@ async function syncDolphinGraphics(settings: ClientSettings) {
       const shown = graphics?.[toggle];
       if (typeof shown === "boolean") settings[toggle] = shown;
     }
+    if (isVolume(graphics?.volume)) settings.volume = graphics.volume;
     const startup = await readDolphinStartupSettings();
     if (typeof startup?.startFullscreen === "boolean") settings.startFullscreen = startup.startFullscreen;
     if (typeof startup?.waitForShadersBeforeStarting === "boolean") settings.waitForShadersBeforeStarting = startup.waitForShadersBeforeStarting;
     if (typeof startup?.loadCustomTextures === "boolean") settings.loadCustomTextures = startup.loadCustomTextures;
     if (isVideoBackend(startup?.videoBackend)) settings.videoBackend = startup.videoBackend;
+    if (isAudioBackend(startup?.audioBackend)) settings.audioBackend = startup.audioBackend;
   } catch (reason) {
     console.warn("Could not sync Dolphin graphics settings", reason);
   }
@@ -265,15 +279,17 @@ function App() {
         const shown = graphics[toggle];
         if (typeof shown === "boolean") updatedSettings[toggle] = shown;
       }
+      if (isVolume(graphics.volume)) updatedSettings.volume = graphics.volume;
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
-    void subscribeDolphinStartupSettings(({ startFullscreen, videoBackend, waitForShadersBeforeStarting, loadCustomTextures }) => {
+    void subscribeDolphinStartupSettings(({ startFullscreen, videoBackend, waitForShadersBeforeStarting, loadCustomTextures, audioBackend }) => {
       const updatedSettings = { ...settingsRef.current };
       if (typeof startFullscreen === "boolean") updatedSettings.startFullscreen = startFullscreen;
       if (isVideoBackend(videoBackend)) updatedSettings.videoBackend = videoBackend;
       if (typeof waitForShadersBeforeStarting === "boolean") updatedSettings.waitForShadersBeforeStarting = waitForShadersBeforeStarting;
       if (typeof loadCustomTextures === "boolean") updatedSettings.loadCustomTextures = loadCustomTextures;
+      if (isAudioBackend(audioBackend)) updatedSettings.audioBackend = audioBackend;
       settingsRef.current = updatedSettings;
       setSettings(updatedSettings);
     }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
@@ -420,6 +436,10 @@ function App() {
           showFrameTimes: state.settings?.showFrameTimes ?? defaultSettings.showFrameTimes,
           showNetplayPing: state.settings?.showNetplayPing ?? defaultSettings.showNetplayPing,
           showNetplayChat: state.settings?.showNetplayChat ?? defaultSettings.showNetplayChat,
+          audioBackend: isAudioBackend(state.settings?.audioBackend)
+            ? state.settings.audioBackend
+            : defaultSettings.audioBackend,
+          volume: isVolume(state.settings?.volume) ? state.settings.volume : defaultSettings.volume,
           controllerType: state.settings?.controllerType === "wiimote" ? "wiimote" : "gamecube",
           controllerTagProfile: normalizeControllerTagProfile(state.settings?.controllerTagProfile),
           latencyMode: SAFE_LATENCY_MODE,
@@ -1157,6 +1177,19 @@ function App() {
     }
   }
 
+  /** Refused while Dolphin is open, since it would overwrite the reset when it saves. */
+  async function resetAllSettings() {
+    if (dolphinConfigureOpen || dolphinGameRunning) throw new Error("Close Dolphin to reset settings");
+    const reset = resetSettings(settingsRef.current);
+    await writeDolphinSettings(reset);
+    settingsRef.current = reset;
+    setSettings(reset);
+  }
+
+  async function changeVolume(volume: number) {
+    await changeDolphinSetting("volume", volume, setDolphinVolume);
+  }
+
   async function openDolphinToConfigure() {
     if (queueState !== "idle" || gameLobby || match) throw new Error("Leave the queue, lobby, or match before opening Dolphin");
     await configureDolphin();
@@ -1341,6 +1374,11 @@ function App() {
             (shader) => changeDolphinSetting("postProcessingShader", shader, setDolphinPostProcessingShader)
           }
           loadPostProcessingShaders={listDolphinPostProcessingShaders}
+          onVolumeChange={changeVolume}
+          onAudioBackendChange = {
+            (audioBackend) => changeDolphinSetting("audioBackend", audioBackend, setDolphinAudioBackend)
+          }
+          onResetAllSettings={resetAllSettings}
           onOnScreenDisplayChange = {
             (toggle, enabled) => changeDolphinSetting(toggle, enabled, (shown) => setDolphinOnScreenDisplay(toggle, shown))
           }
@@ -1446,6 +1484,8 @@ function App() {
       }}
       onSignOut={() => void signOut()}
       onOpenSettings={() => { setSettingsSection("netplay"); setShowSettings(true); }}
+      volume={settings.volume}
+      onVolumeChange={(volume) => changeVolume(volume).catch((reason) => setError(String(reason)))}
       onOpenProfile={() => { setSettingsSection("profile"); setShowSettings(true); }}
       onDismissError={() => setError("")}
       onSendChat={submitChat}

@@ -12,6 +12,8 @@ export type LatencyMode = "safe" | "normal" | "aggressive";
 export type FrameBoundary = 0 | 1 | 2 | 3 | 4 | 5;
 export type AspectRatio = 0 | 1 | 2 | 3 | 4 | 5;
 export type VideoBackend = "D3D" | "D3D12" | "Vulkan" | "OGL";
+/** The audio backends a Windows build of Dolphin offers. */
+export type AudioBackend = "Cubeb" | "WASAPI (Exclusive Mode)" | "No Audio Output";
 export type ShaderCompilationMode = 0 | 1 | 2 | 3;
 
 /** Dolphin's MSAA and SSAA settings. One sample is no anti-aliasing. */
@@ -188,6 +190,9 @@ export interface ClientSettings {
   showFrameTimes: boolean;
   showNetplayPing: boolean;
   showNetplayChat: boolean;
+  audioBackend: AudioBackend;
+  /** Dolphin's volume, 0 to 100 percent. */
+  volume: number;
   controllerType: ControllerType;
   controllerTagProfile: BrawlControllerTagProfile;
   latencyMode: LatencyMode;

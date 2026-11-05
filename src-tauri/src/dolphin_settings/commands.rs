@@ -6,6 +6,7 @@ use std::{fs, path::Path, sync::atomic::Ordering, thread, time::Duration};
 
 use tauri::{Emitter, Manager, State};
 
+use super::{configure::DolphinConfigureControl, MAX_VOLUME};
 use super::{
     control::write_dolphin_control,
     gfx_ini::{
@@ -17,8 +18,9 @@ use super::{
     },
     ini::edit_config_file,
     main_ini::{
-        dolphin_main_ini_path, is_supported_video_backend, read_startup_settings,
-        set_start_fullscreen, set_video_backend,
+        dolphin_main_ini_path, is_supported_audio_backend, is_supported_video_backend,
+        parse_volume, read_startup_settings, set_audio_backend, set_start_fullscreen,
+        set_video_backend, set_volume,
     },
     post_processing::available_shaders,
     AntiAliasing, DolphinGraphicsSettings, DolphinStartupSettings, OnScreenDisplayToggle,
@@ -26,11 +28,31 @@ use super::{
 };
 use crate::{DolphinConfigureState, DolphinProcessState, MAX_INTERNAL_RESOLUTION};
 
+/// Most live settings are in GFX.ini, but the volume is in Dolphin.ini. Returns None only when
+/// neither file can be read.
+pub(super) fn read_all_live_settings(
+    gfx_path: &Path,
+    main_path: &Path,
+) -> Option<DolphinGraphicsSettings> {
+    let volume = fs::read_to_string(main_path)
+        .ok()
+        .map(|contents| parse_volume(&contents));
+    let mut settings = match read_gfx_graphics_settings(gfx_path, &available_shaders()) {
+        Some(settings) => settings,
+        None if volume.is_some() => DolphinGraphicsSettings::default(),
+        None => return None,
+    };
+    if let Some(volume) = volume {
+        settings.volume = volume;
+    }
+    Some(settings)
+}
+
 #[tauri::command]
 pub(crate) fn read_dolphin_graphics_settings() -> Result<Option<DolphinGraphicsSettings>, String> {
-    Ok(read_gfx_graphics_settings(
+    Ok(read_all_live_settings(
         &dolphin_gfx_ini_path()?,
-        &available_shaders(),
+        &dolphin_main_ini_path()?,
     ))
 }
 
@@ -185,6 +207,46 @@ pub(crate) fn set_dolphin_on_screen_display(
     })
 }
 
+/// Unlike the other live settings, Configure Dolphin applies this one too, through its own control
+/// file.
+#[tauri::command]
+pub(crate) fn set_dolphin_volume(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    configure_control: State<'_, DolphinConfigureControl>,
+    volume: u8,
+) -> Result<(), String> {
+    if volume > MAX_VOLUME {
+        return Err("The selected volume is invalid".into());
+    }
+    let settings = DolphinGraphicsSettings {
+        volume: Some(volume),
+        ..Default::default()
+    };
+    if configure_state.0.load(Ordering::Acquire) {
+        let control = configure_control
+            .0
+            .lock()
+            .map_err(|_| "Dolphin's control file is unavailable".to_string())?
+            .clone();
+        return match control {
+            Some(control) => write_dolphin_control(&control, settings),
+            None => Err("Close Dolphin to change this here".into()),
+        };
+    }
+    let active = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?
+        .clone();
+    if let Some(active) = active {
+        return write_dolphin_control(&active.control, settings);
+    }
+    edit_config_file(&dolphin_main_ini_path()?, |contents| {
+        set_volume(contents, volume)
+    })
+}
+
 /// Most startup settings are in Dolphin.ini, but a few are in GFX.ini. Returns None only when
 /// neither file can be read.
 pub(super) fn read_all_startup_settings(
@@ -292,6 +354,23 @@ pub(crate) fn set_dolphin_video_backend(
     )
 }
 
+#[tauri::command]
+pub(crate) fn set_dolphin_audio_backend(
+    process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
+    audio_backend: String,
+) -> Result<(), String> {
+    if !is_supported_audio_backend(&audio_backend) {
+        return Err("The selected audio backend is invalid".into());
+    }
+    edit_startup_setting(
+        &process_state,
+        &configure_state,
+        &dolphin_main_ini_path()?,
+        |contents| set_audio_backend(contents, &audio_backend),
+    )
+}
+
 /// Picks up saves from a Dolphin the client has no channel to. A managed session reports through
 /// its status file instead, so the baseline stays put until it exits and its final save is seen.
 pub(crate) fn watch_dolphin_settings(app: tauri::AppHandle) {
@@ -316,18 +395,17 @@ pub(crate) fn watch_dolphin_settings(app: tauri::AppHandle) {
             let gfx_changed = gfx_current != gfx_baseline;
             if gfx_changed {
                 gfx_baseline = gfx_current;
-                if let Some(settings) = read_gfx_graphics_settings(&gfx_path, &available_shaders())
-                {
-                    let _ = app.emit("dolphin-settings", settings);
-                }
             }
             let main_current = modified(&main_path);
             let main_changed = main_current != main_baseline;
             if main_changed {
                 main_baseline = main_current;
             }
-            // GFX.ini holds some startup settings too.
+            // Each file holds some of both kinds of setting.
             if gfx_changed || main_changed {
+                if let Some(settings) = read_all_live_settings(&gfx_path, &main_path) {
+                    let _ = app.emit("dolphin-settings", settings);
+                }
                 if let Some(settings) = read_all_startup_settings(&main_path, &gfx_path) {
                     let _ = app.emit("dolphin-startup-settings", settings);
                 }

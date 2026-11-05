@@ -1,4 +1,4 @@
-import type { AntiAliasing, AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, OnScreenDisplayToggle, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "./types";
+import type { AntiAliasing, AspectRatio, AudioBackend, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, OnScreenDisplayToggle, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -259,6 +259,9 @@ export const defaultSettings: ClientSettings = {
   showFrameTimes: false,
   showNetplayPing: true,
   showNetplayChat: true,
+  audioBackend: "Cubeb",
+  // This Dolphin build defaults to 10 percent, unlike upstream Dolphin.
+  volume: 10,
   controllerType: "gamecube",
   controllerTagProfile: defaultControllerTagProfile,
   latencyMode: SAFE_LATENCY_MODE,
@@ -323,14 +326,22 @@ const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
   showFrameTimes: true,
   showNetplayPing: true,
   showNetplayChat: true,
+  volume: true,
   // Dolphin only reads these when a game starts.
   startFullscreen: false,
   videoBackend: false,
   waitForShadersBeforeStarting: false,
   loadCustomTextures: false,
+  audioBackend: false,
   // Not synced with Dolphin's config, but sent to Dolphin when a game starts.
   controllerType: false,
   controllerTagProfile: false,
+};
+
+// The live settings Configure Dolphin also applies while it is open. Dolphin overwrites the others
+// when it saves.
+const CONFIGURE_DOLPHIN_LIVE_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
+  volume: true,
 };
 
 /** Why a Dolphin-synced setting cannot be changed right now, or "" when it can. */
@@ -338,7 +349,7 @@ export function dolphinSettingLockReason(
   setting: keyof ClientSettings,
   dolphin: { configureOpen: boolean; gameRunning: boolean },
 ): string {
-  if (dolphin.configureOpen) return "Close Dolphin to change this here";
+  if (dolphin.configureOpen && !CONFIGURE_DOLPHIN_LIVE_SETTINGS[setting]) return "Close Dolphin to change this here";
   if (dolphin.gameRunning && !LIVE_DOLPHIN_SETTINGS[setting]) return "Can't be changed during a game";
   return "";
 }
@@ -402,6 +413,38 @@ export function isTextureFiltering(value: unknown): value is TextureFiltering {
   const candidate = value as TextureFiltering | null | undefined;
   return typeof candidate?.mode === "number" && typeof candidate.anisotropy === "number"
     && textureFilteringChoice(candidate) >= 0;
+}
+
+export const AUDIO_BACKEND_CHOICES: ReadonlyArray<readonly [AudioBackend, string]> = [
+  ["Cubeb", "Cubeb"],
+  ["WASAPI (Exclusive Mode)", "WASAPI (Exclusive Mode)"],
+  ["No Audio Output", "No audio output"],
+];
+
+export function isAudioBackend(value: unknown): value is AudioBackend {
+  return AUDIO_BACKEND_CHOICES.some(([backend]) => backend === value);
+}
+
+export function isVolume(value: unknown): value is number {
+  return Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 100;
+}
+
+/**
+ * Every setting back to its default, except what the player set up: the game files and folders,
+ * the server, and whether setup and the first Dolphin sync have happened.
+ */
+export function resetSettings(settings: ClientSettings): ClientSettings {
+  return {
+    ...defaultSettings,
+    serverUrl: settings.serverUrl,
+    settingsDefaultsVersion: settings.settingsDefaultsVersion,
+    brawlIsoPath: settings.brawlIsoPath,
+    projectPlusSdPath: settings.projectPlusSdPath,
+    otherGamesPath: settings.otherGamesPath,
+    extraGameFiles: settings.extraGameFiles,
+    setupComplete: settings.setupComplete,
+    dolphinGraphicsSynced: settings.dolphinGraphicsSynced,
+  };
 }
 
 export function isVideoBackend(value: unknown): value is VideoBackend {

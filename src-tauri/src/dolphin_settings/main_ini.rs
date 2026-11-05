@@ -1,12 +1,14 @@
 //! Dolphin settings: Dolphin.ini.
-//! Dolphin.ini holds settings Dolphin only reads when a game starts, so they never go through the
-//! control file. A running Dolphin saves this file itself, so it is only edited while none is open.
+//! Dolphin.ini holds settings Dolphin only reads when a game starts, which never go through the
+//! control file, and the volume, which does. A running Dolphin saves this file itself, so it is only
+//! edited while none is open.
 
 use std::{fs, path::Path, path::PathBuf};
 
 use super::{
+    default_audio_backend, default_volume,
     ini::{dolphin_config_path, ini_bool_value, ini_value, parse_ini_bool, set_ini_value},
-    DolphinStartupSettings,
+    DolphinStartupSettings, MAX_VOLUME,
 };
 
 pub(super) fn dolphin_main_ini_path() -> Result<PathBuf, String> {
@@ -40,11 +42,47 @@ pub(super) fn set_video_backend(contents: &str, value: &str) -> String {
     set_ini_value(contents, "Core", "GFXBackend", value)
 }
 
+/// The backends a Windows build of Dolphin offers. OpenAL needs a DLL this build does not ship.
+pub(super) fn is_supported_audio_backend(value: &str) -> bool {
+    matches!(
+        value,
+        "Cubeb" | "WASAPI (Exclusive Mode)" | "No Audio Output"
+    )
+}
+
+/// A missing key is Dolphin's default. Returns None for a backend the client has no selection for.
+fn parse_audio_backend(contents: &str) -> Option<String> {
+    match ini_value(contents, "DSP", "Backend") {
+        None => Some(default_audio_backend()),
+        Some(value) => Some(value.to_string()).filter(|value| is_supported_audio_backend(value)),
+    }
+}
+
+pub(super) fn set_audio_backend(contents: &str, value: &str) -> String {
+    set_ini_value(contents, "DSP", "Backend", value)
+}
+
+/// A missing key is Dolphin's default. Returns None for a value outside Dolphin's slider.
+pub(super) fn parse_volume(contents: &str) -> Option<u8> {
+    match ini_value(contents, "DSP", "Volume") {
+        None => Some(default_volume()),
+        Some(value) => value
+            .parse::<u8>()
+            .ok()
+            .filter(|value| *value <= MAX_VOLUME),
+    }
+}
+
+pub(super) fn set_volume(contents: &str, value: u8) -> String {
+    set_ini_value(contents, "DSP", "Volume", &value.to_string())
+}
+
 /// Leaves out the startup settings saved in GFX.ini, which the caller fills in.
 fn parse_startup_settings(contents: &str) -> DolphinStartupSettings {
     DolphinStartupSettings {
         start_fullscreen: parse_start_fullscreen(contents),
         video_backend: parse_video_backend(contents),
+        audio_backend: parse_audio_backend(contents),
         ..Default::default()
     }
 }
@@ -56,6 +94,29 @@ pub(super) fn read_startup_settings(path: &Path) -> Option<DolphinStartupSetting
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_backend_reads_only_the_backends_the_client_offers() {
+        // System under test and validation
+        assert_eq!(
+            parse_audio_backend("[DSP]\nBackend = WASAPI (Exclusive Mode)\n").as_deref(),
+            Some("WASAPI (Exclusive Mode)")
+        );
+        assert_eq!(parse_audio_backend("").as_deref(), Some("Cubeb"));
+        assert_eq!(parse_audio_backend("[DSP]\nBackend = OpenAL\n"), None);
+    }
+
+    #[test]
+    fn volume_reads_dolphins_slider_range() {
+        // System under test and validation
+        assert_eq!(parse_volume("[DSP]\nVolume = 55\n"), Some(55));
+        assert_eq!(parse_volume(""), Some(10));
+        assert_eq!(parse_volume("[DSP]\nVolume = 101\n"), None);
+        assert_eq!(
+            set_volume("[DSP]\r\nVolume = 10\r\n", 40),
+            "[DSP]\r\nVolume = 40\r\n"
+        );
+    }
 
     #[test]
     fn start_fullscreen_reads_only_the_display_section() {

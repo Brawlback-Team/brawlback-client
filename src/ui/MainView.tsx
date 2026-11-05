@@ -12,7 +12,7 @@ import {
   type ReplayEntry,
 } from "../app-model";
 import type { GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, User } from "../types";
-import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
+import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon, VolumeSlider } from "./shared";
 
 
 const clientVersion = __APP_VERSION__;
@@ -56,6 +56,8 @@ export interface MainViewProps {
   onPlayerMenuOpen: (player: User, x: number, y: number) => void;
   onSignOut: () => void;
   onOpenSettings: () => void;
+  volume: number;
+  onVolumeChange: (volume: number) => Promise<void>;
   onOpenProfile: () => void;
   onDismissError: () => void;
   onSendChat: (body: string) => boolean;
@@ -156,9 +158,12 @@ function Sidebar(props: MainViewProps) {
           <strong><CountryFlag code={props.user.country_code} />{props.user.display_name}</strong>
           <small>You</small>
         </div>
-        <button className="profile-settings" onClick={props.onOpenSettings} aria-label="Settings" title="Settings">
-          <Icon name="settings" />
-        </button>
+        <div className="profile-player-actions">
+          <VolumeControl volume={props.volume} onVolumeChange={props.onVolumeChange} />
+          <button className="profile-settings" onClick={props.onOpenSettings} aria-label="Settings" title="Settings">
+            <Icon name="settings" />
+          </button>
+        </div>
       </div>
       <div className="profile-undercontainer">
         <div className="profile-actions">
@@ -170,6 +175,38 @@ function Sidebar(props: MainViewProps) {
       </div>
     </div>
   </aside>;
+}
+
+/** A speaker button that opens Dolphin's volume slider above it. */
+function VolumeControl({ volume, onVolumeChange }: { volume: number; onVolumeChange: (volume: number) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open]);
+  return <div className="profile-volume" ref={rootRef}>
+    <button ref={buttonRef} type="button" className="profile-settings" aria-label={`Volume ${volume}%`} title="Volume" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+      <Icon name={volume === 0 ? "volume-off" : "volume"} />
+    </button>
+    {open && <div className="profile-volume-popover" role="group" aria-label="Volume">
+      <VolumeSlider value={volume} onCommit={onVolumeChange} autoFocus />
+    </div>}
+  </div>;
 }
 
 function PlayView(props: MainViewProps) {

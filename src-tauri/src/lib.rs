@@ -1282,6 +1282,10 @@ struct ClientSettings {
     show_netplay_ping: bool,
     #[serde(default = "dolphin_settings::default_shown")]
     show_netplay_chat: bool,
+    #[serde(default = "dolphin_settings::default_audio_backend")]
+    audio_backend: String,
+    #[serde(default = "dolphin_settings::default_volume")]
+    volume: u8,
     #[serde(default)]
     controller_type: ControllerType,
     #[serde(default)]
@@ -1445,6 +1449,8 @@ impl Default for ClientSettings {
             show_frame_times: false,
             show_netplay_ping: true,
             show_netplay_chat: true,
+            audio_backend: dolphin_settings::default_audio_backend(),
+            volume: dolphin_settings::default_volume(),
             controller_type: ControllerType::Gamecube,
             controller_tag_profile: ControllerTagProfile::default(),
             latency_mode: LatencyMode::Safe,
@@ -5219,6 +5225,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(DolphinProcessState::default())
         .manage(DolphinConfigureState::default())
+        .manage(dolphin_settings::configure::DolphinConfigureControl::default())
         .manage(ClientUpdateState::default())
         .setup(|app| {
             dolphin_settings::commands::watch_dolphin_settings(app.handle().clone());
@@ -5241,6 +5248,8 @@ pub fn run() {
             dolphin_settings::commands::set_dolphin_post_processing_shader,
             dolphin_settings::commands::list_dolphin_post_processing_shaders,
             dolphin_settings::commands::set_dolphin_on_screen_display,
+            dolphin_settings::commands::set_dolphin_volume,
+            dolphin_settings::commands::set_dolphin_audio_backend,
             dolphin_settings::commands::read_dolphin_startup_settings,
             dolphin_settings::commands::set_dolphin_start_fullscreen,
             dolphin_settings::commands::set_dolphin_video_backend,
