@@ -205,6 +205,26 @@ export function launchReplay(replay: ReplayEntry, settings: ClientSettings, { cu
   });
 }
 
+/**
+ * Boots `game` alone in Dolphin: a Brawl mod's offline launcher (or its netplay launcher when it
+ * names none), or any other game's disc. It plays on the player's own save with no input delay.
+ */
+export function launchOffline(game: string, settings: ClientSettings, { customGame, baseDiscPath }: LaunchGameFiles): Promise<void> {
+  return invoke("launch_offline", {
+    game,
+    startFullscreen: settings.startFullscreen,
+    aspectRatio: settings.aspectRatio,
+    videoBackend: settings.videoBackend,
+    internalResolution: settings.internalResolution,
+    disableProjectPlusMusic: settings.disableProjectPlusMusic,
+    baseDiscPath: baseDiscPath ?? settings.brawlIsoPath,
+    projectPlusSdPath: settings.projectPlusSdPath,
+    customGamePath: customGame?.path ?? "",
+    customGameId: customGame?.gameId ?? "",
+    customGameRevision: customGame?.revision ?? 0,
+  });
+}
+
 export function configureDolphin(): Promise<void> {
   return invoke("configure_dolphin");
 }

@@ -11,7 +11,7 @@
   ],
   "properties": {
     "schema_version": { "const": 1 },
-    "mode": { "enum": ["netplay", "netplay_replay", "replay"] },
+    "mode": { "enum": ["netplay", "netplay_replay", "replay", "offline"] },
     "match_id": { "type": "string", "minLength": 1 },
     "player_id": { "type": "string", "minLength": 1 },
     "seat": { "type": "integer", "minimum": 1, "maximum": 4 },
@@ -100,6 +100,22 @@
           "replay_game_name", "controller_tag", "controller_profile", "replay_path",
           "disable_project_plus_music"
         ]
+      }
+    },
+    {
+      "if": { "properties": { "mode": { "const": "offline" } } },
+      "then": {
+        "required": [
+          "game_path", "base_disc_path", "sd_card_path", "gecko_codes_path",
+          "disable_project_plus_music", "input_delay_override"
+        ],
+        "properties": {
+          "game_path": { "minLength": 1 },
+          "input_delay_override": { "const": 0 },
+          "save_replays": { "const": false },
+          "gamecube_memory_card_path": { "const": "" },
+          "wii_nand_path": { "const": "" }
+        }
       }
     }
   ],

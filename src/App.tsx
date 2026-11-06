@@ -53,6 +53,7 @@ import {
   downloadClientUpdate,
   installClientUpdate,
   launchDolphinMatch,
+  launchOffline,
   launchReplay,
   listGameConfigs,
   listReplays,
@@ -1012,6 +1013,15 @@ function App() {
     }
   }
 
+  async function playOffline() {
+    setError("");
+    try {
+      await launchOffline(queueGame, settingsRef.current, launchFiles(queueGame));
+    } catch (reason) {
+      setError(`Could not start offline play: ${String(reason)}`);
+    }
+  }
+
   async function downloadUpdate() {
     if (!availableUpdate || updatePhase !== "prompt") return;
     setUpdateError("");
@@ -1237,6 +1247,7 @@ function App() {
       onReplayFilterChange={setReplayFilter}
       onRefreshReplays={() => void refreshReplays()}
       onPlayReplay={(replay) => void playReplay(replay)}
+      onPlayOffline={() => void playOffline()}
       onChallengeGameChange={setChallengeGame}
       onChallengePlayer={challengePlayer}
     />

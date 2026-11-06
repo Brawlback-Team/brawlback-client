@@ -8,6 +8,9 @@
   "launcher": {
     "bundled": "Project+ Netplay Launcher.dol"
   },
+  "offline_launcher": {
+    "bundled": "Project+ Offline Launcher.dol"
+  },
   "base_disc": ["RSBE01"],
   "frame_boundary": "vi_begin_field",
   "sd_card": {
