@@ -209,6 +209,7 @@ export function DesignGallery() {
     onLatencyOverrideChange: ({ enabled, delay, rollback }) => setSettings((current) => ({ ...current, latencyOverrideEnabled: enabled, latencyOverrideDelay: delay, latencyOverrideRollback: rollback })),
     onMaximumMatchPingChange: (maximumMatchPingMs) => setSettings((current) => ({ ...current, maximumMatchPingMs })),
     onToggleQueue: () => undefined,
+    onPlayOffline: () => undefined,
     onOpenSetup: () => choose("setup-iso"),
     onRetryLaunch: () => undefined,
     onLeaveMatch: () => undefined,
