@@ -2656,6 +2656,122 @@ fn validate_replay_launch_ticket(ticket: &ManagedReplayLaunchTicketV1) -> Result
     Ok(())
 }
 
+/// A game played alone, outside matchmaking. It boots on the player's own Dolphin save, so it never
+/// touches the deterministic saves matches and replays start from.
+#[derive(Serialize)]
+struct ManagedOfflineLaunchTicketV1 {
+    schema_version: u8,
+    mode: String,
+    match_id: String,
+    game: String,
+    game_path: String,
+    base_disc_path: String,
+    sd_card_path: String,
+    gecko_codes_path: String,
+    status_path: String,
+    aspect_ratio: u8,
+    video_backend: String,
+    internal_resolution: u8,
+    /// Offline play no input delay
+    input_delay_override: u32,
+    disable_project_plus_music: bool,
+    start_fullscreen: bool,
+    save_replays: bool,
+    /// Empty, so Dolphin keeps the player's own memory card and NAND.
+    gamecube_memory_card_path: String,
+    wii_nand_path: String,
+}
+
+struct OfflineTicketRequest {
+    launch_id: String,
+    game: String,
+    status_path: String,
+    start_fullscreen: bool,
+    aspect_ratio: u8,
+    video_backend: String,
+    internal_resolution: u8,
+    disable_project_plus_music: bool,
+}
+
+/// Brawl mods boot their offline launcher, or their netplay launcher when they name none, with the
+/// config's SD card and Gecko codes. Any other game boots its disc as Dolphin would.
+fn prepare_offline_launch_ticket(
+    request: OfflineTicketRequest,
+    launch: &LaunchGame,
+    paths: ConfigLaunchPaths,
+) -> Result<ManagedOfflineLaunchTicketV1, String> {
+    let brawl_mod = launch
+        .config
+        .as_ref()
+        .filter(|config| config.category == game_config::GameConfigType::BrawlMod);
+    let game_path = match brawl_mod.and_then(|config| config.offline_launcher_path.clone()) {
+        Some(Ok(path)) => path,
+        Some(Err(error)) => return Err(format!("This game can't be played offline: {error}")),
+        None => launch.game_path.clone(),
+    };
+    let paths = if brawl_mod.is_some() {
+        paths
+    } else {
+        ConfigLaunchPaths::default()
+    };
+    let ticket = ManagedOfflineLaunchTicketV1 {
+        schema_version: 1,
+        mode: "offline".into(),
+        match_id: request.launch_id,
+        game: request.game,
+        game_path: game_path.to_string_lossy().into_owned(),
+        base_disc_path: paths.base_disc_path,
+        sd_card_path: paths.sd_card_path,
+        gecko_codes_path: paths.gecko_codes_path,
+        status_path: request.status_path,
+        aspect_ratio: request.aspect_ratio,
+        video_backend: request.video_backend,
+        internal_resolution: request.internal_resolution,
+        input_delay_override: 0,
+        disable_project_plus_music: request.disable_project_plus_music,
+        start_fullscreen: request.start_fullscreen,
+        save_replays: false,
+        gamecube_memory_card_path: String::new(),
+        wii_nand_path: String::new(),
+    };
+    validate_offline_launch_ticket(&ticket)?;
+    Ok(ticket)
+}
+
+fn validate_offline_launch_ticket(ticket: &ManagedOfflineLaunchTicketV1) -> Result<(), String> {
+    if ticket.schema_version != 1 || ticket.mode != "offline" {
+        return Err("Only Managed Launch V1 offline tickets are supported".into());
+    }
+    if ticket.match_id.is_empty()
+        || ticket.game.is_empty()
+        || ticket.game_path.is_empty()
+        || ticket.status_path.is_empty()
+    {
+        return Err("The managed offline launch identity is incomplete".into());
+    }
+    if ticket.aspect_ratio > 5
+        || !(1..=12).contains(&ticket.internal_resolution)
+        || !matches!(
+            ticket.video_backend.as_str(),
+            "D3D" | "D3D12" | "Vulkan" | "OGL"
+        )
+    {
+        return Err(
+            "The managed offline launch settings are outside their supported ranges".into(),
+        );
+    }
+    if ticket.input_delay_override != 0 {
+        return Err("Offline play never adds input delay".into());
+    }
+    if ticket.save_replays
+        || !ticket.gamecube_memory_card_path.is_empty()
+        || !ticket.wii_nand_path.is_empty()
+    {
+        return Err("Offline play keeps the player's own saves".into());
+    }
+    Ok(())
+}
+
 fn game_data_nand_path(game_id: &str, revision: u16) -> Result<PathBuf, String> {
     let encoded_id = game_id
         .as_bytes()
@@ -3758,11 +3874,13 @@ mod game_launch_tests {
         fs::write(&melee, b"GALE01 disc").expect("write Melee");
         fs::write(&sd, b"sd").expect("write SD");
         let config = ResolvedGameConfig {
+            category: game_config::GameConfigType::BrawlMod,
             key: Some("project-plus".into()),
             name: None,
             game_id: "ID-Project+ Netplay Launcher".into(),
             revision: 0,
             launcher_path: None,
+            offline_launcher_path: None,
             base_disc: vec!["RSBE01".into(), "RSBP01".into()],
             frame_boundary: None,
             gecko_codes_path: None,
@@ -3822,11 +3940,13 @@ mod game_launch_tests {
     #[test]
     fn replay_tickets_preserve_resolved_game_config_files() {
         let config = ResolvedGameConfig {
+            category: game_config::GameConfigType::BrawlMod,
             key: Some("project-plus".into()),
             name: Some("Project+".into()),
             game_id: "ID-Project+ Netplay Launcher".into(),
             revision: 0,
             launcher_path: Some(PathBuf::from("Launcher/Project+ Netplay Launcher.dol")),
+            offline_launcher_path: None,
             base_disc: vec!["RSBE01".into()],
             frame_boundary: Some(1),
             gecko_codes_path: Some(PathBuf::from("GameConfigs/Project+/codes.ini")),
@@ -3904,6 +4024,102 @@ mod game_launch_tests {
         assert_eq!(npr.wii_nand_path, native.wii_nand_path);
         assert!(npr.controller_tag.is_empty());
         assert!(npr.controller_profile.is_empty());
+    }
+
+    #[test]
+    fn offline_tickets_boot_the_offline_launcher_or_fall_back_to_the_netplay_one() {
+        let config = |category, offline_launcher_path| ResolvedGameConfig {
+            category,
+            key: Some("brawl".into()),
+            name: None,
+            game_id: "ID-vBrawl Netplay Launcher".into(),
+            revision: 0,
+            launcher_path: Some(PathBuf::from("Launcher/vBrawl Netplay Launcher.dol")),
+            offline_launcher_path,
+            base_disc: vec!["RSBE01".into()],
+            frame_boundary: None,
+            gecko_codes_path: None,
+            sd_card: None,
+            gamecube_memory_card_path: None,
+            wii_nand_path: None,
+            wii_save_data_bin_path: None,
+            replay_folder: None,
+            known_good_hashes: Vec::new(),
+        };
+        let launch = |config| LaunchGame {
+            game_path: PathBuf::from("Launcher/vBrawl Netplay Launcher.dol"),
+            game_id: "ID-vBrawl Netplay Launcher".into(),
+            revision: 0,
+            config,
+        };
+        let paths = || ConfigLaunchPaths {
+            gecko_codes_path: "GameConfigs/vbrawl/codes.ini".into(),
+            sd_card_path: "GameConfigs/vbrawl/vBrawl_V4.raw".into(),
+            base_disc_path: "Games/Brawl.iso".into(),
+            ..ConfigLaunchPaths::default()
+        };
+        let request = || OfflineTicketRequest {
+            launch_id: "offline-test".into(),
+            game: "brawl".into(),
+            status_path: "tickets/offline-test.status.json".into(),
+            start_fullscreen: false,
+            aspect_ratio: 5,
+            video_backend: "Vulkan".into(),
+            internal_resolution: 1,
+            disable_project_plus_music: false,
+        };
+        let brawl_mod = game_config::GameConfigType::BrawlMod;
+
+        let offline = prepare_offline_launch_ticket(
+            request(),
+            &launch(Some(config(
+                brawl_mod,
+                Some(Ok(PathBuf::from("Launcher/vBrawl Offline Launcher.dol"))),
+            ))),
+            paths(),
+        )
+        .expect("offline launcher ticket");
+        assert_eq!(offline.mode, "offline");
+        assert_eq!(offline.game_path, "Launcher/vBrawl Offline Launcher.dol");
+        assert_eq!(offline.sd_card_path, "GameConfigs/vbrawl/vBrawl_V4.raw");
+        assert_eq!(offline.gecko_codes_path, "GameConfigs/vbrawl/codes.ini");
+        assert_eq!(offline.base_disc_path, "Games/Brawl.iso");
+        assert_eq!(offline.input_delay_override, 0);
+
+        let fallback = prepare_offline_launch_ticket(
+            request(),
+            &launch(Some(config(brawl_mod, None))),
+            paths(),
+        )
+        .expect("netplay launcher fallback");
+        assert_eq!(fallback.game_path, "Launcher/vBrawl Netplay Launcher.dol");
+        assert_eq!(fallback.sd_card_path, offline.sd_card_path);
+
+        let missing = prepare_offline_launch_ticket(
+            request(),
+            &launch(Some(config(brawl_mod, Some(Err("not found".into()))))),
+            paths(),
+        )
+        .err()
+        .expect("missing offline launcher");
+        assert!(missing.contains("not found"), "{missing}");
+
+        // Other games boot their disc as Dolphin would, without the config's SD card or codes.
+        let game = prepare_offline_launch_ticket(
+            request(),
+            &LaunchGame {
+                game_path: PathBuf::from("Games/Naruto.wbfs"),
+                game_id: "RNEPDA".into(),
+                revision: 0,
+                config: Some(config(game_config::GameConfigType::Game, None)),
+            },
+            paths(),
+        )
+        .expect("disc ticket");
+        assert_eq!(game.game_path, "Games/Naruto.wbfs");
+        assert!(game.sd_card_path.is_empty());
+        assert!(game.gecko_codes_path.is_empty());
+        assert!(game.base_disc_path.is_empty());
     }
 
     #[test]
@@ -4956,7 +5172,7 @@ fn launch_replay(
     controller_profile: String,
 ) -> Result<(), String> {
     // Keep ticket publication and process creation in one serialized lifecycle transition.
-    let mut active = process_state
+    let active = process_state
         .0
         .lock()
         .map_err(|_| "Dolphin process state is unavailable".to_string())?;
@@ -5041,6 +5257,111 @@ fn launch_replay(
     )?;
     publish_launch_ticket(&ticket_path, &ticket)?;
 
+    spawn_ticketed_dolphin(
+        app,
+        active,
+        &executable,
+        "replay",
+        launch_id,
+        ticket_path,
+        status_path,
+    )
+}
+
+#[tauri::command]
+fn launch_offline(
+    app: tauri::AppHandle,
+    process_state: State<'_, DolphinProcessState>,
+    game: String,
+    start_fullscreen: bool,
+    aspect_ratio: u8,
+    video_backend: String,
+    internal_resolution: u8,
+    disable_project_plus_music: bool,
+    base_disc_path: String,
+    project_plus_sd_path: String,
+    custom_game_path: String,
+    custom_game_id: String,
+    custom_game_revision: u16,
+) -> Result<(), String> {
+    // Keep ticket publication and process creation in one serialized lifecycle transition.
+    let active = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
+    if active.is_some() {
+        return Err("Dolphin is already running".into());
+    }
+    let executable = bundled_dolphin_path()?;
+    let launch = resolve_launch_game(
+        &load_game_configs()?,
+        &game,
+        &custom_game_path,
+        &custom_game_id,
+        custom_game_revision,
+    )?;
+    // Saves stay the player's own offline, so the save paths a match would use are dropped.
+    let paths = match &launch.config {
+        Some(config) if config.category == game_config::GameConfigType::BrawlMod => {
+            config_launch_paths(
+                config,
+                &project_plus_sd_path,
+                &base_disc_path,
+                &mut String::new(),
+                &mut String::new(),
+            )?
+        }
+        _ => ConfigLaunchPaths::default(),
+    };
+
+    let launch_id = format!("offline-{}", unique_launch_suffix()?);
+    let ticket_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| error.to_string())?
+        .join("tickets");
+    fs::create_dir_all(&ticket_dir).map_err(|error| error.to_string())?;
+    let ticket_path = ticket_dir.join(format!("{launch_id}.json"));
+    let status_path = ticket_dir.join(format!("{launch_id}.status.json"));
+    let _ = fs::remove_file(&status_path);
+    let ticket = prepare_offline_launch_ticket(
+        OfflineTicketRequest {
+            launch_id: launch_id.clone(),
+            game,
+            status_path: status_path.to_string_lossy().into_owned(),
+            start_fullscreen,
+            aspect_ratio,
+            video_backend,
+            internal_resolution,
+            disable_project_plus_music,
+        },
+        &launch,
+        paths,
+    )?;
+    publish_launch_ticket(&ticket_path, &ticket)?;
+
+    spawn_ticketed_dolphin(
+        app,
+        active,
+        &executable,
+        "offline",
+        launch_id,
+        ticket_path,
+        status_path,
+    )
+}
+
+/// Starts Dolphin on a published ticket and watches it until it exits. The caller hands over the
+/// process lock it published the ticket under, so publishing and spawning stay one transition.
+fn spawn_ticketed_dolphin(
+    app: tauri::AppHandle,
+    mut active: std::sync::MutexGuard<'_, Option<ActiveDolphinProcess>>,
+    executable: &Path,
+    kind: &str,
+    launch_id: String,
+    ticket_path: PathBuf,
+    status_path: PathBuf,
+) -> Result<(), String> {
     let lifecycle_log = executable
         .parent()
         .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
@@ -5049,9 +5370,9 @@ fn launch_replay(
         .join("brawlback-process-lifecycle.log");
     append_dolphin_lifecycle_log(
         &lifecycle_log,
-        &format!("replay launch requested id={launch_id}"),
+        &format!("{kind} launch requested id={launch_id}"),
     );
-    let mut command = Command::new(&executable);
+    let mut command = Command::new(executable);
     command.arg("--batch");
     let mut child = command
         .arg("--brawlback-ticket")
@@ -5060,7 +5381,7 @@ fn launch_replay(
         .map_err(|error| format!("Could not launch Dolphin: {error}"))?;
     append_dolphin_lifecycle_log(
         &lifecycle_log,
-        &format!("replay process spawned id={launch_id} pid={}", child.id()),
+        &format!("{kind} process spawned id={launch_id} pid={}", child.id()),
     );
     let stop_request = Arc::new(AtomicU8::new(STOP_NONE));
     *active = Some(ActiveDolphinProcess {
@@ -5070,6 +5391,7 @@ fn launch_replay(
     });
     drop(active);
 
+    let kind = kind.to_string();
     thread::spawn(move || {
         let exit = loop {
             if stop_request.load(Ordering::Acquire) != STOP_NONE {
@@ -5086,7 +5408,7 @@ fn launch_replay(
                 Err(error) => {
                     append_dolphin_lifecycle_log(
                         &lifecycle_log,
-                        &format!("replay process monitor failed error={error}"),
+                        &format!("{kind} process monitor failed error={error}"),
                     );
                     break None;
                 }
@@ -5094,7 +5416,7 @@ fn launch_replay(
         };
         append_dolphin_lifecycle_log(
             &lifecycle_log,
-            &format!("replay process exited id={launch_id} status={exit:?}"),
+            &format!("{kind} process exited id={launch_id} status={exit:?}"),
         );
         let _ = fs::remove_file(ticket_path);
         let _ = fs::remove_file(status_path);
@@ -5121,6 +5443,7 @@ fn launch_replay(
     });
     Ok(())
 }
+
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -5152,6 +5475,7 @@ pub fn run() {
             stop_dolphin,
             list_replays,
             launch_replay,
+            launch_offline,
             open_external_url,
             authenticate_with_workos,
             download_client_update,
