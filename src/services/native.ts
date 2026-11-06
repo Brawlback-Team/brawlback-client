@@ -214,7 +214,11 @@ export function refreshDolphinGameList(otherGamesPath: string, brawlIsoPath: str
 }
 
 export async function selectOtherGamesFolder(): Promise<string | null> {
-  const selected = await open({ multiple: false, directory: true });
+  const selected = await open({
+    multiple: false,
+    directory: true,
+    title: "Select your Other Games folder",
+  });
   return typeof selected === "string" ? selected : null;
 }
 
@@ -223,10 +227,14 @@ export function validateSetupFile(kind: SetupKind, path: string): Promise<string
 }
 
 export async function selectSetupFile(kind: SetupKind): Promise<string | null> {
+  const bIsBrawl = kind === "brawl";
   const selected = await open({
     multiple: false,
     directory: false,
-    filters: kind === "brawl"
+    title: bIsBrawl
+      ? "Select your Brawl ISO"
+      : "Select your Project+ SD card image",
+    filters: bIsBrawl
       ? [{ name: "Super Smash Bros. Brawl ISO", extensions: ["iso"] }]
       : [{ name: "Project+ SD card image", extensions: ["raw", "img"] }],
   });
@@ -322,10 +330,20 @@ const gameConfigFileFilters: Record<Exclude<GameConfigFileKind, "wii_nand">, { n
   wii_data_bin: { name: "Wii save (data.bin)", extensions: ["bin"] },
 };
 
+const gameConfigFileTitles: Record<GameConfigFileKind, string> = {
+  launcher: "Select the game's launcher (.dol or .elf)",
+  disc: "Select the game disc",
+  sd_card: "Select the SD card image",
+  gamecube_memory_card: "Select the GameCube memory card",
+  wii_data_bin: "Select the Wii save (data.bin)",
+  wii_nand: "Select the Wii NAND folder",
+};
+
 export async function selectGameConfigFile(kind: GameConfigFileKind): Promise<string | null> {
+  const title = gameConfigFileTitles[kind];
   const selected = await open(kind === "wii_nand"
-    ? { multiple: false, directory: true }
-    : { multiple: false, directory: false, filters: [gameConfigFileFilters[kind]] });
+    ? { multiple: false, directory: true, title }
+    : { multiple: false, directory: false, title, filters: [gameConfigFileFilters[kind]] });
   return typeof selected === "string" ? selected : null;
 }
 
