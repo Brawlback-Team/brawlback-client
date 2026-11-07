@@ -27,6 +27,7 @@ export type IconName =
   | "chevron-down"
   | "chevron-right"
   | "close"
+  | "copy"
   | "debug"
   | "display"
   | "files"
@@ -46,6 +47,7 @@ export function Icon({ name, className }: { name: IconName; className?: string }
     "chevron-down": <path d="m6 9 6 6 6-6"/>,
     "chevron-right": <path d="m9 6 6 6-6 6"/>,
     close: <path d="M6 6l12 12M18 6 6 18"/>,
+    copy: <><rect x="9" y="9" width="11" height="11" rx="1"/><path d="M15 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h4"/></>,
     debug: <><path d="M9 9h6v8a3 3 0 0 1-6 0V9Z"/><path d="M10 9V7a2 2 0 0 1 4 0v2M6 13h3M15 13h3M7 8l2 2M17 8l-2 2M7 18l2-2M17 18l-2-2"/></>,
     display: <><rect x="3" y="4" width="18" height="13" rx="1"/><path d="M8 21h8M12 17v4"/></>,
     files: <><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v5h5"/><path d="M4 7v14h10"/></>,

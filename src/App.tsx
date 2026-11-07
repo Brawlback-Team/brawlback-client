@@ -136,6 +136,8 @@ function App() {
   const [gameLobbies, setGameLobbies] = useState<GameLobbySummary[]>([]);
   const [gameLobbyFilter, setGameLobbyFilter] = useState("");
   const [gameLobby, setGameLobby] = useState<GameLobbyState | null>(null);
+  const pendingLobbyPasswordRef = useRef("");
+  const [createdLobbyPassword, setCreatedLobbyPassword] = useState<{ lobbyId: string; password: string } | null>(null);
   const [showCreateLobby, setShowCreateLobby] = useState(false);
   const [passwordLobby, setPasswordLobby] = useState<GameLobbySummary | null>(null);
   const [match, setMatch] = useState<MatchFound | null>(null);
@@ -630,6 +632,10 @@ function App() {
     }
     if (event.type === "game_lobby_snapshot") {
       setGameLobby({ lobby: event.lobby, host_id: event.host_id, members: event.members });
+      if (pendingLobbyPasswordRef.current) {
+        setCreatedLobbyPassword({ lobbyId: event.lobby.id, password: pendingLobbyPasswordRef.current });
+        pendingLobbyPasswordRef.current = "";
+      }
       setPasswordLobby(null);
       setShowCreateLobby(false);
       setQueueState("idle");
@@ -906,6 +912,7 @@ function App() {
     settingsRef.current = updatedSettings;
     setSettings(updatedSettings);
     try {
+      pendingLobbyPasswordRef.current = submission.password;
       send({
         action: "game_lobby_create",
         name: submission.name,
@@ -1184,6 +1191,7 @@ function App() {
       gameLobbies={filteredGameLobbies}
       gameLobbyFilter={gameLobbyFilter}
       gameLobby={gameLobby}
+      gameLobbyPassword={gameLobby && createdLobbyPassword?.lobbyId === gameLobby.lobby.id ? createdLobbyPassword.password : undefined}
       incomingChallenge={incomingChallenge}
       outgoingChallenge={outgoingChallenge}
       playerMenu={playerMenu}

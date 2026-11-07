@@ -40,6 +40,7 @@ export interface MainViewProps {
   gameLobbies: GameLobbySummary[];
   gameLobbyFilter: string;
   gameLobby: GameLobbyState | null;
+  gameLobbyPassword?: string;
   incomingChallenge: IncomingChallenge | null;
   outgoingChallenge: OutgoingChallenge | null;
   playerMenu: PlayerMenu | null;
@@ -239,7 +240,35 @@ function MatchPanel(props: MainViewProps) {
       </>}
     </section>
     <section className="game-lobbies-section">
-      <div className="game-lobbies-heading">{props.gameLobby ? <div className="game-lobbies-title"><strong>Custom Lobby</strong><small title={props.gameLobby.lobby.name}>{props.gameLobby.lobby.name}</small></div> : <strong>Open lobbies</strong>}{!props.gameLobby && <button type="button" disabled={queueActive || unavailableDuringGame} title={queueActive ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"} onClick={props.onOpenCreateLobby}><Icon name="plus" />Create</button>}</div>
+      <div className="game-lobbies-heading">
+        {props.gameLobby ? (
+          <div className="game-lobbies-title">
+            <strong>
+              {props.gameLobby.lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}
+              Custom Lobby
+            </strong>
+            <div className="game-lobbies-subtitle">
+              <small title={props.gameLobby.lobby.name}>{props.gameLobby.lobby.name}</small>
+              {props.gameLobby.lobby.password_protected && props.user.id === props.gameLobby.host_id && props.gameLobbyPassword && (
+                <CopyPasswordButton password={props.gameLobbyPassword} />
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <strong>Open lobbies</strong>
+            <button
+              type="button"
+              disabled={queueActive || unavailableDuringGame}
+              title={queueActive ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"}
+              onClick={props.onOpenCreateLobby}
+            >
+              <Icon name="plus" />
+              Create
+            </button>
+          </>
+        )}
+      </div>
       {props.gameLobby ? <JoinedLobby lobby={props.gameLobby} gameOptions={props.gameOptions} user={props.user} onKick={props.onKickLobbyMember} onStart={props.onStartLobby} onLeave={props.onLeaveLobby} /> : <LobbyDirectory lobbies={props.gameLobbies} gameOptions={props.gameOptions} filter={props.gameLobbyFilter} isGameAvailable={props.isGameAvailable} onFilterChange={props.onGameLobbyFilterChange} onJoin={props.onJoinLobby} />}
     </section>
   </aside>;
@@ -250,6 +279,31 @@ function LobbyDirectory({ lobbies, gameOptions, filter, isGameAvailable, onFilte
     {lobbies.length === 0 && <p className="game-lobby-empty">No open lobbies</p>}
     {lobbies.map((lobby) => <div className="game-lobby-row" key={lobby.id}><div><strong>{lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}{lobby.name}</strong><small>{lobby.game_name || gameName(lobby.game, gameOptions)} · {lobby.players}/{lobby.max_players}</small></div><button disabled={lobby.players >= lobby.max_players || !isGameAvailable(lobby.game)} onClick={() => onJoin(lobby)}>Join</button></div>)}
   </div></>;
+}
+
+function CopyPasswordButton({ password }: { password: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(password);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <button type="button" className="game-lobby-copy-password" title="Copy lobby password" onClick={copy}>
+      <Icon name={copied ? "check" : "copy"} />
+      {copied ? "Copied" : "Copy password"}
+    </button>
+  );
 }
 
 function JoinedLobby({ lobby, gameOptions, user, onKick, onStart, onLeave }: { lobby: GameLobbyState; gameOptions: ReadonlyArray<GameOption>; user: User; onKick: (playerId: string) => void; onStart: () => void; onLeave: () => void }) {

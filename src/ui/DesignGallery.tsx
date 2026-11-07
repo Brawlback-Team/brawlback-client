@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { defaultSettings, type ActiveView, type AuthMode, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
-import type { GameLobbySummary, IncomingChallenge, User } from "../types";
+import type { GameLobbyState, GameLobbySummary, IncomingChallenge, User } from "../types";
 import { AuthView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
 import { CreateLobbyDialog, PasswordLobbyDialog } from "./dialogs/LobbyDialogs";
@@ -9,7 +9,7 @@ import { UpdateDialog } from "./dialogs/Overlays";
 import { SettingsDialog, type GameConfigSettingsProps } from "./dialogs/SettingsDialog";
 import { GameSetup, type SetupCallbacks } from "./dialogs/SetupWizard";
 
-type Scenario = "play" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
+type Scenario = "play" | "play-hosting" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
 
 const self: User = { id: "designer", username: "designer", display_name: "Designer Preview", email: "designer@example.com", country_code: "JP" };
 const users: User[] = [
@@ -22,6 +22,11 @@ const lobbies: GameLobbySummary[] = [
   { id: "open", name: "Tournament warmups", game: "project-plus", players: 3, max_players: 4, password_protected: false },
   { id: "private", name: "Friends only", game: "brawl", players: 2, max_players: 4, password_protected: true },
 ];
+const hostedLobby: GameLobbyState = {
+  lobby: { id: "hosted", name: "Designer's private lobby", game: "project-plus", players: 2, max_players: 4, password_protected: true },
+  host_id: self.id,
+  members: [self, users[1]],
+};
 const challenge: IncomingChallenge = {
   challenge_id: "preview",
   from: users[1],
@@ -177,7 +182,8 @@ export function DesignGallery() {
     launchState: "idle",
     gameLobbies: lobbies,
     gameLobbyFilter: "",
-    gameLobby: null,
+    gameLobby: scenario === "play-hosting" ? hostedLobby : null,
+    gameLobbyPassword: scenario === "play-hosting" ? "preview-password" : undefined,
     incomingChallenge: scenario === "challenge" ? challenge : null,
     outgoingChallenge: null,
     playerMenu: null,
@@ -245,6 +251,7 @@ export function DesignGallery() {
         (event) => choose(event.target.value as Scenario)
       }>
         <option value="play">Play</option>
+        <option value="play-hosting">Play: Host locked lobby</option>
         <option value="replays">Replays</option>
         <option value="settings">Settings</option>
         <option value="settings-configs">Settings: Configs</option>
