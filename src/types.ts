@@ -120,6 +120,7 @@ export interface GameLobbySummary {
   players: number;
   max_players: 2 | 3 | 4;
   password_protected: boolean;
+  members?: User[];
 }
 
 export interface GameLobbyState {

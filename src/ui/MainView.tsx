@@ -275,10 +275,51 @@ function MatchPanel(props: MainViewProps) {
 }
 
 function LobbyDirectory({ lobbies, gameOptions, filter, isGameAvailable, onFilterChange, onJoin }: { lobbies: GameLobbySummary[]; gameOptions: ReadonlyArray<GameOption>; filter: string; isGameAvailable: (game: string) => boolean; onFilterChange: (filter: string) => void; onJoin: (lobby: GameLobbySummary) => void }) {
+  const [roster, setRoster] = useState<LobbyRoster | null>(null);
+
+  // Rosters are only sent for open lobbies; private ones keep showing just the player count.
+  function showRoster(lobby: GameLobbySummary, row: HTMLElement) {
+    if (lobby.password_protected || !lobby.members?.length) return;
+    const rect = row.getBoundingClientRect();
+    setRoster({ lobbyName: lobby.name, members: lobby.members, distanceFromViewportRight: window.innerWidth - rect.left + 8, top: rect.top });
+  }
+
   return <><div className="game-lobby-filter"><Icon name="search" /><input value={filter} onChange={(event) => onFilterChange(event.target.value)} placeholder="Find a lobby..." aria-label="Filter lobbies by name or game" />{filter && <button type="button" onClick={() => onFilterChange("")} aria-label="Clear lobby filter"><Icon name="close" /></button>}</div><div className="game-lobby-list">
     {lobbies.length === 0 && <p className="game-lobby-empty">No open lobbies</p>}
-    {lobbies.map((lobby) => <div className="game-lobby-row" key={lobby.id}><div><strong>{lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}{lobby.name}</strong><small>{lobby.game_name || gameName(lobby.game, gameOptions)} · {lobby.players}/{lobby.max_players}</small></div><button disabled={lobby.players >= lobby.max_players || !isGameAvailable(lobby.game)} onClick={() => onJoin(lobby)}>Join</button></div>)}
-  </div></>;
+    {lobbies.map((lobby) => <div
+      className="game-lobby-row"
+      key={lobby.id}
+      onMouseEnter={(event) => showRoster(lobby, event.currentTarget)}
+      onMouseLeave={() => setRoster(null)}
+      onFocus={(event) => showRoster(lobby, event.currentTarget)}
+      onBlur={() => setRoster(null)}
+    ><div><strong>{lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}{lobby.name}</strong><small>{lobby.game_name || gameName(lobby.game, gameOptions)} · {lobby.players}/{lobby.max_players}</small></div><button disabled={lobby.players >= lobby.max_players || !isGameAvailable(lobby.game)} onClick={() => onJoin(lobby)}>Join</button></div>)}
+  </div>{roster && <LobbyRosterPopover roster={roster} />}</>;
+}
+
+interface LobbyRoster {
+  lobbyName: string;
+  members: User[];
+  distanceFromViewportRight: number;
+  top: number;
+}
+
+function LobbyRosterPopover({ roster }: { roster: LobbyRoster }) {
+  return (
+    <div className="game-lobby-roster" role="tooltip" style={{ right: roster.distanceFromViewportRight, top: roster.top }}>
+      <p>IN {roster.lobbyName.toUpperCase()}</p>
+      {roster.members.map((member) => (
+        <div key={member.id}>
+          <UserAvatar user={member} className="game-lobby-roster-avatar" />
+          <strong>
+            <CountryFlag code={member.country_code} />
+            {member.display_name}
+          </strong>
+          <ConnectionIcon type={member.connection_type} />
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function CopyPasswordButton({ password }: { password: string }) {

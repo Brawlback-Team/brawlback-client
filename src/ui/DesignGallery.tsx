@@ -19,7 +19,7 @@ const users: User[] = [
   { id: "4", username: "long", display_name: "A Very Long Player Name Used For Overflow" },
 ];
 const lobbies: GameLobbySummary[] = [
-  { id: "open", name: "Tournament warmups", game: "project-plus", players: 3, max_players: 4, password_protected: false },
+  { id: "open", name: "Tournament warmups", game: "project-plus", players: 3, max_players: 4, password_protected: false, members: users.slice(1) },
   { id: "private", name: "Friends only", game: "brawl", players: 2, max_players: 4, password_protected: true },
 ];
 const hostedLobby: GameLobbyState = {
