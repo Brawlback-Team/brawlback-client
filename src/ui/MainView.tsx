@@ -11,7 +11,7 @@ import {
   type QueueState,
   type ReplayEntry,
 } from "../app-model";
-import type { GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, User } from "../types";
+import type { GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, User } from "../types";
 import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
 
 
@@ -43,6 +43,8 @@ export interface MainViewProps {
   gameLobbyPassword?: string;
   incomingChallenge: IncomingChallenge | null;
   outgoingChallenge: OutgoingChallenge | null;
+  incomingLobbyInvite: IncomingLobbyInvite | null;
+  outgoingLobbyInvite: OutgoingLobbyInvite | null;
   playerMenu: PlayerMenu | null;
   challengeGame: GameId;
   replayFolders: string[];
@@ -75,6 +77,8 @@ export interface MainViewProps {
   onStartLobby: () => void;
   onLeaveLobby: () => void;
   onRespondToChallenge: (accept: boolean) => void;
+  onRespondToLobbyInvite: (accept: boolean) => void;
+  onInvitePlayerToLobby: (player: User) => void;
   onReplayFolderChange: (folder: string) => void;
   onReplayFilterChange: (filter: string) => void;
   onRefreshReplays: () => void;
@@ -85,12 +89,57 @@ export interface MainViewProps {
 
 export function MainView(props: MainViewProps) {
   const visibleChallenge = props.incomingChallenge ?? props.outgoingChallenge;
+  // A challenge needs an answer sooner, so it takes the banner slot over a lobby invite.
+  const visibleInvite = visibleChallenge ? null : props.incomingLobbyInvite ?? props.outgoingLobbyInvite;
   return <main className="app-shell">
     {visibleChallenge && <ChallengeBanner challenge={visibleChallenge} incoming={Boolean(props.incomingChallenge)} gameOptions={props.gameOptions} available={props.isGameAvailable(visibleChallenge.game)} onRespond={props.onRespondToChallenge} />}
+    {visibleInvite && <LobbyInviteBanner invite={visibleInvite} gameOptions={props.gameOptions} available={props.isGameAvailable(visibleInvite.lobby.game)} onRespond={props.onRespondToLobbyInvite} />}
     <Sidebar {...props} />
     {props.activeView === "lobby" ? <PlayView {...props} /> : <ReplayView {...props} />}
-    {props.playerMenu && <PlayerChallengeMenu menu={props.playerMenu} game={props.challengeGame} gameOptions={props.gameOptions} isGameAvailable={props.isGameAvailable} onGameChange={props.onChallengeGameChange} onChallenge={props.onChallengePlayer} />}
+    {props.playerMenu && <PlayerChallengeMenu
+      menu={props.playerMenu}
+      game={props.challengeGame}
+      gameOptions={props.gameOptions}
+      isGameAvailable={props.isGameAvailable}
+      inLobby={Boolean(props.gameLobby)}
+      inviteLobby={invitableLobby(props.gameLobby, props.playerMenu.player)}
+      onGameChange={props.onChallengeGameChange}
+      onChallenge={props.onChallengePlayer}
+      onInvite={props.onInvitePlayerToLobby}
+    />}
   </main>;
+}
+
+/** The lobby the menu's player can be invited to: the one you're in, if it has room and they aren't in it. */
+function invitableLobby(lobby: GameLobbyState | null, player: User): GameLobbySummary | null {
+  if (!lobby || lobby.members.length >= lobby.lobby.max_players) return null;
+  if (lobby.members.some((member) => member.id === player.id)) return null;
+  return lobby.lobby;
+}
+
+function LobbyInviteBanner({ invite, gameOptions, available, onRespond }: { invite: IncomingLobbyInvite | OutgoingLobbyInvite; gameOptions: ReadonlyArray<GameOption>; available: boolean; onRespond: (accept: boolean) => void }) {
+  const incoming = "from" in invite;
+  const peer = incoming ? invite.from : invite.to;
+  return (
+    <div className={`challenge-banner${incoming ? "" : " outgoing"}`}>
+      <UserAvatar user={peer} className="challenge-avatar" />
+      <div>
+        <strong>
+          <CountryFlag code={peer.country_code} />
+          {incoming
+            ? <>{peer.display_name}<ConnectionIcon type={peer.connection_type} />{" invited you to a lobby"}</>
+            : <>{"Lobby invite sent to "}{peer.display_name}<ConnectionIcon type={peer.connection_type} /></>}
+        </strong>
+        <span className="challenge-details">
+          {invite.lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}
+          {invite.lobby.name} · {invite.lobby.game_name || gameName(invite.lobby.game, gameOptions)}
+        </span>
+      </div>
+      {incoming && <button className="challenge-decline" onClick={() => onRespond(false)}>Decline</button>}
+      {incoming && <button className="challenge-accept" disabled={!available} onClick={() => onRespond(true)}>Join</button>}
+      <div className="challenge-expiry" key={invite.invite_id} style={{ animationDuration: `${Math.max(0, Date.parse(invite.expires_at) - Date.now())}ms` }} />
+    </div>
+  );
 }
 
 function ChallengePing({ ping }: { ping?: PeerPingResult }) {
@@ -382,6 +431,16 @@ function ReplayView(props: MainViewProps) {
   </section>;
 }
 
-function PlayerChallengeMenu({ menu, game, gameOptions, isGameAvailable, onGameChange, onChallenge }: { menu: PlayerMenu; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void }) {
-  return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}><p>CHALLENGE {menu.player.display_name.toUpperCase()}<ConnectionIcon type={menu.player.connection_type} /></p><label>Game<GameSelector value={game} onChange={onGameChange} isAvailable={isGameAvailable} options={gameOptions} /></label><button className="primary" disabled={!isGameAvailable(game)} onClick={() => onChallenge(menu.player)}>Send challenge</button></div>;
+function PlayerChallengeMenu({ menu, game, gameOptions, isGameAvailable, inLobby, inviteLobby, onGameChange, onChallenge, onInvite }: { menu: PlayerMenu; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; inLobby: boolean; inviteLobby: GameLobbySummary | null; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void; onInvite: (player: User) => void }) {
+  return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}>
+    <p>CHALLENGE {menu.player.display_name.toUpperCase()}<ConnectionIcon type={menu.player.connection_type} /></p>
+    <label>Game<GameSelector value={game} onChange={onGameChange} isAvailable={isGameAvailable} options={gameOptions} /></label>
+    {/* Like Find match, challenges are off while you are in a custom lobby. */}
+    <button className="primary" disabled={inLobby || !isGameAvailable(game)} title={inLobby ? "Leave your lobby to send a challenge" : undefined} onClick={() => onChallenge(menu.player)}>Send challenge</button>
+    {inviteLobby && (
+      <button className="player-menu-invite" title={`Invite to ${inviteLobby.name}`} onClick={() => onInvite(menu.player)}>
+        Invite to lobby
+      </button>
+    )}
+  </div>;
 }

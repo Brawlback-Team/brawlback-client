@@ -221,6 +221,7 @@ select:focus,
 .challenge-accept,
 .challenge-decline,
 .replay-refresh,
+.player-menu-invite,
 .game-lobbies-heading button,
 .game-lobby-row > button {
   min-height: 40px;
@@ -1394,7 +1395,8 @@ select:focus,
 
 .game-lobbies-heading button,
 .game-lobby-row > button,
-.replay-refresh {
+.replay-refresh,
+.player-menu-invite {
   min-height: 36px;
   border: var(--rule-hair) solid var(--color-rule-2);
   background: transparent;
@@ -1409,7 +1411,8 @@ select:focus,
 
 .game-lobbies-heading button:hover:not(:disabled),
 .game-lobby-row > button:hover:not(:disabled),
-.replay-refresh:hover:not(:disabled) {
+.replay-refresh:hover:not(:disabled),
+.player-menu-invite:hover:not(:disabled) {
   border-color: var(--color-accent);
   color: var(--color-accent);
 }
