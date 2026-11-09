@@ -138,7 +138,6 @@ try {
   const proposals = clients.map((_, index) => matchmaking.buildSessionProposal({
     inputDelayMode: index === 0 ? "normal" : "safe", rollback: { rollback_window_override: 5 },
     frameBoundary: index === 0 ? 1 : 5,
-    disableProjectPlusMusic: index === 0,
     controllerType: "gamecube",
     controllerTag: {},
   }));
@@ -186,7 +185,7 @@ try {
     );
   }
   assert.equal(matches[0].frame_boundary, matches[1].frame_boundary);
-  assert.deepEqual(matches.map((match) => match.disable_project_plus_music), Array(playerCount).fill(true));
+  assert.deepEqual(matches.map((match) => Object.hasOwn(match, "disable_project_plus_music")), Array(playerCount).fill(false));
   assert.equal([1, 5].includes(matches[0].frame_boundary), true);
   assert.deepEqual(matches.map((match) => match.input_delay_mode), Array(playerCount).fill("safe"));
   assert.deepEqual(matches.map((match) => match.rollback_window_override), Array(playerCount).fill(5));
@@ -198,7 +197,10 @@ try {
     for (const [index, match] of matches.entries()) {
       const requestPath = join(directory, `launch-p${index + 1}.json`);
       const ticketPath = join(directory, `ticket-p${index + 1}.json`);
-      await writeFile(requestPath, JSON.stringify(launchContract.buildManagedLaunchRequest(match, settings)));
+      const localSettings = { ...settings, disableProjectPlusMusic: index === 0 };
+      const launchRequest = launchContract.buildManagedLaunchRequest(match, localSettings);
+      assert.equal(launchRequest.disableProjectPlusMusic, index === 0);
+      await writeFile(requestPath, JSON.stringify(launchRequest));
       const validation = spawnSync(validatorPath, ["--validate-brawlback-launch-request", requestPath], {
         encoding: "utf8", windowsHide: true,
       });

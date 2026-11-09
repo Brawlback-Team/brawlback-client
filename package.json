@@ -1,15 +1,16 @@
 {
   "name": "brawlback-client",
   "private": true,
-  "version": "0.1.36",
+  "version": "0.1.37",
   "type": "module",
   "scripts": {
     "dev": "vite --configLoader runner",
     "design": "vite --mode design --configLoader runner",
-    "test": "npm run test:contract && npm run test:updater && npm run check:ui-boundary && tsc --noEmit",
+    "test": "npm run test:contract && npm run test:updater && npm run test:vbrawl-gameconfig && npm run check:ui-boundary && tsc --noEmit",
     "build": "npm test && vite build --configLoader runner",
     "test:contract": "node scripts/test-launch-contract.mjs",
     "test:updater": "node scripts/test-windows-updater.mjs",
+    "test:vbrawl-gameconfig": "node scripts/test-vbrawl-gameconfig-sync.mjs",
     "check:ui-boundary": "node scripts/check-ui-boundary.mjs",
     "preview": "vite preview",
     "tauri": "tauri"

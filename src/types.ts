@@ -6,8 +6,10 @@ export interface User {
   country_code?: string;
   avatar_url?: string;
   connection_type?: "wifi" | "ethernet" | null;
+  availability?: Availability;
 }
 
+export type Availability = "online" | "away";
 export type LatencyMode = "safe" | "normal" | "aggressive";
 export type FrameBoundary = 0 | 1 | 2 | 3 | 4 | 5;
 export type AspectRatio = 0 | 1 | 2 | 3 | 4 | 5;
@@ -57,7 +59,6 @@ export interface MatchFound {
   input_delay_mode: LatencyMode;
   rollback_window_override?: number;
   frame_boundary: FrameBoundary;
-  disable_project_plus_music: boolean;
 }
 
 export interface ChatMessage {
@@ -167,7 +168,8 @@ export type ServerEvent =
   | { type: "match_cancelled"; match_id: string; reason: string }
   | MatchFound
   | { type: "error"; error: string }
-  | { type: "connection_type_updated"; user_id: string; connection_type: "wifi" | "ethernet" | null; };
+  | { type: "connection_type_updated"; user_id: string; connection_type: "wifi" | "ethernet" | null }
+  | { type: "availability_updated"; user_id: string; availability: Availability };
 
 export interface ClientSettings {
   serverUrl: string;
@@ -189,6 +191,7 @@ export interface ClientSettings {
   latencyOverrideDelay: number;
   latencyOverrideRollback: number;
   maximumMatchPingMs: number;
+  availability: Availability;
   brawlIsoPath: string;
   projectPlusSdPath: string;
   otherGamesPath: string;
