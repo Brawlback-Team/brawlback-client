@@ -6,6 +6,16 @@ export interface User {
   country_code?: string;
   avatar_url?: string;
   connection_type?: "wifi" | "ethernet" | null;
+  activity?: PresenceActivity;
+  muted?: boolean;
+}
+
+export type PresenceActivity = "available" | "in_game";
+
+/** Server-owned player status. `muted` blocks incoming challenges and is independent of activity. */
+export interface PresenceStatus {
+  activity: PresenceActivity;
+  muted: boolean;
 }
 
 export type LatencyMode = "safe" | "normal" | "aggressive";
@@ -129,10 +139,11 @@ export interface GameLobbyState {
 }
 
 export type ServerEvent =
-  | { type: "hello"; user: User; lobby: string; rendezvous: string; users: User[]; online_count: number; history: ChatMessage[] }
+  | { type: "hello"; user: User; status?: PresenceStatus; lobby: string; rendezvous: string; users: User[]; online_count: number; history: ChatMessage[] }
   | { type: "lobby_snapshot"; lobby: string; users: User[]; online_count: number; history: ChatMessage[] }
   | { type: "player_directory"; query: string; users: User[]; online_count: number }
-  | { type: "presence_summary"; online_count: number }
+  | { type: "presence_summary"; online_count: number; membership_changed?: boolean; status_updates?: Array<{ user_id: string } & PresenceStatus> }
+  | { type: "presence_status"; status: PresenceStatus }
   | { type: "presence"; event: "join" | "leave"; user: User }
   | { type: "presence_batch"; joined: User[]; left: string[] }
   | { type: "profile_updated"; user: User }

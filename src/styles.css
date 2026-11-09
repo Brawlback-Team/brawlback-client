@@ -3626,3 +3626,53 @@ div.game-config-field > small {
     animation-timing-function: steps(20, end);
   }
 }
+/* Player presence: status labels in the player list and the self mute toggle. */
+.player-row small.presence-label {
+  margin-top: 1px;
+  font-size: var(--text-xs);
+  line-height: 1.1;
+}
+
+.presence-label.in-game {
+  color: var(--color-accent);
+}
+
+.presence-label.muted {
+  color: var(--color-muted);
+}
+
+.profile-status {
+  gap: var(--space-xs);
+}
+
+.presence-toggle {
+  margin-left: auto;
+  padding: 2px var(--space-xs);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--color-success);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
+}
+
+.presence-toggle:hover {
+  background: var(--color-paper-4);
+}
+
+.presence-toggle.muted {
+  color: var(--color-muted);
+}
+
+.player-context-menu-note {
+  display: block;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}

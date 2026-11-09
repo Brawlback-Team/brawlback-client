@@ -15,8 +15,8 @@ const self: User = { id: "designer", username: "designer", display_name: "Design
 const users: User[] = [
   self,
   { id: "2", username: "whitepoison", display_name: "WhiteTPoison" },
-  { id: "3", username: "pine", display_name: "PiNE" },
-  { id: "4", username: "long", display_name: "A Very Long Player Name Used For Overflow" },
+  { id: "3", username: "pine", display_name: "PiNE", activity: "in_game" },
+  { id: "4", username: "long", display_name: "A Very Long Player Name Used For Overflow", muted: true },
 ];
 const lobbies: GameLobbySummary[] = [
   { id: "open", name: "Tournament warmups", game: "project-plus", players: 3, max_players: 4, password_protected: false },
@@ -225,6 +225,8 @@ export function DesignGallery() {
     onPlayReplay: () => undefined,
     onChallengeGameChange: () => undefined,
     onChallengePlayer: () => undefined,
+    ownStatus: { activity: "available", muted: false },
+    onToggleMuted: () => undefined,
   };
 
   const auth = scenario === "sign-in" || scenario === "register";

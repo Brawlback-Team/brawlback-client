@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
-import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, MatchProbe, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
+import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, MatchProbe, OutgoingChallenge, PeerPingResult, PresenceStatus, ServerEvent, User } from "./types";
 import {
   buildGameDefinitions,
   defaultSettings,
@@ -132,6 +132,7 @@ function App() {
   const [chatCoolingDown, setChatCoolingDown] = useState(false);
   const [online, setOnline] = useState<Map<string, User>>(new Map());
   const [onlineCount, setOnlineCount] = useState(0);
+  const [ownStatus, setOwnStatus] = useState<PresenceStatus>({ activity: "available", muted: false });
   const [playerFilter, setPlayerFilter] = useState("");
   const [gameLobbies, setGameLobbies] = useState<GameLobbySummary[]>([]);
   const [gameLobbyFilter, setGameLobbyFilter] = useState("");
@@ -595,11 +596,16 @@ function App() {
         : event.user);
       setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
       setOnlineCount(event.online_count);
+      setOwnStatus(event.status ?? { activity: "available", muted: false });
       setChat(event.history.map((message, index) => ({
         key: `history-${message.sent_at}-${index}`,
         author: message.user.display_name,
         body: message.body,
       })));
+      return;
+    }
+    if (event.type === "presence_status") {
+      setOwnStatus(event.status);
       return;
     }
     if (event.type === "lobby_snapshot") {
@@ -619,7 +625,21 @@ function App() {
     }
     if (event.type === "presence_summary") {
       setOnlineCount(event.online_count);
-      if (socketRef.current?.readyState === WebSocket.OPEN) {
+      const statusUpdates = event.status_updates ?? [];
+      if (statusUpdates.length > 0) {
+        setOnline((current) => {
+          let next: Map<string, User> | null = null;
+          for (const { user_id, activity, muted } of statusUpdates) {
+            const existing = current.get(user_id);
+            if (!existing) continue;
+            next ??= new Map(current);
+            next.set(user_id, { ...existing, activity, muted });
+          }
+          return next ?? current;
+        });
+      }
+      // Status-only batches are patched above; only joins/leaves need a fresh directory page.
+      if (event.membership_changed !== false && socketRef.current?.readyState === WebSocket.OPEN) {
         socketRef.current.send(JSON.stringify({ action: "players_search", query: playerFilterRef.current.trim() }));
       }
       return;
@@ -1239,6 +1259,8 @@ function App() {
       onPlayReplay={(replay) => void playReplay(replay)}
       onChallengeGameChange={setChallengeGame}
       onChallengePlayer={challengePlayer}
+      ownStatus={ownStatus}
+      onToggleMuted={() => send({ action: "presence_set_muted", muted: !ownStatus.muted })}
     />
     {loginTransition !== "idle" && <LoginTransition fading={loginTransition === "fade"} />}
     {overlays}
