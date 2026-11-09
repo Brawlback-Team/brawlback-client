@@ -1335,26 +1335,6 @@ select:focus,
   margin-top: var(--space-xs);
 }
 
-.matchmaking-section .offline-play {
-  min-height: 44px;
-  margin-top: var(--space-2xs);
-  border: var(--rule-hair) solid var(--color-rule-2);
-  background: transparent;
-  color: var(--color-ink-2);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.matchmaking-section .offline-play:hover:not(:disabled) {
-  border-color: var(--color-accent);
-  background: var(--color-paper-3);
-  color: var(--color-ink);
-}
-
-.matchmaking-section .offline-play:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
 .game-card {
   display: grid;
   gap: var(--space-2xs);

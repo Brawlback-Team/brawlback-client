@@ -215,7 +215,6 @@ export function DesignGallery() {
     onOpenSetup: () => choose("setup-iso"),
     onRetryLaunch: () => undefined,
     onLeaveMatch: () => undefined,
-    onPlayOffline: () => undefined,
     onGameLobbyFilterChange: () => undefined,
     onOpenCreateLobby: () => choose("create-lobby"),
     onJoinLobby: (lobby) => { if (lobby.password_protected) choose("password-lobby"); },
