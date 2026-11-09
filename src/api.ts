@@ -36,7 +36,6 @@ function parseMatchFound(value: Record<string, unknown>): MatchFound {
       (!Number.isInteger(value.rollback_window_override) || Number(value.rollback_window_override) < 1 || Number(value.rollback_window_override) > 10))
     invalid.push("rollback_window_override");
   if (!isFrameBoundary(value.frame_boundary)) invalid.push("frame_boundary");
-  if (typeof value.disable_project_plus_music !== "boolean") invalid.push("disable_project_plus_music");
 
   const players = value.players;
   if (!Array.isArray(players) || players.length < 1 || players.length > 4) {
