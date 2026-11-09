@@ -56,7 +56,7 @@ left empty. A disc chosen there is added to Dolphin's game list and listed under
 
 ```text
 GameConfigs/
-  vbrawl-netplay-launcher/
+  vbrawl/
     game.json
     codes.ini
     vBrawl_V4.raw

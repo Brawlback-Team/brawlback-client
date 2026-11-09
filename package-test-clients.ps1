@@ -78,6 +78,12 @@ foreach ($package in $packages) {
     }
     $packagedGameConfigs = Join-Path $destination 'GameConfigs'
     New-Item -ItemType Directory -Path $packagedGameConfigs -Force | Out-Null
+    foreach ($retiredConfig in @('vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
+        $retiredPath = Join-Path $packagedGameConfigs $retiredConfig
+        if (Test-Path -LiteralPath $retiredPath) {
+            Remove-Item -LiteralPath $retiredPath -Recurse -Force
+        }
+    }
     Get-ChildItem -LiteralPath $gameConfigs -Force | ForEach-Object {
         $destinationEntry = Join-Path $packagedGameConfigs $_.Name
         if (Test-Path -LiteralPath $destinationEntry) {

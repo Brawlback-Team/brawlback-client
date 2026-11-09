@@ -1,3 +1,4 @@
+use netdev::interface::types::InterfaceType;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -15,7 +16,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager, State};
-use netdev::interface::types::InterfaceType;
 
 mod game_config;
 mod game_titles;
@@ -1013,6 +1013,13 @@ try {
     if (Test-Path -LiteralPath $previousGameConfigs -PathType Container) {
       Copy-MissingTree -Source $previousGameConfigs -Destination $currentGameConfigs
     }
+    # Delete the old vbrawl separate files if they exist in the configs
+    foreach ($retiredConfig in @('vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
+      $retiredPath = Join-Path $currentGameConfigs $retiredConfig
+      if (Test-Path -LiteralPath $retiredPath) {
+        Remove-Item -LiteralPath $retiredPath -Recurse -Force
+      }
+    }
     $payloadHash = Get-Sha256Hash $payloadExecutable
     Move-Item -LiteralPath $payloadExecutable -Destination $targetExecutable
     $archiveExecutable = Join-Path $payload 'Brawlback Client.exe'
@@ -1255,6 +1262,8 @@ struct ClientSettings {
     latency_override_rollback: u32,
     #[serde(default = "default_maximum_match_ping_ms")]
     maximum_match_ping_ms: u32,
+    #[serde(default = "default_availability")]
+    availability: String,
     #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
@@ -1290,6 +1299,10 @@ fn default_latency_override_rollback() -> u32 {
 
 fn default_maximum_match_ping_ms() -> u32 {
     150
+}
+
+fn default_availability() -> String {
+    "online".into()
 }
 
 fn default_aspect_ratio() -> u8 {
@@ -1394,6 +1407,7 @@ impl Default for ClientSettings {
             latency_override_delay: default_latency_override_delay(),
             latency_override_rollback: default_latency_override_rollback(),
             maximum_match_ping_ms: default_maximum_match_ping_ms(),
+            availability: default_availability(),
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
             other_games_path: String::new(),
@@ -1451,7 +1465,6 @@ struct MatchAssignmentV1 {
     input_delay_mode: LatencyMode,
     rollback_window_override: Option<u32>,
     frame_boundary: u8,
-    disable_project_plus_music: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1562,7 +1575,7 @@ impl From<MatchAssignmentV1> for ManagedLaunchTicketV1 {
             video_backend: default_video_backend(),
             internal_resolution: default_internal_resolution(),
             frame_boundary: assignment.frame_boundary,
-            disable_project_plus_music: assignment.disable_project_plus_music,
+            disable_project_plus_music: false,
             gecko_codes_path: String::new(),
             wii_save_data_bin_path: String::new(),
             brawl_iso_path: String::new(),
@@ -1727,7 +1740,6 @@ fn managed_session_fingerprint(ticket: &ManagedLaunchTicketV1) -> Result<String,
         "input_delay_mode": ticket.input_delay_mode,
         "rollback_window_override": ticket.rollback_window_override,
         "frame_boundary": ticket.frame_boundary,
-        "disable_project_plus_music": ticket.disable_project_plus_music,
         "gecko_codes_sha256": hash_small_file(&ticket.gecko_codes_path)?,
         "wii_save_sha256": hash_small_file(&ticket.wii_save_data_bin_path)?,
         "sd_size": sd_size,
@@ -1857,8 +1869,7 @@ mod managed_contract_tests {
             "test_solo": true,
             "game": "project-plus",
             "input_delay_mode": "safe",
-            "frame_boundary": 1,
-            "disable_project_plus_music": true
+            "frame_boundary": 1
         })
     }
 
@@ -1870,6 +1881,7 @@ mod managed_contract_tests {
             "enableNetplayReplays": true,
             "enableRandomInputs": false,
             "remoteRamMatch": false,
+            "disableProjectPlusMusic": true,
             "startFullscreen": false,
             "aspectRatio": 5,
             "videoBackend": "D3D",
@@ -1892,7 +1904,7 @@ mod managed_contract_tests {
         let request: ManagedLaunchRequest = serde_json::from_value(launch_command_request_json())
             .expect("deserialize the launch_dolphin request envelope");
         assert_eq!(request.assignment.frame_boundary, 1);
-        assert!(request.assignment.disable_project_plus_music);
+        assert!(request.disable_project_plus_music);
         assert_eq!(request.assignment.contract_version, 1);
         assert!(request.enable_netplay_replays);
     }
@@ -1976,6 +1988,7 @@ mod managed_contract_tests {
         ticket.input_delay_override = Some(1);
         ticket.rollback_window_override = Some(5);
         ticket.enable_netplay_replays = true;
+        ticket.disable_project_plus_music = true;
         ticket.frame_boundary = 1;
         ticket.brawl_iso_path = "fixtures/brawl.iso".into();
         ticket.project_plus_sd_path = "fixtures/sd.raw".into();
@@ -2067,7 +2080,7 @@ mod managed_contract_tests {
     }
 
     #[test]
-    fn session_fingerprint_covers_shared_settings_but_not_local_delay() {
+    fn session_fingerprint_excludes_local_settings() {
         let assignment: MatchAssignmentV1 =
             serde_json::from_value(assignment_json()).expect("valid assignment");
         let mut first = ManagedLaunchTicketV1::from(assignment);
@@ -2083,8 +2096,8 @@ mod managed_contract_tests {
         );
 
         first.disable_project_plus_music = !first.disable_project_plus_music;
-        assert_ne!(
-            managed_session_fingerprint(&first).expect("shared-music fingerprint"),
+        assert_eq!(
+            managed_session_fingerprint(&first).expect("local-music fingerprint"),
             first_hash
         );
         first.disable_project_plus_music = !first.disable_project_plus_music;
@@ -2647,6 +2660,153 @@ fn validate_replay_launch_ticket(ticket: &ManagedReplayLaunchTicketV1) -> Result
         return Err("The replay controller profile is incomplete".into());
     }
     Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OfflineLaunchRequest {
+    game: String,
+    start_fullscreen: bool,
+    aspect_ratio: u8,
+    video_backend: String,
+    internal_resolution: u8,
+    controller_type: ControllerType,
+    disable_project_plus_music: bool,
+    base_disc_path: String,
+    project_plus_sd_path: String,
+    custom_game_path: String,
+    custom_game_id: String,
+    custom_game_revision: u16,
+    controller_tag: String,
+    controller_profile: String,
+}
+
+#[derive(Serialize)]
+struct ManagedOfflineLaunchTicketV1 {
+    schema_version: u8,
+    mode: &'static str,
+    match_id: String,
+    game: String,
+    game_path: String,
+    game_id: String,
+    game_revision: u16,
+    brawl_iso_path: String,
+    project_plus_sd_path: String,
+    sd_card_path: String,
+    base_disc_path: String,
+    gecko_codes_path: String,
+    wii_save_data_bin_path: String,
+    replay_game_name: String,
+    controller_tag: String,
+    controller_profile: String,
+    status_path: String,
+    aspect_ratio: u8,
+    video_backend: String,
+    internal_resolution: u8,
+    controller_type: ControllerType,
+    disable_project_plus_music: bool,
+    start_fullscreen: bool,
+    gamecube_memory_card_path: String,
+    wii_nand_path: String,
+    save_replays: bool,
+}
+
+fn validate_offline_launch_ticket(ticket: &ManagedOfflineLaunchTicketV1) -> Result<(), String> {
+    if ticket.schema_version != 1
+        || ticket.mode != "offline"
+        || ticket.match_id.is_empty()
+        || ticket.game.is_empty()
+        || ticket.game_path.is_empty()
+        || ticket.game_id.is_empty()
+        || ticket.status_path.is_empty()
+    {
+        return Err("The managed offline launch identity is incomplete".into());
+    }
+    if ticket.aspect_ratio > 5
+        || !(1..=12).contains(&ticket.internal_resolution)
+        || !matches!(
+            ticket.video_backend.as_str(),
+            "D3D" | "D3D12" | "Vulkan" | "OGL"
+        )
+    {
+        return Err(
+            "The managed offline launch settings are outside their supported ranges".into(),
+        );
+    }
+    if !ticket.gamecube_memory_card_path.is_empty() && !ticket.wii_nand_path.is_empty() {
+        return Err(
+            "A managed launch cannot use a GameCube memory card and Wii NAND override together"
+                .into(),
+        );
+    }
+    if ticket.controller_tag.is_empty() != ticket.controller_profile.is_empty() {
+        return Err("The offline controller profile is incomplete".into());
+    }
+    Ok(())
+}
+
+fn prepare_offline_launch_ticket(
+    request: OfflineLaunchRequest,
+    launch_id: String,
+    status_path: String,
+) -> Result<ManagedOfflineLaunchTicketV1, String> {
+    let launch = resolve_launch_game(
+        &load_game_configs()?,
+        &request.game,
+        &request.custom_game_path,
+        &request.custom_game_id,
+        request.custom_game_revision,
+    )?;
+    let mut gamecube_memory_card_path = String::new();
+    let mut wii_nand_path = String::new();
+    let paths = match &launch.config {
+        Some(config) => config_launch_paths(
+            config,
+            &request.project_plus_sd_path,
+            &request.base_disc_path,
+            &mut gamecube_memory_card_path,
+            &mut wii_nand_path,
+        )?,
+        None => ConfigLaunchPaths::default(),
+    };
+    let user_sd_card = launch
+        .config
+        .as_ref()
+        .is_some_and(|config| matches!(config.sd_card, Some(ResolvedSdCard::UserFile(_))));
+    let ticket = ManagedOfflineLaunchTicketV1 {
+        schema_version: 1,
+        mode: "offline",
+        match_id: launch_id,
+        game: request.game,
+        game_path: launch.game_path.to_string_lossy().into_owned(),
+        game_id: launch.game_id,
+        game_revision: launch.revision,
+        brawl_iso_path: paths.base_disc_path.clone(),
+        project_plus_sd_path: if user_sd_card {
+            paths.sd_card_path.clone()
+        } else {
+            String::new()
+        },
+        sd_card_path: paths.sd_card_path,
+        base_disc_path: paths.base_disc_path,
+        gecko_codes_path: paths.gecko_codes_path,
+        wii_save_data_bin_path: paths.wii_save_data_bin_path,
+        replay_game_name: paths.replay_game_name,
+        controller_tag: request.controller_tag,
+        controller_profile: request.controller_profile,
+        status_path,
+        aspect_ratio: request.aspect_ratio,
+        video_backend: request.video_backend,
+        internal_resolution: request.internal_resolution,
+        controller_type: request.controller_type,
+        disable_project_plus_music: request.disable_project_plus_music,
+        start_fullscreen: request.start_fullscreen,
+        gamecube_memory_card_path,
+        wii_nand_path,
+        save_replays: false,
+    };
+    validate_offline_launch_ticket(&ticket)?;
+    Ok(ticket)
 }
 
 fn game_data_nand_path(game_id: &str, revision: u16) -> Result<PathBuf, String> {
@@ -3681,6 +3841,41 @@ mod game_launch_tests {
     }
 
     #[test]
+    fn offline_ticket_requires_complete_local_launch_settings() {
+        let mut ticket = ManagedOfflineLaunchTicketV1 {
+            schema_version: 1,
+            mode: "offline",
+            match_id: "offline-fixture".into(),
+            game: "project-plus".into(),
+            game_path: "Launcher/Project+ Netplay Launcher.dol".into(),
+            game_id: "ID-Project+ Netplay Launcher".into(),
+            game_revision: 0,
+            brawl_iso_path: "brawl.iso".into(),
+            project_plus_sd_path: "sd.raw".into(),
+            sd_card_path: "sd.raw".into(),
+            base_disc_path: "brawl.iso".into(),
+            gecko_codes_path: "codes.ini".into(),
+            wii_save_data_bin_path: "save.bin".into(),
+            replay_game_name: "Project+".into(),
+            controller_tag: "P1".into(),
+            controller_profile: "001122".into(),
+            status_path: "offline.status.json".into(),
+            aspect_ratio: 5,
+            video_backend: "Vulkan".into(),
+            internal_resolution: 1,
+            controller_type: ControllerType::Gamecube,
+            disable_project_plus_music: false,
+            start_fullscreen: false,
+            gamecube_memory_card_path: String::new(),
+            wii_nand_path: "nand".into(),
+            save_replays: false,
+        };
+        assert!(validate_offline_launch_ticket(&ticket).is_ok());
+        ticket.controller_profile.clear();
+        assert!(validate_offline_launch_ticket(&ticket).is_err());
+    }
+
+    #[test]
     fn launchers_resolve_by_key_and_discs_by_identity() {
         let root = test_root("resolve");
         let roots = GameConfigRoots::in_directory(&root, Some(root.join("Launcher")));
@@ -3979,8 +4174,7 @@ mod game_launch_tests {
             "game": "dolphin:PATH01:7",
             "input_delay_mode": "safe",
             "rollback_window_override": 5,
-            "frame_boundary": 2,
-            "disable_project_plus_music": false
+            "frame_boundary": 2
         }))
         .expect("construct managed assignment");
         let mut ticket = ManagedLaunchTicketV1::from(assignment);
@@ -4271,6 +4465,9 @@ fn load_client_state() -> Result<ClientState, String> {
         state.settings.settings_defaults_version = CLIENT_SETTINGS_DEFAULTS_VERSION;
     }
     state.settings.latency_mode = LatencyMode::Safe;
+    if !matches!(state.settings.availability.as_str(), "online" | "away") {
+        state.settings.availability = default_availability();
+    }
     if !state.settings.brawl_iso_path.is_empty()
         && validate_brawl_iso(Path::new(&state.settings.brawl_iso_path)).is_err()
     {
@@ -4340,6 +4537,9 @@ fn is_loopback_websocket_url(candidate: &str) -> bool {
 #[tauri::command]
 fn save_client_state(mut state: ClientState) -> Result<(), String> {
     state.settings.latency_mode = LatencyMode::Safe;
+    if !matches!(state.settings.availability.as_str(), "online" | "away") {
+        state.settings.availability = default_availability();
+    }
     let path = client_state_path()?;
     let temporary_path = path.with_extension("json.tmp");
     let encoded = serde_json::to_vec_pretty(&state).map_err(|error| error.to_string())?;
@@ -4452,6 +4652,7 @@ struct ManagedLaunchRequest {
     enable_netplay_replays: bool,
     enable_random_inputs: bool,
     remote_ram_match: bool,
+    disable_project_plus_music: bool,
     start_fullscreen: bool,
     aspect_ratio: u8,
     video_backend: String,
@@ -4497,6 +4698,7 @@ fn prepare_managed_launch_ticket(
         enable_netplay_replays,
         enable_random_inputs,
         remote_ram_match,
+        disable_project_plus_music,
         start_fullscreen,
         aspect_ratio,
         video_backend,
@@ -4536,6 +4738,7 @@ fn prepare_managed_launch_ticket(
     ticket.enable_netplay_replays = enable_netplay_replays;
     ticket.enable_random_inputs = enable_random_inputs;
     ticket.remote_ram_match = remote_ram_match;
+    ticket.disable_project_plus_music = disable_project_plus_music;
     ticket.aspect_ratio = aspect_ratio;
     ticket.video_backend = video_backend;
     ticket.internal_resolution = internal_resolution;
@@ -4930,6 +5133,121 @@ fn stop_active_dolphin_for_client_exit(app: &tauri::AppHandle) {
 }
 
 #[tauri::command]
+fn launch_offline_game(
+    app: tauri::AppHandle,
+    process_state: State<'_, DolphinProcessState>,
+    request: OfflineLaunchRequest,
+) -> Result<String, String> {
+    let mut active = process_state
+        .0
+        .lock()
+        .map_err(|_| "Dolphin process state is unavailable".to_string())?;
+    if active.is_some() {
+        return Err("Dolphin is already running".into());
+    }
+    let executable = bundled_dolphin_path()?;
+    let launch_id = format!("offline-{}", unique_launch_suffix()?);
+    let ticket_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| error.to_string())?
+        .join("tickets");
+    fs::create_dir_all(&ticket_dir).map_err(|error| error.to_string())?;
+    let ticket_path = ticket_dir.join(format!("{launch_id}.json"));
+    let status_path = ticket_dir.join(format!("{launch_id}.status.json"));
+    let _ = fs::remove_file(&status_path);
+    let ticket = prepare_offline_launch_ticket(
+        request,
+        launch_id.clone(),
+        status_path.to_string_lossy().into_owned(),
+    )?;
+    publish_launch_ticket(&ticket_path, &ticket)?;
+
+    let lifecycle_log = executable
+        .parent()
+        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
+        .join("User")
+        .join("Logs")
+        .join("brawlback-process-lifecycle.log");
+    append_dolphin_lifecycle_log(
+        &lifecycle_log,
+        &format!(
+            "offline launch requested id={launch_id} game={}",
+            ticket.game
+        ),
+    );
+    let mut command = Command::new(&executable);
+    command.arg("--batch");
+    let mut child = command
+        .arg("--brawlback-ticket")
+        .arg(&ticket_path)
+        .spawn()
+        .map_err(|error| {
+            let _ = fs::remove_file(&ticket_path);
+            format!("Could not launch Dolphin: {error}")
+        })?;
+    let stop_request = Arc::new(AtomicU8::new(STOP_NONE));
+    *active = Some(ActiveDolphinProcess {
+        id: launch_id.clone(),
+        stop_request: Arc::clone(&stop_request),
+        lifecycle_log_path: lifecycle_log.clone(),
+    });
+    drop(active);
+
+    let emitted_id = launch_id.clone();
+    thread::spawn(move || {
+        let exit = loop {
+            if stop_request.load(Ordering::Acquire) != STOP_NONE {
+                append_dolphin_lifecycle_log(
+                    &lifecycle_log,
+                    "client stop request observed; issuing OS process kill",
+                );
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => thread::sleep(Duration::from_millis(100)),
+                Err(error) => {
+                    append_dolphin_lifecycle_log(
+                        &lifecycle_log,
+                        &format!("offline process monitor failed error={error}"),
+                    );
+                    break None;
+                }
+            }
+        };
+        append_dolphin_lifecycle_log(
+            &lifecycle_log,
+            &format!("offline process exited id={emitted_id} status={exit:?}"),
+        );
+        let _ = fs::remove_file(ticket_path);
+        let _ = fs::remove_file(status_path);
+        if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
+            if active
+                .as_ref()
+                .is_some_and(|process| process.id == emitted_id)
+            {
+                active.take();
+            }
+        }
+        let _ = app.emit(
+            "dolphin-exited",
+            DolphinExited {
+                match_id: emitted_id,
+                result: if exit.as_ref().is_some_and(|status| status.success()) {
+                    "normal".into()
+                } else {
+                    "error".into()
+                },
+                exit_code: exit.and_then(|status| status.code()),
+            },
+        );
+    });
+    Ok(launch_id)
+}
+
+#[tauri::command]
 fn launch_replay(
     app: tauri::AppHandle,
     process_state: State<'_, DolphinProcessState>,
@@ -5142,6 +5460,7 @@ pub fn run() {
             export_game_config,
             cancel_game_config_export,
             launch_dolphin,
+            launch_offline_game,
             stop_dolphin,
             list_replays,
             launch_replay,

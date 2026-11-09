@@ -43,6 +43,8 @@ try {
   Write-TestFile (Join-Path $install 'GameConfigs\official-game\game.json') 'old-official'
   Write-TestFile (Join-Path $install 'GameConfigs\official-game\custom-user-file.ini') 'custom-nested'
   New-Item -ItemType Directory -Path (Join-Path $install 'GameConfigs\empty-custom-folder') -Force | Out-Null
+  Write-TestFile (Join-Path $install 'GameConfigs\vbrawl-netplay-launcher\game.json') 'retired-netplay'
+  Write-TestFile (Join-Path $install 'GameConfigs\vbrawl-offline-launcher\game.json') 'retired-offline'
 
   Write-TestFile (Join-Path $payloadRoot 'Brawlback Client.exe') 'new-client'
   Write-TestFile (Join-Path $payloadRoot 'Dolphin\Dolphin.exe') 'new-dolphin'
@@ -84,6 +86,11 @@ try {
   Assert-FileValue (Join-Path $install 'GameConfigs\new-official-game\game.json') 'new-game'
   if (-not (Test-Path -LiteralPath (Join-Path $install 'GameConfigs\empty-custom-folder') -PathType Container)) {
     throw 'An empty custom GameConfigs directory was deleted'
+  }
+  foreach ($retiredConfig in @('vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
+    if (Test-Path -LiteralPath (Join-Path $install "GameConfigs\$retiredConfig")) {
+      throw "The retired bundled config $retiredConfig survived the update"
+    }
   }
   if (Get-ChildItem -LiteralPath $install -Force | Where-Object Name -Like '.brawlback-update-backup-*') {
     throw 'The updater left a transaction backup behind'
