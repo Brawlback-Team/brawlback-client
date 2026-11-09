@@ -113,9 +113,10 @@ export function MainView(props: MainViewProps) {
   </main>;
 }
 
-/** The lobby the menu's player can be invited to: the one you're in, if it has room and they aren't in it. */
+/** The lobby the menu's player can be invited to: the one you're in, if it has room, they aren't in it, and they aren't away. */
 function invitableLobby(lobby: GameLobbyState | null, player: User): GameLobbySummary | null {
   if (!lobby || lobby.members.length >= lobby.lobby.max_players) return null;
+  if (player.availability === "away") return null;
   if (lobby.members.some((member) => member.id === player.id)) return null;
   return lobby.lobby;
 }
@@ -448,6 +449,18 @@ function ReplayView(props: MainViewProps) {
   </section>;
 }
 
-function PlayerChallengeMenu({ menu, game, gameOptions, isGameAvailable, onGameChange, onChallenge }: { menu: PlayerMenu; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void }) {
-  return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}><p>CHALLENGE {menu.player.display_name.toUpperCase()}<ConnectionIcon type={menu.player.connection_type} /></p><label>Game<GameSelector value={game} onChange={onGameChange} isAvailable={isGameAvailable} options={gameOptions} /></label><button className="primary" disabled={!isGameAvailable(game)} onClick={() => onChallenge(menu.player)}>Send challenge</button></div>;
+function PlayerChallengeMenu({ menu, game, gameOptions, isGameAvailable, inLobby, inviteLobby, onGameChange, onChallenge, onInvite }: { menu: PlayerMenu; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; inLobby: boolean; inviteLobby: GameLobbySummary | null; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void; onInvite: (player: User) => void }) {
+  const away = menu.player.availability === "away";
+  return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}>
+    <p>CHALLENGE {menu.player.display_name.toUpperCase()}<ConnectionIcon type={menu.player.connection_type} /></p>
+    <label>Game<GameSelector value={game} onChange={onGameChange} disabled={away} isAvailable={isGameAvailable} options={gameOptions} /></label>
+    {away && <span className="player-away-note">This player is away</span>}
+    {/* Like Find match, challenges are off while you are in a custom lobby. */}
+    <button className="primary" disabled={away || inLobby || !isGameAvailable(game)} title={inLobby ? "Leave your lobby to send a challenge" : undefined} onClick={() => onChallenge(menu.player)}>Send challenge</button>
+    {inviteLobby && (
+      <button className="player-menu-invite" title={`Invite to ${inviteLobby.name}`} onClick={() => onInvite(menu.player)}>
+        Invite to lobby
+      </button>
+    )}
+  </div>;
 }

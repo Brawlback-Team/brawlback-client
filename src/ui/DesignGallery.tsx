@@ -16,7 +16,7 @@ const users: User[] = [
   self,
   { id: "2", username: "whitepoison", display_name: "WhiteTPoison" },
   { id: "3", username: "pine", display_name: "PiNE" },
-  { id: "4", username: "long", display_name: "A Very Long Player Name Used For Overflow" },
+  { id: "4", username: "long", display_name: "A Very Long Player Name Used For Overflow", availability: "away" },
 ];
 const lobbies: GameLobbySummary[] = [
   { id: "open", name: "Tournament warmups", game: "project-plus", players: 3, max_players: 4, password_protected: false, members: users.slice(1) },
