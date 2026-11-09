@@ -2771,6 +2771,7 @@ struct ManagedOfflineLaunchTicketV1 {
     controller_tag: String,
     controller_profile: String,
     status_path: String,
+    control_path: String,
     aspect_ratio: u8,
     video_backend: String,
     internal_resolution: u8,
@@ -2866,6 +2867,7 @@ fn prepare_offline_launch_ticket(
         controller_tag: request.controller_tag,
         controller_profile: request.controller_profile,
         status_path,
+        control_path: String::new(),
         aspect_ratio: request.aspect_ratio,
         video_backend: request.video_backend,
         internal_resolution: request.internal_resolution,
@@ -3931,6 +3933,7 @@ mod game_launch_tests {
             controller_tag: "P1".into(),
             controller_profile: "001122".into(),
             status_path: "offline.status.json".into(),
+            control_path: "offline.control.json".into(),
             aspect_ratio: 5,
             video_backend: "Vulkan".into(),
             internal_resolution: 1,
@@ -5220,6 +5223,7 @@ fn stop_active_dolphin_for_client_exit(app: &tauri::AppHandle) {
 fn launch_offline_game(
     app: tauri::AppHandle,
     process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
     request: OfflineLaunchRequest,
 ) -> Result<String, String> {
     let mut active = process_state
@@ -5229,6 +5233,7 @@ fn launch_offline_game(
     if active.is_some() {
         return Err("Dolphin is already running".into());
     }
+    ensure_dolphin_configure_closed(&configure_state)?;
     let executable = bundled_dolphin_path()?;
     let launch_id = format!("offline-{}", unique_launch_suffix()?);
     let ticket_dir = app
@@ -5240,11 +5245,13 @@ fn launch_offline_game(
     let ticket_path = ticket_dir.join(format!("{launch_id}.json"));
     let status_path = ticket_dir.join(format!("{launch_id}.status.json"));
     let _ = fs::remove_file(&status_path);
-    let ticket = prepare_offline_launch_ticket(
+    let control = create_dolphin_control(&ticket_dir, &launch_id, &launch_id);
+    let mut ticket = prepare_offline_launch_ticket(
         request,
         launch_id.clone(),
         status_path.to_string_lossy().into_owned(),
     )?;
+    ticket.control_path = control.path.to_string_lossy().into_owned();
     publish_launch_ticket(&ticket_path, &ticket)?;
 
     let lifecycle_log = executable
@@ -5275,12 +5282,26 @@ fn launch_offline_game(
         id: launch_id.clone(),
         stop_request: Arc::clone(&stop_request),
         lifecycle_log_path: lifecycle_log.clone(),
+        control: Arc::clone(&control),
     });
     drop(active);
+    let _ = app.emit("dolphin-game-running", true);
 
     let emitted_id = launch_id.clone();
     thread::spawn(move || {
+        let mut last_status_sequence = 0;
+        let mut last_settings = None;
         let exit = loop {
+            if let Some(status) = fs::read(&status_path)
+                .ok()
+                .and_then(|encoded| serde_json::from_slice::<DolphinStatus>(&encoded).ok())
+                .filter(|status| {
+                    status.match_id == emitted_id && status.sequence > last_status_sequence
+                })
+            {
+                last_status_sequence = status.sequence;
+                forward_dolphin_settings(&app, &status, &control, &mut last_settings);
+            }
             if stop_request.load(Ordering::Acquire) != STOP_NONE {
                 append_dolphin_lifecycle_log(
                     &lifecycle_log,
@@ -5307,12 +5328,14 @@ fn launch_offline_game(
         );
         let _ = fs::remove_file(ticket_path);
         let _ = fs::remove_file(status_path);
+        let _ = fs::remove_file(&control.path);
         if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
             if active
                 .as_ref()
                 .is_some_and(|process| process.id == emitted_id)
             {
                 active.take();
+                let _ = app.emit("dolphin-game-running", false);
             }
         }
         let _ = app.emit(
