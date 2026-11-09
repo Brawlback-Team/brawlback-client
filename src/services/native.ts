@@ -259,6 +259,32 @@ export function launchDolphinMatch(
   });
 }
 
+export function launchOfflineGame(
+  game: string,
+  settings: ClientSettings,
+  { customGame, baseDiscPath, supportsControllerTags }: LaunchGameFiles,
+): Promise<string> {
+  const controllerTag = controllerTagSessionFields(settings, Boolean(supportsControllerTags));
+  return invoke<string>("launch_offline_game", {
+    request: {
+      game,
+      startFullscreen: settings.startFullscreen,
+      aspectRatio: settings.aspectRatio,
+      videoBackend: settings.videoBackend,
+      internalResolution: settings.internalResolution,
+      controllerType: settings.controllerType,
+      disableProjectPlusMusic: settings.disableProjectPlusMusic,
+      baseDiscPath: baseDiscPath ?? "",
+      projectPlusSdPath: settings.projectPlusSdPath,
+      customGamePath: customGame?.path ?? "",
+      customGameId: customGame?.gameId ?? "",
+      customGameRevision: customGame?.revision ?? 0,
+      controllerTag: controllerTag.controller_tag,
+      controllerProfile: controllerTag.controller_profile,
+    },
+  });
+}
+
 export interface MatchSessionConfig {
   frameBoundary: FrameBoundary;
 }

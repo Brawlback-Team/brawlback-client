@@ -99,20 +99,13 @@ const matchFound = {
   game: "project-plus",
   input_delay_mode: "safe",
   frame_boundary: 1,
-  disable_project_plus_music: true,
 };
 
 assert.equal(parseServerEvent(matchFound).frame_boundary, 1);
-assert.equal(parseServerEvent(matchFound).disable_project_plus_music, true);
 assert.throws(
   () => parseServerEvent({ ...matchFound, frame_boundary: undefined }),
   /invalid match_found contract: frame_boundary/,
 );
-assert.throws(
-  () => parseServerEvent({ ...matchFound, disable_project_plus_music: undefined }),
-  /invalid match_found contract: disable_project_plus_music/,
-);
-
 const matchProbe = {
   type: "match_probe",
   candidate_id: "candidate-fixture",
@@ -137,7 +130,6 @@ const proposal = matchmaking.buildSessionProposal({
   inputDelayMode: "safe",
   rollback: { rollback_window_override: 5 },
   frameBoundary: 4,
-  disableProjectPlusMusic: true,
   controllerType: "gamecube",
   controllerTag: { controller_tag: "P1", controller_profile: "001122" },
 });
@@ -151,7 +143,6 @@ assert.deepEqual(matchmaking.buildQueueJoinRequest("project-plus", { gameHash: "
   input_delay_mode: "safe",
   rollback_window_override: 5,
   frame_boundary: 4,
-  disable_project_plus_music: true,
   controller_type: "gamecube",
   controller_tag: "P1",
   controller_profile: "001122",
@@ -176,8 +167,12 @@ const settings = {
 const launchRequest = launchContract.buildManagedLaunchRequest(matchFound, settings);
 assert.equal(launchRequest.assignment.frame_boundary, 1);
 assert.equal(launchRequest.assignment.contract_version, 1);
-assert.equal(launchRequest.assignment.disable_project_plus_music, true);
-assert.equal(Object.hasOwn(launchRequest, "disableProjectPlusMusic"), false);
+assert.equal(Object.hasOwn(launchRequest.assignment, "disable_project_plus_music"), false);
+assert.equal(launchRequest.disableProjectPlusMusic, false);
+assert.equal(
+  launchContract.buildManagedLaunchRequest(matchFound, { ...settings, disableProjectPlusMusic: true }).disableProjectPlusMusic,
+  true,
+);
 assert.equal(Object.hasOwn(launchRequest, "frame_boundary"), false);
 assert.equal(launchRequest.baseDiscPath, "fixture.iso");
 assert.equal(launchContract.buildManagedLaunchRequest(matchFound, settings, { baseDiscPath: "other.iso" }).baseDiscPath, "other.iso");

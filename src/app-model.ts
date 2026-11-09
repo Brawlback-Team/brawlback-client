@@ -269,6 +269,7 @@ export const defaultSettings: ClientSettings = {
   latencyOverrideDelay: 1,
   latencyOverrideRollback: 5,
   maximumMatchPingMs: 150,
+  availability: "online",
   brawlIsoPath: "",
   projectPlusSdPath: "",
   otherGamesPath: "",
