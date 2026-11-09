@@ -53,7 +53,7 @@ import {
   downloadClientUpdate,
   installClientUpdate,
   launchDolphinMatch,
-  launchOffline,
+  launchOfflineGame,
   launchReplay,
   listGameConfigs,
   listReplays,
@@ -141,6 +141,7 @@ function App() {
   const [passwordLobby, setPasswordLobby] = useState<GameLobbySummary | null>(null);
   const [match, setMatch] = useState<MatchFound | null>(null);
   const [launchState, setLaunchState] = useState<LaunchState>("idle");
+  const [offlineLaunchState, setOfflineLaunchState] = useState<"idle" | "launching" | "running">("idle");
   const [incomingChallenge, setIncomingChallenge] = useState<IncomingChallenge | null>(null);
   const [outgoingChallenge, setOutgoingChallenge] = useState<OutgoingChallenge | null>(null);
   const [playerMenu, setPlayerMenu] = useState<PlayerMenu | null>(null);
@@ -162,6 +163,7 @@ function App() {
   const gameDefinitionsRef = useRef<Map<string, GameDefinition>>(new Map());
   const dolphinGamesRef = useRef<DolphinGame[]>([]);
   const launchedMatchesRef = useRef<Set<string>>(new Set());
+  const offlineLaunchIdRef = useRef("");
   const pendingMatchProbeRef = useRef<MatchProbe | null>(null);
   const queueAttemptRef = useRef(0);
   const challengeAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -206,6 +208,13 @@ function App() {
     void subscribeDolphinExit((payload) => {
       if (payload.matchId.startsWith("replay-")) {
         if (payload.result !== "normal") setError(`Replay playback ended unexpectedly${payload.exitCode === null ? "" : ` (code ${payload.exitCode})`}`);
+        return;
+      }
+      if (payload.matchId.startsWith("offline-")) {
+        if (offlineLaunchIdRef.current === payload.matchId) offlineLaunchIdRef.current = "";
+        setOfflineLaunchState("idle");
+        if (payload.result !== "normal" && payload.result !== "cancelled")
+          setError(`Offline game ended unexpectedly${payload.exitCode === null ? "" : ` (code ${payload.exitCode})`}`);
         return;
       }
       if (payload.result === "restart") return;
@@ -275,7 +284,17 @@ function App() {
   useEffect(() => {
     let disposed = false;
     const minimumBootDisplay = new Promise<void>((resolve) => window.setTimeout(resolve, 800));
-    const stateLoad = Promise.all([loadClientState(), testServerOverride(), testPlayerNumber()])
+    const stateLoad = Promise.all([
+      loadClientState().catch((reason) => {
+        throw new Error(`Could not load local client settings: ${String(reason)}`);
+      }),
+      testServerOverride().catch((reason) => {
+        throw new Error(`Could not read the local test-server override: ${String(reason)}`);
+      }),
+      testPlayerNumber().catch((reason) => {
+        throw new Error(`Could not read the local test player: ${String(reason)}`);
+      }),
+    ])
       .then(async ([state, localServerOverride, localTestPlayer]) => {
         testServerOverrideRef.current = localServerOverride;
         const loadedSettings: ClientSettings = {
@@ -314,6 +333,7 @@ function App() {
           maximumMatchPingMs: Number.isInteger(state.settings?.maximumMatchPingMs) && state.settings.maximumMatchPingMs >= 50 && state.settings.maximumMatchPingMs <= 500
             ? state.settings.maximumMatchPingMs
             : defaultSettings.maximumMatchPingMs,
+          availability: state.settings?.availability === "away" ? "away" : "online",
           brawlIsoPath: state.settings?.brawlIsoPath ?? defaultSettings.brawlIsoPath,
           projectPlusSdPath: state.settings?.projectPlusSdPath ?? defaultSettings.projectPlusSdPath,
           otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
@@ -327,7 +347,9 @@ function App() {
         let loadedUser = state.user ?? null;
         if (localServerOverride) {
           if (!localTestPlayer) throw new Error("The local test client is missing its player number");
-          const session = await createLocalTestSession(loadedSettings, localTestPlayer);
+          const session = await createLocalTestSession(loadedSettings, localTestPlayer).catch((reason) => {
+            throw new Error(`Could not connect to the local test server at ${localServerOverride}: ${String(reason)}`);
+          });
           loadedToken = session.token;
           loadedUser = session.user;
         }
@@ -353,7 +375,7 @@ function App() {
           window.clearTimeout(timeout);
         }
       })
-      .catch((reason) => setError(`Could not load local client settings: ${String(reason)}`));
+      .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
     void Promise.all([stateLoad, minimumBootDisplay]).then(() => {
       if (!disposed) setStateLoaded(true);
     });
@@ -523,6 +545,14 @@ function App() {
   }, [connected]);
 
   useEffect(() => {
+    if (!connected || socketRef.current?.readyState !== WebSocket.OPEN) return;
+    socketRef.current.send(JSON.stringify({
+      action: "availability_update",
+      availability: settings.availability,
+    }));
+  }, [connected, settings.availability]);
+
+  useEffect(() => {
     if (!connected) return;
     const timer = window.setTimeout(() => {
       if (socketRef.current?.readyState === WebSocket.OPEN)
@@ -674,6 +704,24 @@ function App() {
       setGameLobby((current) => current ? { ...current, members: current.members.map((member) => member.id === event.user.id ? event.user : member) } : current);
       setIncomingChallenge((current) => current?.from.id === event.user.id ? { ...current, from: event.user } : current);
       setPlayerMenu((current) => current?.player.id === event.user.id ? { ...current, player: event.user } : current);
+      return;
+    }
+    if (event.type === "availability_updated") {
+      const updateAvailability = (present: User): User => present.id === event.user_id
+        ? { ...present, availability: event.availability }
+        : present;
+      setUser((current) => current ? updateAvailability(current) : current);
+      setOnline((current) => {
+        const present = current.get(event.user_id);
+        if (!present) return current;
+        const next = new Map(current);
+        next.set(event.user_id, updateAvailability(present));
+        return next;
+      });
+      setGameLobby((current) => current ? { ...current, members: current.members.map(updateAvailability) } : current);
+      setIncomingChallenge((current) => current?.from.id === event.user_id ? { ...current, from: updateAvailability(current.from) } : current);
+      setOutgoingChallenge((current) => current?.to.id === event.user_id ? { ...current, to: updateAvailability(current.to) } : current);
+      setPlayerMenu((current) => current?.player.id === event.user_id ? { ...current, player: updateAvailability(current.player) } : current);
       return;
     }
     if (event.type === "chat") {
@@ -839,7 +887,6 @@ function App() {
       inputDelayMode: SAFE_LATENCY_MODE,
       rollback: rollbackWindowProposal(settingsRef.current),
       frameBoundary: sessionConfig.frameBoundary,
-      disableProjectPlusMusic: settingsRef.current.disableProjectPlusMusic,
       controllerType: controllerTypeForSession(settingsRef.current),
       controllerTag: controllerTagSessionFields(settingsRef.current, Boolean(gameDefinitionsRef.current.get(game)?.controllerTags)),
     });
@@ -922,6 +969,11 @@ function App() {
   }
 
   async function challengePlayer(player: User) {
+    if (player.availability === "away") {
+      setError("This player is away");
+      setPlayerMenu(null);
+      return;
+    }
     if (reportUnavailable(challengeGame)) return;
     try {
       send({ action: "challenge_send", target_player_id: player.id, game: challengeGame, ...(await sessionProposal(challengeGame)) });
@@ -954,6 +1006,20 @@ function App() {
       launchedMatchesRef.current.delete(ticket.match_id);
       setLaunchState("failed");
       setError(String(reason));
+    }
+  }
+
+  async function playOffline() {
+    if (reportUnavailable(queueGame)) return;
+    setOfflineLaunchState("launching");
+    setError("");
+    try {
+      const launchId = await launchOfflineGame(queueGame, settingsRef.current, launchFiles(queueGame));
+      offlineLaunchIdRef.current = launchId;
+      setOfflineLaunchState("running");
+    } catch (reason) {
+      setOfflineLaunchState("idle");
+      setError(`Could not start offline game: ${String(reason)}`);
     }
   }
 
@@ -1010,15 +1076,6 @@ function App() {
       await launchReplay(replay, settingsRef.current, launchFiles(replay.gameKey));
     } catch (reason) {
       setError(`Could not play replay: ${String(reason)}`);
-    }
-  }
-
-  async function playOffline() {
-    setError("");
-    try {
-      await launchOffline(queueGame, settingsRef.current, launchFiles(queueGame));
-    } catch (reason) {
-      setError(`Could not start offline play: ${String(reason)}`);
     }
   }
 
@@ -1191,6 +1248,7 @@ function App() {
       partySize={partySize}
       match={match}
       launchState={launchState}
+      offlineLaunchState={offlineLaunchState}
       gameLobbies={filteredGameLobbies}
       gameLobbyFilter={gameLobbyFilter}
       gameLobby={gameLobby}
@@ -1214,6 +1272,11 @@ function App() {
       onSignOut={() => void signOut()}
       onOpenSettings={() => { setSettingsSection("netplay"); setShowSettings(true); }}
       onOpenProfile={() => { setSettingsSection("profile"); setShowSettings(true); }}
+      onAvailabilityChange={(availability) => {
+        const updatedSettings = { ...settingsRef.current, availability };
+        settingsRef.current = updatedSettings;
+        setSettings(updatedSettings);
+      }}
       onDismissError={() => setError("")}
       onSendChat={submitChat}
       onQueueGameChange={setQueueGame}
@@ -1236,6 +1299,7 @@ function App() {
       onOpenSetup={() => setShowSetup(true)}
       onRetryLaunch={() => void retryDolphinLaunch()}
       onLeaveMatch={() => void leaveFailedMatch()}
+      onPlayOffline={() => void playOffline()}
       onGameLobbyFilterChange={setGameLobbyFilter}
       onOpenCreateLobby={() => setShowCreateLobby(true)}
       onJoinLobby={joinGameLobby}
@@ -1247,7 +1311,6 @@ function App() {
       onReplayFilterChange={setReplayFilter}
       onRefreshReplays={() => void refreshReplays()}
       onPlayReplay={(replay) => void playReplay(replay)}
-      onPlayOffline={() => void playOffline()}
       onChallengeGameChange={setChallengeGame}
       onChallengePlayer={challengePlayer}
     />

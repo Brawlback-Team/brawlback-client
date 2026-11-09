@@ -23,6 +23,7 @@ export function buildManagedLaunchRequest(
     enableNetplayReplays: settings.enableNetplayReplays,
     enableRandomInputs: settings.enableRandomInputs,
     remoteRamMatch: settings.remoteRamMatch,
+    disableProjectPlusMusic: settings.disableProjectPlusMusic,
     startFullscreen: settings.startFullscreen,
     aspectRatio: settings.aspectRatio,
     videoBackend: settings.videoBackend,

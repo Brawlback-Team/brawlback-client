@@ -11,7 +11,7 @@ import {
   type QueueState,
   type ReplayEntry,
 } from "../app-model";
-import type { GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, User } from "../types";
+import type { Availability, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, User } from "../types";
 import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
 
 
@@ -37,6 +37,7 @@ export interface MainViewProps {
   maximumMatchPingMs: number;
   match: MatchFound | null;
   launchState: LaunchState;
+  offlineLaunchState: "idle" | "launching" | "running";
   gameLobbies: GameLobbySummary[];
   gameLobbyFilter: string;
   gameLobby: GameLobbyState | null;
@@ -57,6 +58,7 @@ export interface MainViewProps {
   onSignOut: () => void;
   onOpenSettings: () => void;
   onOpenProfile: () => void;
+  onAvailabilityChange: (availability: Availability) => void;
   onDismissError: () => void;
   onSendChat: (body: string) => boolean;
   onQueueGameChange: (game: GameId) => void;
@@ -64,10 +66,10 @@ export interface MainViewProps {
   onLatencyOverrideChange: (override: { enabled: boolean; delay: number; rollback: number }) => void;
   onMaximumMatchPingChange: (pingMs: number) => void;
   onToggleQueue: () => void;
-  onPlayOffline?: () => void;
   onOpenSetup: () => void;
   onRetryLaunch: () => void;
   onLeaveMatch: () => void;
+  onPlayOffline: () => void;
   onGameLobbyFilterChange: (filter: string) => void;
   onOpenCreateLobby: () => void;
   onJoinLobby: (lobby: GameLobbySummary) => void;
@@ -130,12 +132,12 @@ function Sidebar(props: MainViewProps) {
       </div>
       <div className="player-list-scroll">
         {visibleUsers.length === 0 && <p className="player-filter-empty">{props.playerFilter ? "No matching players" : "No other players online"}</p>}
-        {visibleUsers.map((player) => <div className="player-row" key={player.id} onContextMenu={(event) => {
+        {visibleUsers.map((player) => <div className={`player-row${player.availability === "away" ? " away" : ""}`} key={player.id} onContextMenu={(event) => {
           event.preventDefault();
           props.onPlayerMenuOpen(player, event.clientX, event.clientY);
         }}>
           <UserAvatar user={player} />
-          <div><strong><CountryFlag code={player.country_code} />{player.display_name}<ConnectionIcon type={player.connection_type} /></strong></div>
+          <div><strong><CountryFlag code={player.country_code} />{player.display_name}<ConnectionIcon type={player.connection_type} /></strong>{player.availability === "away" && <small>Away</small>}</div>
         </div>)}
       </div>
     </section> : <section className="replay-folders" aria-label="Replay folders">
@@ -147,9 +149,15 @@ function Sidebar(props: MainViewProps) {
     </section>}
     <div className="profile">
       <div className="profile-status">
-        <span className={`profile-status-text ${props.connected ? "online" : "offline"}`}>
-          {props.connected ? "Connected" : "Offline"}
-        </span>
+        <label className={`profile-availability ${props.connected ? props.user.availability ?? "online" : "offline"}`}>
+          <span className="sr-only">Availability</span>
+          <select value={props.connected ? props.user.availability ?? "online" : "offline"} disabled={!props.connected} onChange={(event) => props.onAvailabilityChange(event.target.value as Availability)}>
+            {!props.connected && <option value="offline">Offline</option>}
+            <option value="online">Online</option>
+            <option value="away">Away</option>
+          </select>
+          <Icon name="chevron-down" />
+        </label>
       </div>
       <div className="profile-player">
         <button type="button" className="profile-avatar-button" onClick={props.onOpenProfile} aria-label="Open profile settings" title="Profile settings"><UserAvatar user={props.user} /></button>
@@ -209,7 +217,8 @@ function ChatComposer({ coolingDown, onSend }: { coolingDown: boolean; onSend: (
 
 function MatchPanel(props: MainViewProps) {
   const [latencyOpen, setLatencyOpen] = useState(false);
-  const unavailableDuringGame = Boolean(props.match) || ["connecting", "launching", "started"].includes(props.launchState);
+  const offlineActive = props.offlineLaunchState !== "idle";
+  const unavailableDuringGame = Boolean(props.match) || offlineActive || ["connecting", "launching", "started"].includes(props.launchState);
   const queueActive = props.queueState === "verifying" || props.queueState === "searching" || props.queueState === "checking";
   const latencyDisabled = queueActive || Boolean(props.gameLobby);
   const [tab, setTab] = useState<"netplay" | "offline">("netplay");
@@ -233,7 +242,7 @@ function MatchPanel(props: MainViewProps) {
           </div>}
           <button
             className={queueActive ? "danger large" : "primary large"}
-            disabled={Boolean(props.gameLobby)}
+            disabled={Boolean(props.gameLobby) || offlineActive}
             onClick={!queueActive && !props.isGameAvailable(props.queueGame) ? props.onOpenSetup : props.onToggleQueue}
           >{queueActive ? "Cancel search" : props.isGameAvailable(props.queueGame) ? "Find match" : "Set Game Path"}</button>
         </> : <>
@@ -256,9 +265,9 @@ function MatchPanel(props: MainViewProps) {
       <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={queueActive || unavailableDuringGame} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
       <button
         className="primary large"
-        disabled={queueActive || unavailableDuringGame || (props.isGameAvailable(props.queueGame) && !props.onPlayOffline)}
+        disabled={queueActive || unavailableDuringGame}
         onClick={props.isGameAvailable(props.queueGame) ? props.onPlayOffline : props.onOpenSetup}
-      >{props.isGameAvailable(props.queueGame) ? "Play offline" : "Set Game Path"}</button>
+      >{props.offlineLaunchState === "launching" ? <>Starting offline game<AnimatedDots /></> : props.offlineLaunchState === "running" ? "Offline game running" : props.isGameAvailable(props.queueGame) ? "Play offline" : "Set Game Path"}</button>
     </section>}
   </aside>;
 }
@@ -306,5 +315,6 @@ function ReplayView(props: MainViewProps) {
 }
 
 function PlayerChallengeMenu({ menu, game, gameOptions, isGameAvailable, onGameChange, onChallenge }: { menu: PlayerMenu; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void }) {
-  return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}><p>CHALLENGE {menu.player.display_name.toUpperCase()}<ConnectionIcon type={menu.player.connection_type} /></p><label>Game<GameSelector value={game} onChange={onGameChange} isAvailable={isGameAvailable} options={gameOptions} /></label><button className="primary" disabled={!isGameAvailable(game)} onClick={() => onChallenge(menu.player)}>Send challenge</button></div>;
+  const away = menu.player.availability === "away";
+  return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}><p>CHALLENGE {menu.player.display_name.toUpperCase()}<ConnectionIcon type={menu.player.connection_type} /></p><label>Game<GameSelector value={game} onChange={onGameChange} disabled={away} isAvailable={isGameAvailable} options={gameOptions} /></label>{away && <span className="player-away-note">This player is away</span>}<button className="primary" disabled={away || !isGameAvailable(game)} onClick={() => onChallenge(menu.player)}>Send challenge</button></div>;
 }
