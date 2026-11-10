@@ -6,16 +6,18 @@ export interface User {
   country_code?: string;
   avatar_url?: string;
   connection_type?: "wifi" | "ethernet" | null;
+  // Live status, present on directory entries (players list) only.
   activity?: PresenceActivity;
-  muted?: boolean;
+  availability?: Availability;
 }
 
-export type PresenceActivity = "available" | "in_game";
+/** Derived by the server: in a managed or offline game, in a custom lobby, or free. */
+export type PresenceActivity = "available" | "in_lobby" | "in_game";
 
-/** Server-owned player status. `muted` blocks incoming challenges and is independent of activity. */
+/** Server-owned player status. `availability: "away"` (Do Not Disturb) blocks challenges independently of activity. */
 export interface PresenceStatus {
   activity: PresenceActivity;
-  muted: boolean;
+  availability: Availability;
 }
 
 export type Availability = "online" | "away";
@@ -160,8 +162,7 @@ export type ServerEvent =
   | { type: "match_cancelled"; match_id: string; reason: string }
   | MatchFound
   | { type: "error"; error: string }
-  | { type: "connection_type_updated"; user_id: string; connection_type: "wifi" | "ethernet" | null }
-  | { type: "availability_updated"; user_id: string; availability: Availability };
+  | { type: "connection_type_updated"; user_id: string; connection_type: "wifi" | "ethernet" | null };
 
 export interface ClientSettings {
   serverUrl: string;
@@ -183,7 +184,6 @@ export interface ClientSettings {
   latencyOverrideDelay: number;
   latencyOverrideRollback: number;
   maximumMatchPingMs: number;
-  availability: Availability;
   brawlIsoPath: string;
   projectPlusSdPath: string;
   otherGamesPath: string;

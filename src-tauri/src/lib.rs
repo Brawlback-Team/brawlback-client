@@ -1262,8 +1262,6 @@ struct ClientSettings {
     latency_override_rollback: u32,
     #[serde(default = "default_maximum_match_ping_ms")]
     maximum_match_ping_ms: u32,
-    #[serde(default = "default_availability")]
-    availability: String,
     #[serde(default)]
     brawl_iso_path: String,
     #[serde(default)]
@@ -1299,10 +1297,6 @@ fn default_latency_override_rollback() -> u32 {
 
 fn default_maximum_match_ping_ms() -> u32 {
     150
-}
-
-fn default_availability() -> String {
-    "online".into()
 }
 
 fn default_aspect_ratio() -> u8 {
@@ -1407,7 +1401,6 @@ impl Default for ClientSettings {
             latency_override_delay: default_latency_override_delay(),
             latency_override_rollback: default_latency_override_rollback(),
             maximum_match_ping_ms: default_maximum_match_ping_ms(),
-            availability: default_availability(),
             brawl_iso_path: String::new(),
             project_plus_sd_path: String::new(),
             other_games_path: String::new(),
@@ -4465,9 +4458,6 @@ fn load_client_state() -> Result<ClientState, String> {
         state.settings.settings_defaults_version = CLIENT_SETTINGS_DEFAULTS_VERSION;
     }
     state.settings.latency_mode = LatencyMode::Safe;
-    if !matches!(state.settings.availability.as_str(), "online" | "away") {
-        state.settings.availability = default_availability();
-    }
     if !state.settings.brawl_iso_path.is_empty()
         && validate_brawl_iso(Path::new(&state.settings.brawl_iso_path)).is_err()
     {
@@ -4537,9 +4527,6 @@ fn is_loopback_websocket_url(candidate: &str) -> bool {
 #[tauri::command]
 fn save_client_state(mut state: ClientState) -> Result<(), String> {
     state.settings.latency_mode = LatencyMode::Safe;
-    if !matches!(state.settings.availability.as_str(), "online" | "away") {
-        state.settings.availability = default_availability();
-    }
     let path = client_state_path()?;
     let temporary_path = path.with_extension("json.tmp");
     let encoded = serde_json::to_vec_pretty(&state).map_err(|error| error.to_string())?;

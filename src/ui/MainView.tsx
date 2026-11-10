@@ -84,7 +84,6 @@ export interface MainViewProps {
   onChallengeGameChange: (game: GameId) => void;
   onChallengePlayer: (player: User) => void;
   ownStatus: PresenceStatus;
-  onToggleMuted: () => void;
 }
 
 export function MainView(props: MainViewProps) {
@@ -134,12 +133,12 @@ function Sidebar(props: MainViewProps) {
       </div>
       <div className="player-list-scroll">
         {visibleUsers.length === 0 && <p className="player-filter-empty">{props.playerFilter ? "No matching players" : "No other players online"}</p>}
-        {visibleUsers.map((player) => <div className={`player-row${player.availability === "away" ? " away" : ""}`} key={player.id} onContextMenu={(event) => {
+        {visibleUsers.map((player) => <div className={`player-row${challengeBlockReason(player) ? " away" : ""}`} key={player.id} onContextMenu={(event) => {
           event.preventDefault();
           props.onPlayerMenuOpen(player, event.clientX, event.clientY);
         }}>
           <UserAvatar user={player} />
-          <div><strong><CountryFlag code={player.country_code} />{player.display_name}<ConnectionIcon type={player.connection_type} /></strong>{player.availability === "away" && <small>Away</small>}</div>
+          <div><strong><CountryFlag code={player.country_code} />{player.display_name}<ConnectionIcon type={player.connection_type} /></strong><PresenceLabel player={player} /></div>
         </div>)}
       </div>
     </section> : <section className="replay-folders" aria-label="Replay folders">
@@ -151,12 +150,12 @@ function Sidebar(props: MainViewProps) {
     </section>}
     <div className="profile">
       <div className="profile-status">
-        <label className={`profile-availability ${props.connected ? props.user.availability ?? "online" : "offline"}`}>
+        <label className={`profile-availability ${props.connected ? props.ownStatus.availability : "offline"}`} title={props.connected ? "Do not disturb blocks incoming challenges" : undefined}>
           <span className="sr-only">Availability</span>
-          <select value={props.connected ? props.user.availability ?? "online" : "offline"} disabled={!props.connected} onChange={(event) => props.onAvailabilityChange(event.target.value as Availability)}>
+          <select value={props.connected ? props.ownStatus.availability : "offline"} disabled={!props.connected} onChange={(event) => props.onAvailabilityChange(event.target.value as Availability)}>
             {!props.connected && <option value="offline">Offline</option>}
             <option value="online">Online</option>
-            <option value="away">Away</option>
+            <option value="away">Do not disturb</option>
           </select>
           <Icon name="chevron-down" />
         </label>
@@ -306,16 +305,19 @@ function ReplayView(props: MainViewProps) {
   </section>;
 }
 
-/** Why a player can't be challenged right now, or null when they can. */
-function challengeBlockReason(player: User): string | null {
+/** Why a player can't be challenged right now, or null when they can. Mirrors the server's checks. */
+export function challengeBlockReason(player: User): string | null {
   if (player.activity === "in_game") return "In a game";
-  if (player.muted) return "Not accepting challenges";
+  if (player.activity === "in_lobby") return "In a lobby";
+  if (player.availability === "away") return "Do not disturb";
   return null;
 }
 
 function PresenceLabel({ player }: { player: User }) {
-  if (player.activity === "in_game") return <small className="presence-label in-game">In game{player.muted ? " · Do not disturb" : ""}</small>;
-  if (player.muted) return <small className="presence-label muted">Do not disturb</small>;
+  const dnd = player.availability === "away";
+  if (player.activity === "in_game") return <small className="presence-label in-game">In game{dnd ? " · Do not disturb" : ""}</small>;
+  if (player.activity === "in_lobby") return <small className="presence-label in-lobby">In lobby{dnd ? " · Do not disturb" : ""}</small>;
+  if (dnd) return <small className="presence-label muted">Do not disturb</small>;
   return null;
 }
 
