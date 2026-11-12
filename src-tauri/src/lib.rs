@@ -4729,6 +4729,13 @@ async fn refresh_dolphin_game_list(
         {
             command.arg("--brawlback-game-file").arg(file);
         }
+        // Dolphin reads a launcher's banner from the .png beside it, so configs' own launchers
+        // are listed too; the game picker shows them under their config.
+        if let Ok(roots) = game_config_roots() {
+            for file in game_config::config_launcher_files(&roots) {
+                command.arg("--brawlback-game-file").arg(file);
+            }
+        }
         let mut child = command
             .spawn()
             .map_err(|error| format!("Could not refresh Dolphin's game list: {error}"))?;
