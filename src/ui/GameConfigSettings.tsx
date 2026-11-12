@@ -332,6 +332,8 @@ export function GameConfigSettings({ catalog, dolphinGames, callbacks, settings,
   async function importPaths(paths: string[]) {
     if (paths.length === 0 || importing) return;
     setError("");
+    // A new import replaces the last one's results, including its errors.
+    setImportResults([]);
     setImporting(true);
     const results: ImportResult[] = [];
     const toSetUp: GameConfigDocument[] = [];
