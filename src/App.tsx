@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
-import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, MatchProbe, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, ServerEvent, User } from "./types";
+import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, MatchProbe, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, ServerEvent, User } from "./types";
 import {
   buildGameDefinitions,
   defaultSettings,
@@ -87,7 +87,7 @@ import {
 } from "./services/native";
 import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
-import { MainView } from "./ui/MainView";
+import { MainView, challengeBlockReason } from "./ui/MainView";
 import { CreateLobbyDialog, PasswordLobbyDialog } from "./ui/dialogs/LobbyDialogs";
 import { ExportLock, UpdateDialog } from "./ui/dialogs/Overlays";
 import { SettingsDialog, type SettingsSection } from "./ui/dialogs/SettingsDialog";
@@ -133,6 +133,7 @@ function App() {
   const [chatCoolingDown, setChatCoolingDown] = useState(false);
   const [online, setOnline] = useState<Map<string, User>>(new Map());
   const [onlineCount, setOnlineCount] = useState(0);
+  const [ownStatus, setOwnStatus] = useState<PresenceStatus>({ activity: "available", availability: "online" });
   const [playerFilter, setPlayerFilter] = useState("");
   const [gameLobbies, setGameLobbies] = useState<GameLobbySummary[]>([]);
   const [gameLobbyFilter, setGameLobbyFilter] = useState("");
@@ -337,7 +338,6 @@ function App() {
           maximumMatchPingMs: Number.isInteger(state.settings?.maximumMatchPingMs) && state.settings.maximumMatchPingMs >= 50 && state.settings.maximumMatchPingMs <= 500
             ? state.settings.maximumMatchPingMs
             : defaultSettings.maximumMatchPingMs,
-          availability: state.settings?.availability === "away" ? "away" : "online",
           brawlIsoPath: state.settings?.brawlIsoPath ?? defaultSettings.brawlIsoPath,
           projectPlusSdPath: state.settings?.projectPlusSdPath ?? defaultSettings.projectPlusSdPath,
           otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
@@ -550,13 +550,13 @@ function App() {
     };
   }, [connected]);
 
+  // The server can't see offline play, so report it; it shows this player as "in game" to others.
+  // Re-sent on every (re)connect because the server clears it when a connection ends.
+  const offlineGameActive = offlineLaunchState !== "idle";
   useEffect(() => {
     if (!connected || socketRef.current?.readyState !== WebSocket.OPEN) return;
-    socketRef.current.send(JSON.stringify({
-      action: "availability_update",
-      availability: settings.availability,
-    }));
-  }, [connected, settings.availability]);
+    socketRef.current.send(JSON.stringify({ action: "offline_game_update", active: offlineGameActive }));
+  }, [connected, offlineGameActive]);
 
   useEffect(() => {
     if (!connected) return;
@@ -650,11 +650,16 @@ function App() {
         : event.user);
       setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
       setOnlineCount(event.online_count);
+      setOwnStatus(event.status ?? { activity: "available", availability: "online" });
       setChat(event.history.map((message, index) => ({
         key: `history-${message.sent_at}-${index}`,
         author: message.user.display_name,
         body: message.body,
       })));
+      return;
+    }
+    if (event.type === "presence_status") {
+      setOwnStatus(event.status);
       return;
     }
     if (event.type === "lobby_snapshot") {
@@ -674,7 +679,21 @@ function App() {
     }
     if (event.type === "presence_summary") {
       setOnlineCount(event.online_count);
-      if (socketRef.current?.readyState === WebSocket.OPEN) {
+      const statusUpdates = event.status_updates ?? [];
+      if (statusUpdates.length > 0) {
+        setOnline((current) => {
+          let next: Map<string, User> | null = null;
+          for (const { user_id, activity, availability } of statusUpdates) {
+            const existing = current.get(user_id);
+            if (!existing) continue;
+            next ??= new Map(current);
+            next.set(user_id, { ...existing, activity, availability });
+          }
+          return next ?? current;
+        });
+      }
+      // Status-only batches are patched above; only joins/leaves need a fresh directory page.
+      if (event.membership_changed !== false && socketRef.current?.readyState === WebSocket.OPEN) {
         socketRef.current.send(JSON.stringify({ action: "players_search", query: playerFilterRef.current.trim() }));
       }
       return;
@@ -733,24 +752,6 @@ function App() {
       setIncomingChallenge((current) => current?.from.id === event.user.id ? { ...current, from: event.user } : current);
       setIncomingLobbyInvite((current) => current?.from.id === event.user.id ? { ...current, from: event.user } : current);
       setPlayerMenu((current) => current?.player.id === event.user.id ? { ...current, player: event.user } : current);
-      return;
-    }
-    if (event.type === "availability_updated") {
-      const updateAvailability = (present: User): User => present.id === event.user_id
-        ? { ...present, availability: event.availability }
-        : present;
-      setUser((current) => current ? updateAvailability(current) : current);
-      setOnline((current) => {
-        const present = current.get(event.user_id);
-        if (!present) return current;
-        const next = new Map(current);
-        next.set(event.user_id, updateAvailability(present));
-        return next;
-      });
-      setGameLobby((current) => current ? { ...current, members: current.members.map(updateAvailability) } : current);
-      setIncomingChallenge((current) => current?.from.id === event.user_id ? { ...current, from: updateAvailability(current.from) } : current);
-      setOutgoingChallenge((current) => current?.to.id === event.user_id ? { ...current, to: updateAvailability(current.to) } : current);
-      setPlayerMenu((current) => current?.player.id === event.user_id ? { ...current, player: updateAvailability(current.player) } : current);
       return;
     }
     if (event.type === "chat") {
@@ -1009,8 +1010,9 @@ function App() {
   }
 
   async function challengePlayer(player: User) {
-    if (player.availability === "away") {
-      setError("This player is away");
+    const blocked = challengeBlockReason(player);
+    if (blocked) {
+      setError(`Can't challenge ${player.display_name}: ${blocked.toLowerCase()}`);
       setPlayerMenu(null);
       return;
     }
@@ -1350,11 +1352,7 @@ function App() {
       onSignOut={() => void signOut()}
       onOpenSettings={() => { setSettingsSection("netplay"); setShowSettings(true); }}
       onOpenProfile={() => { setSettingsSection("profile"); setShowSettings(true); }}
-      onAvailabilityChange={(availability) => {
-        const updatedSettings = { ...settingsRef.current, availability };
-        settingsRef.current = updatedSettings;
-        setSettings(updatedSettings);
-      }}
+      onAvailabilityChange={(availability) => send({ action: "availability_update", availability })}
       onDismissError={() => setError("")}
       onSendChat={submitChat}
       onQueueGameChange={setQueueGame}
@@ -1393,6 +1391,7 @@ function App() {
       onPlayReplay={(replay) => void playReplay(replay)}
       onChallengeGameChange={setChallengeGame}
       onChallengePlayer={challengePlayer}
+      ownStatus={ownStatus}
     />
     {loginTransition !== "idle" && <LoginTransition fading={loginTransition === "fade"} />}
     {overlays}

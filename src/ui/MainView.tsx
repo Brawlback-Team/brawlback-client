@@ -11,7 +11,7 @@ import {
   type QueueState,
   type ReplayEntry,
 } from "../app-model";
-import type { Availability, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, User } from "../types";
+import type { Availability, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, User } from "../types";
 import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
 
 
@@ -88,6 +88,7 @@ export interface MainViewProps {
   onPlayReplay: (replay: ReplayEntry) => void;
   onChallengeGameChange: (game: GameId) => void;
   onChallengePlayer: (player: User) => void;
+  ownStatus: PresenceStatus;
 }
 
 export function MainView(props: MainViewProps) {
@@ -101,11 +102,12 @@ export function MainView(props: MainViewProps) {
     {props.activeView === "lobby" ? <PlayView {...props} /> : <ReplayView {...props} />}
     {props.playerMenu && <PlayerChallengeMenu
       menu={props.playerMenu}
+      livePlayer={props.users.find((player) => player.id === props.playerMenu?.player.id)}
       game={props.challengeGame}
       gameOptions={props.gameOptions}
       isGameAvailable={props.isGameAvailable}
       inLobby={Boolean(props.gameLobby)}
-      inviteLobby={invitableLobby(props.gameLobby, props.playerMenu.player)}
+      gameLobby={props.gameLobby}
       onGameChange={props.onChallengeGameChange}
       onChallenge={props.onChallengePlayer}
       onInvite={props.onInvitePlayerToLobby}
@@ -183,12 +185,12 @@ function Sidebar(props: MainViewProps) {
       </div>
       <div className="player-list-scroll">
         {visibleUsers.length === 0 && <p className="player-filter-empty">{props.playerFilter ? "No matching players" : "No other players online"}</p>}
-        {visibleUsers.map((player) => <div className={`player-row${player.availability === "away" ? " away" : ""}`} key={player.id} onContextMenu={(event) => {
+        {visibleUsers.map((player) => <div className={`player-row${challengeBlockReason(player) ? " away" : ""}`} key={player.id} onContextMenu={(event) => {
           event.preventDefault();
           props.onPlayerMenuOpen(player, event.clientX, event.clientY);
         }}>
           <UserAvatar user={player} />
-          <div><strong><CountryFlag code={player.country_code} />{player.display_name}<ConnectionIcon type={player.connection_type} /></strong>{player.availability === "away" && <small>Away</small>}</div>
+          <div><strong><CountryFlag code={player.country_code} />{player.display_name}<ConnectionIcon type={player.connection_type} /></strong><PresenceLabel player={player} /></div>
         </div>)}
       </div>
     </section> : <section className="replay-folders" aria-label="Replay folders">
@@ -200,12 +202,12 @@ function Sidebar(props: MainViewProps) {
     </section>}
     <div className="profile">
       <div className="profile-status">
-        <label className={`profile-availability ${props.connected ? props.user.availability ?? "online" : "offline"}`}>
+        <label className={`profile-availability ${props.connected ? props.ownStatus.availability : "offline"}`} title={props.connected ? "Do not disturb blocks incoming challenges" : undefined}>
           <span className="sr-only">Availability</span>
-          <select value={props.connected ? props.user.availability ?? "online" : "offline"} disabled={!props.connected} onChange={(event) => props.onAvailabilityChange(event.target.value as Availability)}>
+          <select value={props.connected ? props.ownStatus.availability : "offline"} disabled={!props.connected} onChange={(event) => props.onAvailabilityChange(event.target.value as Availability)}>
             {!props.connected && <option value="offline">Offline</option>}
             <option value="online">Online</option>
-            <option value="away">Away</option>
+            <option value="away">Do not disturb</option>
           </select>
           <Icon name="chevron-down" />
         </label>
@@ -459,16 +461,35 @@ function ReplayView(props: MainViewProps) {
   </section>;
 }
 
-function PlayerChallengeMenu({ menu, game, gameOptions, isGameAvailable, inLobby, inviteLobby, onGameChange, onChallenge, onInvite }: { menu: PlayerMenu; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; inLobby: boolean; inviteLobby: GameLobbySummary | null; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void; onInvite: (player: User) => void }) {
-  const away = menu.player.availability === "away";
+/** Why a player can't be challenged right now, or null when they can. Mirrors the server's checks. */
+export function challengeBlockReason(player: User): string | null {
+  if (player.activity === "in_game") return "In a game";
+  if (player.activity === "in_lobby") return "In a lobby";
+  if (player.availability === "away") return "Do not disturb";
+  return null;
+}
+
+function PresenceLabel({ player }: { player: User }) {
+  const dnd = player.availability === "away";
+  if (player.activity === "in_game") return <small className="presence-label in-game">In game{dnd ? " · Do not disturb" : ""}</small>;
+  if (player.activity === "in_lobby") return <small className="presence-label in-lobby">In lobby{dnd ? " · Do not disturb" : ""}</small>;
+  if (dnd) return <small className="presence-label muted">Do not disturb</small>;
+  return null;
+}
+
+function PlayerChallengeMenu({ menu, livePlayer, game, gameOptions, isGameAvailable, inLobby, gameLobby, onGameChange, onChallenge, onInvite }: { menu: PlayerMenu; livePlayer?: User; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; inLobby: boolean; gameLobby: GameLobbyState | null; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void; onInvite: (player: User) => void }) {
+  // The menu keeps a snapshot from when it opened; prefer the live directory entry for status.
+  const player = livePlayer ?? menu.player;
+  const blocked = challengeBlockReason(player);
+  const inviteLobby = invitableLobby(gameLobby, player);
   return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}>
-    <p>CHALLENGE {menu.player.display_name.toUpperCase()}<ConnectionIcon type={menu.player.connection_type} /></p>
-    <label>Game<GameSelector value={game} onChange={onGameChange} disabled={away} isAvailable={isGameAvailable} options={gameOptions} /></label>
-    {away && <span className="player-away-note">This player is away</span>}
+    <p>CHALLENGE {player.display_name.toUpperCase()}<ConnectionIcon type={player.connection_type} /></p>
+    <label>Game<GameSelector value={game} onChange={onGameChange} disabled={Boolean(blocked)} isAvailable={isGameAvailable} options={gameOptions} /></label>
+    {blocked && <small className="player-context-menu-note">{blocked}</small>}
     {/* Like Find match, challenges are off while you are in a custom lobby. */}
-    <button className="primary" disabled={away || inLobby || !isGameAvailable(game)} title={inLobby ? "Leave your lobby to send a challenge" : undefined} onClick={() => onChallenge(menu.player)}>Send challenge</button>
+    <button className="primary" disabled={Boolean(blocked) || inLobby || !isGameAvailable(game)} title={inLobby ? "Leave your lobby to send a challenge" : undefined} onClick={() => onChallenge(player)}>Send challenge</button>
     {inviteLobby && (
-      <button className="player-menu-invite" title={`Invite to ${inviteLobby.name}`} onClick={() => onInvite(menu.player)}>
+      <button className="player-menu-invite" title={`Invite to ${inviteLobby.name}`} onClick={() => onInvite(player)}>
         Invite to lobby
       </button>
     )}

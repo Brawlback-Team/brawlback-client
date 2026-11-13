@@ -6,7 +6,18 @@ export interface User {
   country_code?: string;
   avatar_url?: string;
   connection_type?: "wifi" | "ethernet" | null;
+  // Live status, present on directory entries (players list) only.
+  activity?: PresenceActivity;
   availability?: Availability;
+}
+
+/** Derived by the server: in a managed or offline game, in a custom lobby, or free. */
+export type PresenceActivity = "available" | "in_lobby" | "in_game";
+
+/** Server-owned player status. `availability: "away"` (Do Not Disturb) blocks challenges independently of activity. */
+export interface PresenceStatus {
+  activity: PresenceActivity;
+  availability: Availability;
 }
 
 export type Availability = "online" | "away";
@@ -145,10 +156,11 @@ export interface OutgoingLobbyInvite {
 }
 
 export type ServerEvent =
-  | { type: "hello"; user: User; lobby: string; rendezvous: string; users: User[]; online_count: number; history: ChatMessage[] }
+  | { type: "hello"; user: User; status?: PresenceStatus; lobby: string; rendezvous: string; users: User[]; online_count: number; history: ChatMessage[] }
   | { type: "lobby_snapshot"; lobby: string; users: User[]; online_count: number; history: ChatMessage[] }
   | { type: "player_directory"; query: string; users: User[]; online_count: number }
-  | { type: "presence_summary"; online_count: number }
+  | { type: "presence_summary"; online_count: number; membership_changed?: boolean; status_updates?: Array<{ user_id: string } & PresenceStatus> }
+  | { type: "presence_status"; status: PresenceStatus }
   | { type: "presence"; event: "join" | "leave"; user: User }
   | { type: "presence_batch"; joined: User[]; left: string[] }
   | { type: "profile_updated"; user: User }
@@ -168,8 +180,7 @@ export type ServerEvent =
   | { type: "match_cancelled"; match_id: string; reason: string }
   | MatchFound
   | { type: "error"; error: string }
-  | { type: "connection_type_updated"; user_id: string; connection_type: "wifi" | "ethernet" | null }
-  | { type: "availability_updated"; user_id: string; availability: Availability };
+  | { type: "connection_type_updated"; user_id: string; connection_type: "wifi" | "ethernet" | null };
 
 export interface ClientSettings {
   serverUrl: string;
@@ -191,7 +202,6 @@ export interface ClientSettings {
   latencyOverrideDelay: number;
   latencyOverrideRollback: number;
   maximumMatchPingMs: number;
-  availability: Availability;
   brawlIsoPath: string;
   projectPlusSdPath: string;
   otherGamesPath: string;

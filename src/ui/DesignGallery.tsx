@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { defaultSettings, type ActiveView, type AuthMode, type PlayerMenu, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
-import type { GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, OutgoingLobbyInvite, User } from "../types";
+import type { GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, OutgoingLobbyInvite, PresenceStatus, User } from "../types";
 import { AuthView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
 import { CreateLobbyDialog, PasswordLobbyDialog } from "./dialogs/LobbyDialogs";
@@ -15,8 +15,9 @@ const self: User = { id: "designer", username: "designer", display_name: "Design
 const users: User[] = [
   self,
   { id: "2", username: "whitepoison", display_name: "WhiteTPoison" },
-  { id: "3", username: "pine", display_name: "PiNE" },
+  { id: "3", username: "pine", display_name: "PiNE", activity: "in_game" },
   { id: "4", username: "long", display_name: "A Very Long Player Name Used For Overflow", availability: "away" },
+  { id: "5", username: "host", display_name: "LobbyHost", activity: "in_lobby" },
 ];
 const lobbies: GameLobbySummary[] = [
   { id: "open", name: "Tournament warmups", game: "project-plus", players: 3, max_players: 4, password_protected: false, members: users.slice(1) },
@@ -155,6 +156,7 @@ export function DesignGallery() {
   const [scenario, setScenario] = useState<Scenario>("play");
   const [activeView, setActiveView] = useState<ActiveView>("lobby");
   const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [ownStatus, setOwnStatus] = useState<PresenceStatus>({ activity: "available", availability: "online" });
   const [settings, setSettings] = useState({ ...defaultSettings, setupComplete: true, brawlIsoPath: "C:\\Games\\Super Smash Bros. Brawl.iso", projectPlusSdPath: "C:\\Brawlback\\Project+\\sd.raw" });
   const [playerMenu, setPlayerMenu] = useState<PlayerMenu | null>(null);
   const [outgoingLobbyInvite, setOutgoingLobbyInvite] = useState<OutgoingLobbyInvite | null>(null);
@@ -225,7 +227,7 @@ export function DesignGallery() {
     onSignOut: () => choose("sign-in"),
     onOpenSettings: () => choose("settings"),
     onOpenProfile: () => choose("settings"),
-    onAvailabilityChange: (availability) => setSettings((current) => ({ ...current, availability })),
+    onAvailabilityChange: (availability) => setOwnStatus((current) => ({ ...current, availability })),
     onDismissError: () => undefined,
     onSendChat: () => true,
     onQueueGameChange: () => undefined,
@@ -259,6 +261,7 @@ export function DesignGallery() {
     onPlayReplay: () => undefined,
     onChallengeGameChange: () => undefined,
     onChallengePlayer: () => undefined,
+    ownStatus,
   };
 
   const auth = scenario === "sign-in" || scenario === "register";
