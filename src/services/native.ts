@@ -143,6 +143,11 @@ export function launchDolphinMatch(
   });
 }
 
+/**
+ * Boots `game` alone in Dolphin: a Brawl mod's offline launcher (or its netplay launcher when it
+ * names none), or any other game's disc. It plays on the player's own save with no input delay.
+ * Resolves to the launch's ID, which its `dolphin-exited` event carries.
+ */
 export function launchOfflineGame(
   game: string,
   settings: ClientSettings,
@@ -158,7 +163,7 @@ export function launchOfflineGame(
       internalResolution: settings.internalResolution,
       controllerType: settings.controllerType,
       disableProjectPlusMusic: settings.disableProjectPlusMusic,
-      baseDiscPath: baseDiscPath ?? "",
+      baseDiscPath: baseDiscPath ?? settings.brawlIsoPath,
       projectPlusSdPath: settings.projectPlusSdPath,
       customGamePath: customGame?.path ?? "",
       customGameId: customGame?.gameId ?? "",

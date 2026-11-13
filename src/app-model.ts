@@ -344,6 +344,8 @@ export interface GameConfigManifest {
   game_id: string;
   revision: number;
   launcher?: GameConfigLauncher;
+  /** What Play offline boots; without one it boots `launcher`. */
+  offline_launcher?: GameConfigLauncher;
   base_disc?: string[];
   frame_boundary?: FrameBoundaryName;
   gecko_codes?: string;
@@ -393,6 +395,7 @@ export interface SaveGameConfigRequest {
   gameId: string;
   revision: number;
   launcher: LauncherInput | null;
+  offlineLauncher: LauncherInput | null;
   baseDisc: string[];
   frameBoundary: FrameBoundaryName | null;
   geckoCodes: string;

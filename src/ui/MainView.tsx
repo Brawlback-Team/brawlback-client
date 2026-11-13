@@ -221,44 +221,54 @@ function MatchPanel(props: MainViewProps) {
   const unavailableDuringGame = Boolean(props.match) || offlineActive || ["connecting", "launching", "started"].includes(props.launchState);
   const queueActive = props.queueState === "verifying" || props.queueState === "searching" || props.queueState === "checking";
   const latencyDisabled = queueActive || Boolean(props.gameLobby);
+  const [tab, setTab] = useState<"netplay" | "offline">("netplay");
+  // A match or joined lobby needs the player's attention, so it keeps Netplay showing.
+  const showNetplay = tab === "netplay" || Boolean(props.match) || Boolean(props.gameLobby);
   return <aside className="match-panel">
-    <section className="matchmaking-section">
-      <h2>{props.launchState === "launching" ? <>Starting game<AnimatedDots /></> : props.launchState === "connecting" ? <>Connecting<AnimatedDots /></> : props.launchState === "started" ? "Game started" : props.queueState === "matched" ? "Match ready" : props.queueState === "checking" ? <>Checking connection<AnimatedDots /></> : props.queueState === "verifying" ? <>Verifying game files<AnimatedDots /></> : props.queueState === "searching" ? <>Searching<AnimatedDots /></> : "Play"}</h2>
-      {!props.match ? <>
-        <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={queueActive || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
-        <label>Players<div className="native-selector"><select value={props.partySize} disabled={queueActive || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
-        <button type="button" className="matchmaking-disclosure" disabled={latencyDisabled} aria-expanded={latencyOpen} onClick={() => setLatencyOpen((open) => !open)}><Icon name="chevron-right" />Advanced settings</button>
-        {latencyOpen && <div className="matchmaking-foldout">
-          <label className="matchmaking-ping-limit">Maximum ping<div className="native-selector"><select disabled={latencyDisabled} value={props.maximumMatchPingMs} onChange={(event) => props.onMaximumMatchPingChange(Number(event.target.value))}>{[75, 100, 125, 150, 175, 200, 250, 300].map((ping) => <option value={ping} key={ping}>{ping} ms</option>)}</select><Icon name="chevron-down" /></div></label>
-          <LatencyOverrideControls enabled={props.latencyOverrideEnabled} delay={props.latencyOverrideDelay} rollback={props.latencyOverrideRollback} disabled={latencyDisabled} onEnabledChange={(enabled) => props.onLatencyOverrideChange({ enabled, delay: props.latencyOverrideDelay, rollback: props.latencyOverrideRollback })} onDelayChange={(delay) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay, rollback: props.latencyOverrideRollback })} onRollbackChange={(rollback) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay: props.latencyOverrideDelay, rollback })} />
-        </div>}
-        <button
-          className={queueActive ? "danger large" : "primary large"}
-          disabled={Boolean(props.gameLobby) || offlineActive}
-          onClick={!queueActive && !props.isGameAvailable(props.queueGame) ? props.onOpenSetup : props.onToggleQueue}
-        >{queueActive ? "Cancel search" : props.isGameAvailable(props.queueGame) ? "Find match" : "Set Game Path"}</button>
-        <button
-          type="button"
-          className="offline-play large"
-          disabled={queueActive || Boolean(props.gameLobby) || unavailableDuringGame || !props.isGameAvailable(props.queueGame)}
-          title={!props.isGameAvailable(props.queueGame) ? "Set this game's path before playing offline" : undefined}
-          onClick={props.onPlayOffline}
-        >{props.offlineLaunchState === "launching" ? <>Starting offline game<AnimatedDots /></> : props.offlineLaunchState === "running" ? "Offline game running" : "Play offline"}</button>
-      </> : <>
-        <div className="roster">{props.match.players.map((player) => <div key={player.player_id}><span>P{player.seat}</span><strong>{player.display_name}</strong></div>)}</div>
-        {props.launchState === "launching" && <p className="hint">Opening the game<AnimatedDots /></p>}
-        {props.launchState === "connecting" && <p className="hint">Connecting to the other players<AnimatedDots /></p>}
-        {props.launchState === "started" && <p className="hint">The game is running in Dolphin.</p>}
-        {props.launchState === "failed" && <div className="match-launch-actions">
-          <button className="primary large" onClick={props.onRetryLaunch}>Retry launch</button>
-          <button className="danger large" onClick={props.onLeaveMatch}>Leave match</button>
-        </div>}
-      </>}
-    </section>
-    <section className="game-lobbies-section">
-      <div className="game-lobbies-heading">{props.gameLobby ? <div className="game-lobbies-title"><strong>Custom Lobby</strong><small title={props.gameLobby.lobby.name}>{props.gameLobby.lobby.name}</small></div> : <strong>Open lobbies</strong>}{!props.gameLobby && <button type="button" disabled={queueActive || unavailableDuringGame} title={queueActive ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"} onClick={props.onOpenCreateLobby}><Icon name="plus" />Create</button>}</div>
-      {props.gameLobby ? <JoinedLobby lobby={props.gameLobby} gameOptions={props.gameOptions} user={props.user} onKick={props.onKickLobbyMember} onStart={props.onStartLobby} onLeave={props.onLeaveLobby} /> : <LobbyDirectory lobbies={props.gameLobbies} gameOptions={props.gameOptions} filter={props.gameLobbyFilter} isGameAvailable={props.isGameAvailable} onFilterChange={props.onGameLobbyFilterChange} onJoin={props.onJoinLobby} />}
-    </section>
+    <div className="main-nav match-panel-tabs" role="tablist" aria-label="Play mode">
+      <button type="button" role="tab" aria-selected={showNetplay} className={showNetplay ? "active" : ""} onClick={() => setTab("netplay")}><Icon name="globe" />Netplay</button>
+      <button type="button" role="tab" aria-selected={!showNetplay} className={showNetplay ? "" : "active"} disabled={Boolean(props.match) || Boolean(props.gameLobby)} onClick={() => setTab("offline")}><Icon name="play" />Offline</button>
+    </div>
+    {showNetplay ? <>
+      <section className="matchmaking-section">
+        <h2>{props.launchState === "launching" ? <>Starting game<AnimatedDots /></> : props.launchState === "connecting" ? <>Connecting<AnimatedDots /></> : props.launchState === "started" ? "Game started" : props.queueState === "matched" ? "Match ready" : props.queueState === "checking" ? <>Checking connection<AnimatedDots /></> : props.queueState === "verifying" ? <>Verifying game files<AnimatedDots /></> : props.queueState === "searching" ? <>Searching<AnimatedDots /></> : "Matchmaking & Lobbies"}</h2>
+        {!props.match ? <>
+          <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={queueActive || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
+          <label>Players<div className="native-selector"><select value={props.partySize} disabled={queueActive || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
+          <button type="button" className="matchmaking-disclosure" disabled={latencyDisabled} aria-expanded={latencyOpen} onClick={() => setLatencyOpen((open) => !open)}><Icon name="chevron-right" />Advanced settings</button>
+          {latencyOpen && <div className="matchmaking-foldout">
+            <label className="matchmaking-ping-limit">Maximum ping<div className="native-selector"><select disabled={latencyDisabled} value={props.maximumMatchPingMs} onChange={(event) => props.onMaximumMatchPingChange(Number(event.target.value))}>{[75, 100, 125, 150, 175, 200, 250, 300].map((ping) => <option value={ping} key={ping}>{ping} ms</option>)}</select><Icon name="chevron-down" /></div></label>
+            <LatencyOverrideControls enabled={props.latencyOverrideEnabled} delay={props.latencyOverrideDelay} rollback={props.latencyOverrideRollback} disabled={latencyDisabled} onEnabledChange={(enabled) => props.onLatencyOverrideChange({ enabled, delay: props.latencyOverrideDelay, rollback: props.latencyOverrideRollback })} onDelayChange={(delay) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay, rollback: props.latencyOverrideRollback })} onRollbackChange={(rollback) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay: props.latencyOverrideDelay, rollback })} />
+          </div>}
+          <button
+            className={queueActive ? "danger large" : "primary large"}
+            disabled={Boolean(props.gameLobby) || offlineActive}
+            onClick={!queueActive && !props.isGameAvailable(props.queueGame) ? props.onOpenSetup : props.onToggleQueue}
+          >{queueActive ? "Cancel search" : props.isGameAvailable(props.queueGame) ? "Find match" : "Set Game Path"}</button>
+        </> : <>
+          <div className="roster">{props.match.players.map((player) => <div key={player.player_id}><span>P{player.seat}</span><strong>{player.display_name}</strong></div>)}</div>
+          {props.launchState === "launching" && <p className="hint">Opening the game<AnimatedDots /></p>}
+          {props.launchState === "connecting" && <p className="hint">Connecting to the other players<AnimatedDots /></p>}
+          {props.launchState === "started" && <p className="hint">The game is running in Dolphin.</p>}
+          {props.launchState === "failed" && <div className="match-launch-actions">
+            <button className="primary large" onClick={props.onRetryLaunch}>Retry launch</button>
+            <button className="danger large" onClick={props.onLeaveMatch}>Leave match</button>
+          </div>}
+        </>}
+      </section>
+      <section className="game-lobbies-section">
+        <div className="game-lobbies-heading">{props.gameLobby ? <div className="game-lobbies-title"><strong>Custom Lobby</strong><small title={props.gameLobby.lobby.name}>{props.gameLobby.lobby.name}</small></div> : <strong>Open lobbies</strong>}{!props.gameLobby && <button type="button" disabled={queueActive || unavailableDuringGame} title={queueActive ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"} onClick={props.onOpenCreateLobby}><Icon name="plus" />Create</button>}</div>
+        {props.gameLobby ? <JoinedLobby lobby={props.gameLobby} gameOptions={props.gameOptions} user={props.user} onKick={props.onKickLobbyMember} onStart={props.onStartLobby} onLeave={props.onLeaveLobby} /> : <LobbyDirectory lobbies={props.gameLobbies} gameOptions={props.gameOptions} filter={props.gameLobbyFilter} isGameAvailable={props.isGameAvailable} onFilterChange={props.onGameLobbyFilterChange} onJoin={props.onJoinLobby} />}
+      </section>
+    </> : <section className="matchmaking-section" role="tabpanel" aria-label="Offline">
+      <h2>Play offline</h2>
+      <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={queueActive || unavailableDuringGame} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
+      <button
+        className="primary large"
+        disabled={queueActive || unavailableDuringGame}
+        onClick={props.isGameAvailable(props.queueGame) ? props.onPlayOffline : props.onOpenSetup}
+      >{props.offlineLaunchState === "launching" ? <>Starting offline game<AnimatedDots /></> : props.offlineLaunchState === "running" ? "Offline game running" : props.isGameAvailable(props.queueGame) ? "Play offline" : "Set Game Path"}</button>
+    </section>}
   </aside>;
 }
 
