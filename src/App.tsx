@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
-import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, MatchProbe, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
+import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, MatchProbe, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, ServerEvent, User } from "./types";
 import {
   buildGameDefinitions,
   defaultSettings,
@@ -137,6 +137,8 @@ function App() {
   const [gameLobbies, setGameLobbies] = useState<GameLobbySummary[]>([]);
   const [gameLobbyFilter, setGameLobbyFilter] = useState("");
   const [gameLobby, setGameLobby] = useState<GameLobbyState | null>(null);
+  const pendingLobbyPasswordRef = useRef("");
+  const [createdLobbyPassword, setCreatedLobbyPassword] = useState<{ lobbyId: string; password: string } | null>(null);
   const [showCreateLobby, setShowCreateLobby] = useState(false);
   const [passwordLobby, setPasswordLobby] = useState<GameLobbySummary | null>(null);
   const [match, setMatch] = useState<MatchFound | null>(null);
@@ -144,6 +146,8 @@ function App() {
   const [offlineLaunchState, setOfflineLaunchState] = useState<"idle" | "launching" | "running">("idle");
   const [incomingChallenge, setIncomingChallenge] = useState<IncomingChallenge | null>(null);
   const [outgoingChallenge, setOutgoingChallenge] = useState<OutgoingChallenge | null>(null);
+  const [incomingLobbyInvite, setIncomingLobbyInvite] = useState<IncomingLobbyInvite | null>(null);
+  const [outgoingLobbyInvite, setOutgoingLobbyInvite] = useState<OutgoingLobbyInvite | null>(null);
   const [playerMenu, setPlayerMenu] = useState<PlayerMenu | null>(null);
   const [activeView, setActiveView] = useState<ActiveView>("lobby");
   const [replays, setReplays] = useState<ReplayEntry[]>([]);
@@ -461,6 +465,8 @@ function App() {
       setGameLobby(null);
       setIncomingChallenge(null);
       setOutgoingChallenge(null);
+      setIncomingLobbyInvite(null);
+      setOutgoingLobbyInvite(null);
       setPasswordLobby(null);
       if (disposed || retryTimer !== undefined) return;
       retryTimer = window.setTimeout(connect, 5000);
@@ -601,6 +607,24 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [outgoingChallenge]);
 
+  useEffect(() => {
+    if (!incomingLobbyInvite) return;
+    const remaining = Math.max(0, Date.parse(incomingLobbyInvite.expires_at) - Date.now());
+    const timer = window.setTimeout(() => {
+      setIncomingLobbyInvite((current) => current?.invite_id === incomingLobbyInvite.invite_id ? null : current);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [incomingLobbyInvite]);
+
+  useEffect(() => {
+    if (!outgoingLobbyInvite) return;
+    const remaining = Math.max(0, Date.parse(outgoingLobbyInvite.expires_at) - Date.now());
+    const timer = window.setTimeout(() => {
+      setOutgoingLobbyInvite((current) => current?.invite_id === outgoingLobbyInvite.invite_id ? null : current);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [outgoingLobbyInvite]);
+
   function measureChallengePing(challenge: IncomingChallenge | OutgoingChallenge): PeerPingResult {
     const measuring: PeerPingResult = {
       challengeId: challenge.challenge_id,
@@ -661,6 +685,10 @@ function App() {
     }
     if (event.type === "game_lobby_snapshot") {
       setGameLobby({ lobby: event.lobby, host_id: event.host_id, members: event.members });
+      if (pendingLobbyPasswordRef.current) {
+        setCreatedLobbyPassword({ lobbyId: event.lobby.id, password: pendingLobbyPasswordRef.current });
+        pendingLobbyPasswordRef.current = "";
+      }
       setPasswordLobby(null);
       setShowCreateLobby(false);
       setQueueState("idle");
@@ -703,6 +731,7 @@ function App() {
       });
       setGameLobby((current) => current ? { ...current, members: current.members.map((member) => member.id === event.user.id ? event.user : member) } : current);
       setIncomingChallenge((current) => current?.from.id === event.user.id ? { ...current, from: event.user } : current);
+      setIncomingLobbyInvite((current) => current?.from.id === event.user.id ? { ...current, from: event.user } : current);
       setPlayerMenu((current) => current?.player.id === event.user.id ? { ...current, player: event.user } : current);
       return;
     }
@@ -748,16 +777,26 @@ function App() {
     }
     if (event.type === "challenge_received") {
       setIncomingChallenge({ ...event, ping: measureChallengePing(event) });
-      const challengeAudio = challengeAudioRef.current;
-      if (challengeAudio) {
-        challengeAudio.currentTime = 0;
-        void challengeAudio.play().catch((reason) => {
-          writeClientLog("challenge", `could not play challenge alert: ${String(reason)}`);
-        });
-      }
-      void requestChallengeAttention().catch((reason) => {
-        writeClientLog("challenge", `could not request taskbar attention: ${String(reason)}`);
-      });
+      alertPlayer("challenge");
+      return;
+    }
+    if (event.type === "game_lobby_invite_received") {
+      setIncomingLobbyInvite(event);
+      alertPlayer("lobby-invite");
+      return;
+    }
+    if (event.type === "game_lobby_invite_sent") {
+      setOutgoingLobbyInvite(event);
+      setChat((current) => [...current.slice(-199), { key: messageKey(), author: "System", body: `Lobby invite sent to ${event.to.display_name}`, system: true }]);
+      return;
+    }
+    if (event.type === "game_lobby_invite_resolved") {
+      setIncomingLobbyInvite((current) => current?.invite_id === event.invite_id ? null : current);
+      setOutgoingLobbyInvite((current) => current?.invite_id === event.invite_id ? null : current);
+      const body = event.status === "failed"
+        ? `${event.user.display_name} couldn't join the lobby`
+        : `${event.user.display_name} ${event.status} the lobby invite`;
+      setChat((current) => [...current.slice(-199), { key: messageKey(), author: "System", body, system: true }]);
       return;
     }
     if (event.type === "challenge_sent") {
@@ -954,6 +993,7 @@ function App() {
     settingsRef.current = updatedSettings;
     setSettings(updatedSettings);
     try {
+      pendingLobbyPasswordRef.current = submission.password;
       send({
         action: "game_lobby_create",
         name: submission.name,
@@ -993,6 +1033,41 @@ function App() {
       return;
     }
     setIncomingChallenge(null);
+  }
+
+  function invitePlayerToLobby(player: User) {
+    send({ action: "game_lobby_invite_send", target_player_id: player.id });
+    setPlayerMenu(null);
+  }
+
+  async function respondToLobbyInvite(accept: boolean) {
+    if (!incomingLobbyInvite) return;
+    const { invite_id, lobby } = incomingLobbyInvite;
+    if (accept && reportUnavailable(lobby.game, lobby.game_name || gameName(lobby.game, gameOptions))) return;
+    try {
+      // Joining needs the same session details as a regular join; declining needs nothing else.
+      send(accept
+        ? { action: "game_lobby_invite_respond", invite_id, accept, ...(await sessionProposal(lobby.game)) }
+        : { action: "game_lobby_invite_respond", invite_id, accept });
+    } catch (reason) {
+      setError(String(reason));
+      return;
+    }
+    setIncomingLobbyInvite(null);
+  }
+
+  /** Plays the alert sound and flashes the taskbar for something the player needs to answer. */
+  function alertPlayer(source: string) {
+    const challengeAudio = challengeAudioRef.current;
+    if (challengeAudio) {
+      challengeAudio.currentTime = 0;
+      void challengeAudio.play().catch((reason) => {
+        writeClientLog(source, `could not play alert: ${String(reason)}`);
+      });
+    }
+    void requestChallengeAttention().catch((reason) => {
+      writeClientLog(source, `could not request taskbar attention: ${String(reason)}`);
+    });
   }
 
   async function launchDolphin(ticket: MatchFound | null = match) {
@@ -1252,8 +1327,11 @@ function App() {
       gameLobbies={filteredGameLobbies}
       gameLobbyFilter={gameLobbyFilter}
       gameLobby={gameLobby}
+      gameLobbyPassword={gameLobby && createdLobbyPassword?.lobbyId === gameLobby.lobby.id ? createdLobbyPassword.password : undefined}
       incomingChallenge={incomingChallenge}
       outgoingChallenge={outgoingChallenge}
+      incomingLobbyInvite={incomingLobbyInvite}
+      outgoingLobbyInvite={outgoingLobbyInvite}
       playerMenu={playerMenu}
       challengeGame={challengeGame}
       replayFolders={replayFolders}
@@ -1307,6 +1385,8 @@ function App() {
       onStartLobby={() => { send({ action: "game_lobby_start" }); }}
       onLeaveLobby={() => { send({ action: "game_lobby_leave" }); }}
       onRespondToChallenge={respondToChallenge}
+      onRespondToLobbyInvite={(accept) => void respondToLobbyInvite(accept)}
+      onInvitePlayerToLobby={invitePlayerToLobby}
       onReplayFolderChange={setReplayFolder}
       onReplayFilterChange={setReplayFilter}
       onRefreshReplays={() => void refreshReplays()}
