@@ -14,5 +14,8 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 1420,
     strictPort: true,
+    // On Windows the watcher holds every folder it watches open, which blocks renaming them, so
+    // it must stay out of src-tauri, where the dev build installs game configs into target/debug.
+    watch: { ignored: ["**/src-tauri/**"] },
   },
 });

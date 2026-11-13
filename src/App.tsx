@@ -113,6 +113,13 @@ function App() {
   const [dolphinGames, setDolphinGames] = useState<DolphinGame[]>([]);
   const [dolphinGamesLoaded, setDolphinGamesLoaded] = useState(false);
   const [gameConfigCatalog, setGameConfigCatalog] = useState<GameConfigCatalog>(emptyGameConfigCatalog);
+  const [gameConfigsLoaded, setGameConfigsLoaded] = useState(false);
+  // Dolphin's game list scans configs' own launcher files for their banners, so it is refreshed
+  // whenever those change.
+  const configLauncherFiles = gameConfigCatalog.configs
+    .flatMap((config) => [config.manifest?.launcher, config.manifest?.offline_launcher]
+      .flatMap((launcher) => launcher && "path" in launcher && launcher.path ? [`${config.source}/${config.folder}/${launcher.path}`] : []))
+    .join("\n");
   const [stateLoaded, setStateLoaded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("netplay");
@@ -387,7 +394,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!stateLoaded) return;
+    if (!stateLoaded || !gameConfigsLoaded) return;
     let disposed = false;
     void refreshDolphinGameList(settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles)
       .then((result) => {
@@ -398,7 +405,7 @@ function App() {
       .catch((reason) => { if (!disposed) setError(`Could not refresh Dolphin game list: ${String(reason)}`); })
       .finally(() => { if (!disposed) setDolphinGamesLoaded(true); });
     return () => { disposed = true; };
-  }, [stateLoaded, settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles.join("\n")]);
+  }, [stateLoaded, gameConfigsLoaded, configLauncherFiles, settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles.join("\n")]);
 
   useEffect(() => {
     if (stateLoaded) void reloadGameConfigs();
@@ -898,6 +905,8 @@ function App() {
       setGameConfigCatalog(await listGameConfigs());
     } catch (reason) {
       setError(`Could not load game configs: ${String(reason)}`);
+    } finally {
+      setGameConfigsLoaded(true);
     }
   }
 

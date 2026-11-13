@@ -521,6 +521,11 @@ export function buildGameDefinitions(catalog: GameConfigCatalog, dolphinGames: R
   // Launcher files and the discs they chain-load are parts of other games, not games themselves,
   // unless a config describes that disc directly (vanilla Brawl as a Brawl mod, for example).
   const launcherIds = new Set(launcherConfigs.map((config) => config.manifest!.game_id));
+  for (const config of launcherConfigs) {
+    const offline = config.manifest!.offline_launcher;
+    const fileName = offline && ("bundled" in offline ? offline.bundled : offline.path.split(/[\\/]/).pop());
+    if (fileName) launcherIds.add(launcherGameId(fileName));
+  }
   const baseDiscIds = new Set(configs.flatMap((config) => config.manifest?.base_disc ?? []));
   const launcherDirectory = catalog.bundledLauncherDirectory ? comparablePath(catalog.bundledLauncherDirectory) : undefined;
 
