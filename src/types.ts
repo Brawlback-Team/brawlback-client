@@ -132,12 +132,27 @@ export interface GameLobbySummary {
   players: number;
   max_players: 2 | 3 | 4;
   password_protected: boolean;
+  members?: User[];
 }
 
 export interface GameLobbyState {
   lobby: GameLobbySummary;
   host_id: string;
   members: User[];
+}
+
+export interface IncomingLobbyInvite {
+  invite_id: string;
+  from: User;
+  lobby: GameLobbySummary;
+  expires_at: string;
+}
+
+export interface OutgoingLobbyInvite {
+  invite_id: string;
+  to: User;
+  lobby: GameLobbySummary;
+  expires_at: string;
 }
 
 export type ServerEvent =
@@ -159,6 +174,9 @@ export type ServerEvent =
   | ({ type: "game_lobby_snapshot" } & GameLobbyState)
   | { type: "game_lobby_left" }
   | { type: "game_lobby_closed"; lobby_id: string; reason: string }
+  | ({ type: "game_lobby_invite_received" } & IncomingLobbyInvite)
+  | ({ type: "game_lobby_invite_sent" } & OutgoingLobbyInvite)
+  | { type: "game_lobby_invite_resolved"; invite_id: string; status: "accepted" | "declined" | "expired" | "failed"; user: User }
   | { type: "match_cancelled"; match_id: string; reason: string }
   | MatchFound
   | { type: "error"; error: string }
