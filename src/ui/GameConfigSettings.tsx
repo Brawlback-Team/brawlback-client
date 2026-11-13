@@ -72,6 +72,9 @@ interface Draft {
   revision: number;
   bundledLauncher: string;
   launcherFile: FileSlot;
+  /** Empty when Play offline boots the launcher above. */
+  bundledOfflineLauncher: string;
+  offlineLauncherFile: FileSlot;
   key: string;
   baseDiscMode: BaseDiscMode;
   baseDiscIds: string[];
@@ -121,6 +124,8 @@ function emptyDraft(): Draft {
     revision: 0,
     bundledLauncher: "",
     launcherFile: {},
+    bundledOfflineLauncher: "",
+    offlineLauncherFile: {},
     key: "",
     baseDiscMode: "brawl",
     baseDiscIds: [],
@@ -139,6 +144,7 @@ function emptyDraft(): Draft {
 function draftFromDocument(document: GameConfigDocument): Draft {
   const { manifest } = document;
   const launcher = manifest.launcher;
+  const offlineLauncher = manifest.offline_launcher;
   const draft: Draft = {
     folder: document.folder,
     readOnly: document.source === "bundled",
@@ -150,6 +156,8 @@ function draftFromDocument(document: GameConfigDocument): Draft {
     revision: manifest.revision,
     bundledLauncher: launcher && "bundled" in launcher ? launcher.bundled : "",
     launcherFile: launcher && "path" in launcher ? { existing: launcher.path } : {},
+    bundledOfflineLauncher: offlineLauncher && "bundled" in offlineLauncher ? offlineLauncher.bundled : "",
+    offlineLauncherFile: offlineLauncher && "path" in offlineLauncher && offlineLauncher.path ? { existing: offlineLauncher.path } : {},
     key: manifest.key ?? "",
     baseDiscMode: baseDiscMode(manifest.base_disc ?? []),
     // Only Other discs lists its discs; the other modes start it empty.
@@ -241,6 +249,12 @@ function requestFromDraft(draft: Draft): SaveGameConfigRequest {
     : boot === "bundled"
       ? { kind: "bundled" as const, file: draft.bundledLauncher }
       : slotInput(draft.launcherFile);
+  // Each boot kind offers its own kind of offline launcher; none means offline play boots the launcher.
+  const offlineLauncher = boot === "bundled" && draft.bundledOfflineLauncher
+    ? { kind: "bundled" as const, file: draft.bundledOfflineLauncher }
+    : boot === "file" && slotPath(draft.offlineLauncherFile)
+      ? slotInput(draft.offlineLauncherFile)
+      : null;
   // Brawl-only fields hidden for a game are dropped rather than saved.
   return {
     folder: draft.folder,
@@ -250,6 +264,7 @@ function requestFromDraft(draft: Draft): SaveGameConfigRequest {
     gameId,
     revision,
     launcher,
+    offlineLauncher,
     baseDisc: boot === "disc" || draft.baseDiscMode === "none"
       ? []
       : draft.baseDiscMode === "brawl" ? [...BRAWL_DISC_IDS] : draft.baseDiscIds,
@@ -452,6 +467,9 @@ function GameConfigEditor({ initial, catalog, dolphinGames, settings, callbacks,
   const identity = launcherIdentity(draft);
   const boot = effectiveBoot(draft);
   const brawlMod = draft.category === "brawl_mod";
+  const offlineLauncherPath = slotPath(draft.offlineLauncherFile);
+  // A config can name a launcher this Dolphin doesn't bundle; keep it selectable instead of dropping it.
+  const unlistedOfflineLauncher = Boolean(draft.bundledOfflineLauncher) && !catalog.bundledLaunchers.includes(draft.bundledOfflineLauncher);
   // GameTDB has no revisions, so the player's own copies of a game suggest which one to use.
   const gameListRevisions = (gameId: string) => [...new Set(dolphinGames
     .filter((game) => game.gameId === gameId)
@@ -642,6 +660,43 @@ function GameConfigEditor({ initial, catalog, dolphinGames, settings, callbacks,
         {catalog.bundledLaunchers.map((name) => <option value={name} key={name}>{name}</option>)}
       </select><Icon name="chevron-down" /></span></label>}
       {boot === "file" && fileRow("Launcher file", draft.launcherFile, "launcher", (path) => update({ launcherFile: { ...draft.launcherFile, chosen: path } }))}
+      {boot === "bundled" && (
+        <label className="settings-select">
+          <span><strong>Offline launcher</strong></span>
+          <span className="native-selector">
+            <select
+              value={draft.bundledOfflineLauncher}
+              onChange={(event) => update({ bundledOfflineLauncher: event.target.value })}
+            >
+              <option value="">Same as the launcher</option>
+              {unlistedOfflineLauncher && (
+                <option value={draft.bundledOfflineLauncher}>{draft.bundledOfflineLauncher}</option>
+              )}
+              {catalog.bundledLaunchers.map((name) => (
+                <option value={name} key={name}>{name}</option>
+              ))}
+            </select>
+            <Icon name="chevron-down" />
+          </span>
+        </label>
+      )}
+      {boot === "file" && <>
+        {fileRow(
+          "Offline launcher file",
+          draft.offlineLauncherFile,
+          "launcher",
+          (path) => update({ offlineLauncherFile: { ...draft.offlineLauncherFile, chosen: path } }),
+        )}
+        <p className="settings-hint">
+          {offlineLauncherPath ? "Play offline boots this file." : "Optional. Without one, Play offline boots the launcher above."}
+          {!draft.readOnly && offlineLauncherPath && <>
+            {" "}
+            <button type="button" className="text-button" disabled={disabled} onClick={() => update({ offlineLauncherFile: {} })}>
+              Use the launcher instead
+            </button>
+          </>}
+        </p>
+      </>}
       {boot !== "disc" && <>
         {identity.gameId && <p className="settings-hint">Dolphin identifies this launcher as {identity.gameId}. Players queue under {draft.key.trim() || `config:${identity.gameId}:0`}.</p>}
         <label className="settings-select"><span><strong>Base disc</strong></span><span className="native-selector"><select value={draft.baseDiscMode} onChange={(event) => update({ baseDiscMode: event.target.value as BaseDiscMode, baseDiscIds: event.target.value === "custom" && initial.baseDiscMode === "custom" ? initial.baseDiscIds : [] })}>

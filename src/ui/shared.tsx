@@ -32,6 +32,7 @@ export type IconName =
   | "files"
   | "folder"
   | "gamepad"
+  | "globe"
   | "lock"
   | "play"
   | "plus"
@@ -51,6 +52,7 @@ export function Icon({ name, className }: { name: IconName; className?: string }
     files: <><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v5h5"/><path d="M4 7v14h10"/></>,
     folder: <path d="M3 6h7l2 2h9v11H3z"/>,
     gamepad: <><path d="M7 8h10a4 4 0 0 1 3.8 5.2l-1.1 3.4a2.5 2.5 0 0 1-4.1 1l-1.7-1.6h-3.8l-1.7 1.6a2.5 2.5 0 0 1-4.1-1l-1.1-3.4A4 4 0 0 1 7 8Z"/><path d="M7 12v4M5 14h4M16.5 12.5h.01M18.5 14.5h.01"/></>,
+    globe: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z"/></>,
     lock: <><rect x="5" y="10" width="14" height="10"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>,
     play: <path d="m9 6 9 6-9 6V6Z"/>,
     plus: <path d="M12 5v14M5 12h14"/>,
