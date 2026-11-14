@@ -1162,9 +1162,31 @@ select:focus,
 
 .message {
   display: grid;
-  grid-template-columns: minmax(96px, 120px) minmax(0, 1fr);
+  grid-template-columns: minmax(96px, 120px) minmax(0, 1fr) auto;
   gap: var(--space-sm);
   max-width: 72ch;
+}
+
+.message-delete {
+  align-self: start;
+  min-height: 44px;
+  padding: 0 var(--space-2xs);
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  opacity: 0.65;
+  transition: color var(--dur-hover) var(--ease-out), opacity var(--dur-hover) var(--ease-out);
+}
+
+.message:hover .message-delete,
+.message-delete:focus-visible {
+  color: var(--color-danger);
+  opacity: 1;
+}
+
+.message-delete:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .message strong {
@@ -2228,6 +2250,53 @@ select:focus,
   border-radius: var(--radius-input);
   background: var(--color-paper-3);
   box-shadow: var(--shadow-overlay);
+  max-height: calc(100vh - var(--space-lg));
+  overflow-y: auto;
+}
+
+.player-menu-moderate {
+  min-height: 44px;
+  border: 0;
+  border-top: var(--rule-hair) solid var(--color-rule);
+  background: transparent;
+  color: var(--color-muted);
+  font-weight: 600;
+  text-align: left;
+  transition: color var(--dur-hover) var(--ease-out), background-color var(--dur-hover) var(--ease-out);
+}
+
+.player-menu-moderate:hover,
+.player-menu-moderate[aria-expanded="true"] {
+  color: var(--color-ink);
+}
+
+.player-menu-moderate:active {
+  color: var(--color-accent);
+}
+
+.moderation-controls {
+  display: grid;
+  gap: var(--space-xs);
+  padding-top: var(--space-xs);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+
+.moderation-controls label {
+  display: grid;
+  gap: var(--space-3xs);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.moderation-controls input,
+.moderation-controls select {
+  width: 100%;
+}
+
+.moderation-controls .primary,
+.moderation-controls .danger {
+  width: 100%;
 }
 
 .player-context-menu p {

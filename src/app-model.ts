@@ -41,10 +41,14 @@ export interface ClientState {
 
 export interface ChatLine {
   key: string;
+  messageId?: string;
+  authorId?: string;
   author: string;
   body: string;
   system?: boolean;
 }
+
+export type ModerationCommand = "mute" | "unmute" | "ban" | "unban";
 
 export interface DolphinExited {
   matchId: string;

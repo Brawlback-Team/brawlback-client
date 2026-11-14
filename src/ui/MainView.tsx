@@ -7,11 +7,12 @@ import {
   type GameId,
   type GameOption,
   type LaunchState,
+  type ModerationCommand,
   type PlayerMenu,
   type QueueState,
   type ReplayEntry,
 } from "../app-model";
-import type { Availability, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, User } from "../types";
+import type { Availability, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, ModerationCapabilities, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, User } from "../types";
 import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
 
 
@@ -28,6 +29,7 @@ export interface MainViewProps {
   playerFilter: string;
   chat: ChatLine[];
   chatCoolingDown: boolean;
+  moderation: ModerationCapabilities | null;
   queueState: QueueState;
   queueGame: GameId;
   partySize: 2 | 4;
@@ -64,6 +66,8 @@ export interface MainViewProps {
   onAvailabilityChange: (availability: Availability) => void;
   onDismissError: () => void;
   onSendChat: (body: string) => boolean;
+  onModeratePlayer: (player: User, command: ModerationCommand, durationSeconds: number, reason: string) => boolean;
+  onDeleteChatMessage: (messageId: string) => boolean;
   onQueueGameChange: (game: GameId) => void;
   onPartySizeChange: (size: 2 | 4) => void;
   onLatencyOverrideChange: (override: { enabled: boolean; delay: number; rollback: number }) => void;
@@ -111,6 +115,8 @@ export function MainView(props: MainViewProps) {
       onGameChange={props.onChallengeGameChange}
       onChallenge={props.onChallengePlayer}
       onInvite={props.onInvitePlayerToLobby}
+      moderation={props.moderation}
+      onModerate={props.onModeratePlayer}
     />}
   </main>;
 }
@@ -249,7 +255,10 @@ function PlayView(props: MainViewProps) {
       <ErrorToast message={props.error} onDismiss={props.onDismissError} />
       <div className="chat-feed" ref={chatFeedRef}>
         {props.chat.length === 0 && <div className="empty"><strong>No messages yet</strong><span>Say hello while you wait for a match.</span></div>}
-        {props.chat.map((line) => <div className={`message ${line.system ? "system" : ""}`} key={line.key}><strong>{line.author}</strong><span>{line.body}</span></div>)}
+        {props.chat.map((line) => <div className={`message ${line.system ? "system" : ""}`} key={line.key}>
+          <strong>{line.author}</strong><span>{line.body}</span>
+          {props.moderation?.delete_messages && line.messageId && line.authorId !== props.user.id && <button type="button" className="message-delete" onClick={() => props.onDeleteChatMessage(line.messageId!)}>Delete</button>}
+        </div>)}
       </div>
       <ChatComposer coolingDown={props.chatCoolingDown} onSend={props.onSendChat} />
     </section>
@@ -477,7 +486,10 @@ function PresenceLabel({ player }: { player: User }) {
   return null;
 }
 
-function PlayerChallengeMenu({ menu, livePlayer, game, gameOptions, isGameAvailable, inLobby, gameLobby, onGameChange, onChallenge, onInvite }: { menu: PlayerMenu; livePlayer?: User; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; inLobby: boolean; gameLobby: GameLobbyState | null; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void; onInvite: (player: User) => void }) {
+function PlayerChallengeMenu({ menu, livePlayer, game, gameOptions, isGameAvailable, inLobby, gameLobby, moderation, onGameChange, onChallenge, onInvite, onModerate }: { menu: PlayerMenu; livePlayer?: User; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; inLobby: boolean; gameLobby: GameLobbyState | null; moderation: ModerationCapabilities | null; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void; onInvite: (player: User) => void; onModerate: (player: User, command: ModerationCommand, durationSeconds: number, reason: string) => boolean }) {
+  const [moderationOpen, setModerationOpen] = useState(false);
+  const [moderationCommand, setModerationCommand] = useState<ModerationCommand>("mute");
+  const [durationSeconds, setDurationSeconds] = useState(600);
   // The menu keeps a snapshot from when it opened; prefer the live directory entry for status.
   const player = livePlayer ?? menu.player;
   const blocked = challengeBlockReason(player);
@@ -493,5 +505,23 @@ function PlayerChallengeMenu({ menu, livePlayer, game, gameOptions, isGameAvaila
         Invite to lobby
       </button>
     )}
+    {moderation && (moderation.mute_users || moderation.ban_users) && <>
+      <button type="button" className="player-menu-moderate" aria-expanded={moderationOpen} onClick={() => setModerationOpen((open) => !open)}>Moderate player</button>
+      {moderationOpen && <form className="moderation-controls" onSubmit={(event) => {
+        event.preventDefault();
+        const reason = (event.currentTarget.elements.namedItem("reason") as HTMLInputElement).value;
+        onModerate(player, moderationCommand, durationSeconds, reason);
+      }}>
+        <label>Action<div className="native-selector"><select value={moderationCommand} onChange={(event) => setModerationCommand(event.target.value as ModerationCommand)}>
+          {moderation.mute_users && <><option value="mute">Mute</option><option value="unmute">Remove mute</option></>}
+          {moderation.ban_users && <><option value="ban">Ban</option><option value="unban">Remove ban</option></>}
+        </select><Icon name="chevron-down" /></div></label>
+        {(moderationCommand === "mute" || moderationCommand === "ban") && <label>Duration<div className="native-selector"><select value={durationSeconds} onChange={(event) => setDurationSeconds(Number(event.target.value))}>
+          <option value={600}>10 minutes</option><option value={3600}>1 hour</option><option value={86400}>1 day</option><option value={604800}>7 days</option><option value={0}>Permanent</option>
+        </select><Icon name="chevron-down" /></div></label>}
+        <label>Reason<input name="reason" maxLength={200} required={moderationCommand === "mute" || moderationCommand === "ban"} autoComplete="off" /></label>
+        <button type="submit" className={moderationCommand === "ban" ? "danger" : "primary"}>Apply</button>
+      </form>}
+    </>}
   </div>;
 }

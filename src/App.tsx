@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
-import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, MatchProbe, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, ServerEvent, User } from "./types";
+import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, MatchProbe, ModerationCapabilities, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, ServerEvent, User } from "./types";
 import {
   buildGameDefinitions,
   defaultSettings,
@@ -33,6 +33,7 @@ import {
   type GameOption,
   type GameId,
   type LaunchState,
+  type ModerationCommand,
   type PlayerMenu,
   type QueueState,
   type ReplayEntry,
@@ -138,6 +139,7 @@ function App() {
   const [challengeGame, setChallengeGame] = useState<GameId>("project-plus");
   const [chat, setChat] = useState<ChatLine[]>([]);
   const [chatCoolingDown, setChatCoolingDown] = useState(false);
+  const [moderation, setModeration] = useState<ModerationCapabilities | null>(null);
   const [online, setOnline] = useState<Map<string, User>>(new Map());
   const [onlineCount, setOnlineCount] = useState(0);
   const [ownStatus, setOwnStatus] = useState<PresenceStatus>({ activity: "available", availability: "online" });
@@ -464,6 +466,7 @@ function App() {
     const scheduleReconnect = () => {
       writeClientLog("websocket", "disconnected; reconnect scheduled in 5 seconds");
       setConnected(false);
+      setModeration(null);
 
       // These states belong to the disconnected socket. The server removes queued players,
       // challenges, and custom-lobby membership when that connection closes.
@@ -522,6 +525,7 @@ function App() {
       socketRef.current = null;
       socket?.close();
       setConnected(false);
+      setModeration(null);
     };
   }, [token, settings.serverUrl, stateLoaded]);
 
@@ -658,8 +662,11 @@ function App() {
       setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
       setOnlineCount(event.online_count);
       setOwnStatus(event.status ?? { activity: "available", availability: "online" });
+      setModeration(event.moderation ?? null);
       setChat(event.history.map((message, index) => ({
-        key: `history-${message.sent_at}-${index}`,
+        key: message.message_id || `history-${message.sent_at}-${index}`,
+        messageId: message.message_id,
+        authorId: message.user.id,
         author: message.user.display_name,
         body: message.body,
       })));
@@ -673,7 +680,9 @@ function App() {
       setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
       setOnlineCount(event.online_count);
       setChat(event.history.map((message, index) => ({
-        key: `history-${message.sent_at}-${index}`,
+        key: message.message_id || `history-${message.sent_at}-${index}`,
+        messageId: message.message_id,
+        authorId: message.user.id,
         author: message.user.display_name,
         body: message.body,
       })));
@@ -762,7 +771,19 @@ function App() {
       return;
     }
     if (event.type === "chat") {
-      setChat((current) => [...current.slice(-199), { key: messageKey(), author: event.user.display_name, body: event.body }]);
+      setChat((current) => [...current.slice(-199), { key: event.message_id || messageKey(), messageId: event.message_id, authorId: event.user.id, author: event.user.display_name, body: event.body }]);
+      return;
+    }
+    if (event.type === "chat_deleted") {
+      setChat((current) => current.filter((line) => line.messageId !== event.message_id));
+      return;
+    }
+    if (event.type === "moderation_notice") {
+      const expiry = event.expires_at ? ` until ${new Date(event.expires_at).toLocaleString()}` : "";
+      setError(event.command === "ban" ? `Your account was banned${expiry}: ${event.reason}` : `You were muted${expiry}: ${event.reason}`);
+      return;
+    }
+    if (event.type === "moderation_result") {
       return;
     }
     if (event.type === "queue") {
@@ -862,6 +883,22 @@ function App() {
     setChatCoolingDown(true);
     window.setTimeout(() => setChatCoolingDown(false), 2000);
     return true;
+  }
+
+  function submitModeration(player: User, command: ModerationCommand, durationSeconds: number, reason: string): boolean {
+    const sent = send({
+      action: "moderation_action",
+      command,
+      target_user_id: player.id,
+      duration_seconds: durationSeconds,
+      reason: reason.trim(),
+    });
+    if (sent) setPlayerMenu(null);
+    return sent;
+  }
+
+  function deleteChatMessage(messageId: string): boolean {
+    return send({ action: "moderation_action", command: "delete_message", message_id: messageId, reason: "" });
   }
 
   async function submitAuth(mode: AuthMode, displayName?: string) {
@@ -1329,6 +1366,7 @@ function App() {
       playerFilter={playerFilter}
       chat={chat}
       chatCoolingDown={chatCoolingDown}
+      moderation={moderation}
       queueState={queueState}
       queueGame={queueGame}
       partySize={partySize}
@@ -1364,6 +1402,8 @@ function App() {
       onAvailabilityChange={(availability) => send({ action: "availability_update", availability })}
       onDismissError={() => setError("")}
       onSendChat={submitChat}
+      onModeratePlayer={submitModeration}
+      onDeleteChatMessage={deleteChatMessage}
       onQueueGameChange={setQueueGame}
       onPartySizeChange={setPartySize}
       latencyOverrideEnabled={settings.latencyOverrideEnabled}
