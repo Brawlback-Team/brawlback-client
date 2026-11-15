@@ -489,7 +489,7 @@ function PresenceLabel({ player }: { player: User }) {
 function PlayerChallengeMenu({ menu, livePlayer, game, gameOptions, isGameAvailable, inLobby, gameLobby, moderation, onGameChange, onChallenge, onInvite, onModerate }: { menu: PlayerMenu; livePlayer?: User; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; inLobby: boolean; gameLobby: GameLobbyState | null; moderation: ModerationCapabilities | null; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void; onInvite: (player: User) => void; onModerate: (player: User, command: ModerationCommand, durationSeconds: number, reason: string) => boolean }) {
   const [moderationOpen, setModerationOpen] = useState(false);
   const [moderationCommand, setModerationCommand] = useState<ModerationCommand>("mute");
-  const [durationSeconds, setDurationSeconds] = useState(600);
+  const [durationSeconds, setDurationSeconds] = useState(3600);
   // The menu keeps a snapshot from when it opened; prefer the live directory entry for status.
   const player = livePlayer ?? menu.player;
   const blocked = challengeBlockReason(player);
@@ -517,7 +517,7 @@ function PlayerChallengeMenu({ menu, livePlayer, game, gameOptions, isGameAvaila
           {moderation.ban_users && <><option value="ban">Ban</option><option value="unban">Remove ban</option></>}
         </select><Icon name="chevron-down" /></div></label>
         {(moderationCommand === "mute" || moderationCommand === "ban") && <label>Duration<div className="native-selector"><select value={durationSeconds} onChange={(event) => setDurationSeconds(Number(event.target.value))}>
-          <option value={600}>10 minutes</option><option value={3600}>1 hour</option><option value={86400}>1 day</option><option value={604800}>7 days</option><option value={0}>Permanent</option>
+          <option value={3600}>1 hour</option><option value={86400}>1 day</option><option value={604800}>1 week</option>
         </select><Icon name="chevron-down" /></div></label>}
         <label>Reason<input name="reason" maxLength={200} required={moderationCommand === "mute" || moderationCommand === "ban"} autoComplete="off" /></label>
         <button type="submit" className={moderationCommand === "ban" ? "danger" : "primary"}>Apply</button>
