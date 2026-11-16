@@ -134,6 +134,9 @@ pub struct GameConfigManifest {
     pub revision: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launcher: Option<GameConfigLauncher>,
+    /// The file Play offline boots. Without one, offline play boots `launcher`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_launcher: Option<GameConfigLauncher>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub base_disc: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,6 +215,19 @@ pub fn launcher_game_id(file_name: &str) -> String {
     }
 }
 
+/// Dolphin lists a DOL or ELF with the banner in `<launcher name>.png` and the title in
+/// `<launcher name>.xml` beside it, so these files travel with the launcher they describe.
+const LAUNCHER_COMPANION_EXTENSIONS: [&str; 2] = ["png", "xml"];
+
+/// The banner and metadata files beside `launcher`, named exactly like it.
+fn launcher_companions(launcher: &Path) -> Vec<PathBuf> {
+    LAUNCHER_COMPANION_EXTENSIONS
+        .iter()
+        .map(|extension| launcher.with_extension(extension))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
 impl GameConfigLauncher {
     fn file_name(&self) -> Option<&str> {
         match self {
@@ -256,6 +272,7 @@ impl GameConfigManifest {
                     || self.name.is_some()
                     || self.key.is_some()
                     || self.launcher.is_some()
+                    || self.offline_launcher.is_some()
                     || !self.base_disc.is_empty()
                     || matches!(self.sd_card, Some(GameConfigSdCard::UserFile(_)))
                     || self.controller_tags
@@ -263,7 +280,8 @@ impl GameConfigManifest {
                     || !self.known_good_hashes.is_empty()
                 {
                     return Err(
-                        "schema_version 1 does not support type, name, key, launcher, base_disc, \
+                        "schema_version 1 does not support type, name, key, launcher, \
+                                offline_launcher, base_disc, \
                                 user-file SD cards, controller_tags, replay_folder, or \
                                 known_good_hashes"
                             .into(),
@@ -284,6 +302,7 @@ impl GameConfigManifest {
         if self.category() == GameConfigType::Game {
             let brawl_options = [
                 ("launcher", self.launcher.is_some()),
+                ("offline_launcher", self.offline_launcher.is_some()),
                 ("key", self.key.is_some()),
                 ("base_disc", !self.base_disc.is_empty()),
                 ("sd_card", self.sd_card.is_some()),
@@ -328,7 +347,26 @@ impl GameConfigManifest {
                 if !self.base_disc.is_empty() {
                     return Err("base_disc requires a launcher".into());
                 }
+                if self.offline_launcher.is_some() {
+                    return Err("offline_launcher requires a launcher".into());
+                }
             }
+        }
+
+        match &self.offline_launcher {
+            Some(GameConfigLauncher::Path(path)) if path.is_empty() => {}
+            Some(launcher) => {
+                if let GameConfigLauncher::Bundled(name) = launcher {
+                    if !is_plain_file_name(name) {
+                        return Err("A bundled offline launcher must be a file name".into());
+                    }
+                }
+                // Offline play has no peers, so its identity need not match the config's.
+                if !launcher.file_name().is_some_and(is_launcher_file_name) {
+                    return Err("An offline launcher must be a .dol or .elf file".into());
+                }
+            }
+            None => {}
         }
 
         if let Some(key) = &self.key {
@@ -405,11 +443,15 @@ pub enum ResolvedSdCard {
 
 #[derive(Clone, Debug)]
 pub struct ResolvedGameConfig {
+    pub category: GameConfigType,
     pub key: Option<String>,
     pub name: Option<String>,
     pub game_id: String,
     pub revision: u16,
     pub launcher_path: Option<PathBuf>,
+    /// Offline play is optional, so a missing offline launcher is reported when the player asks
+    /// for it rather than stopping the config from queueing.
+    pub offline_launcher_path: Option<Result<PathBuf, String>>,
     pub base_disc: Vec<String>,
     pub frame_boundary: Option<u8>,
     pub gecko_codes_path: Option<PathBuf>,
@@ -525,6 +567,31 @@ pub fn resolve_manifest(
     resolve_manifest_files(directory, manifest, launcher_directory, false)
 }
 
+fn resolve_launcher(
+    directory: &Path,
+    launcher: &GameConfigLauncher,
+    launcher_directory: Option<&Path>,
+    description: &str,
+    allow_unset: bool,
+) -> Result<Option<PathBuf>, String> {
+    match launcher {
+        GameConfigLauncher::Path(path) => {
+            resolve_player_file(directory, path, description, false, allow_unset)
+        }
+        GameConfigLauncher::Bundled(name) => {
+            let path = launcher_directory
+                .ok_or_else(|| "The bundled Dolphin launcher folder is unavailable".to_string())?
+                .join(name);
+            if !path.is_file() {
+                return Err(format!(
+                    "{name} was not found in the bundled Dolphin launcher folder"
+                ));
+            }
+            Ok(Some(path))
+        }
+    }
+}
+
 /// Resolves a manifest. Saving and importing allow files the player has not chosen yet; loading
 /// the catalog does not, so such a config is listed with what is missing.
 fn resolve_manifest_files(
@@ -535,23 +602,21 @@ fn resolve_manifest_files(
 ) -> Result<ResolvedGameConfig, String> {
     manifest.validate()?;
 
-    let launcher_path = match &manifest.launcher {
-        Some(GameConfigLauncher::Path(path)) => {
-            resolve_player_file(directory, path, "Launcher", false, allow_unset)?
-        }
-        Some(GameConfigLauncher::Bundled(name)) => {
-            let path = launcher_directory
-                .ok_or_else(|| "The bundled Dolphin launcher folder is unavailable".to_string())?
-                .join(name);
-            if !path.is_file() {
-                return Err(format!(
-                    "{name} was not found in the bundled Dolphin launcher folder"
-                ));
-            }
-            Some(path)
-        }
-        None => None,
-    };
+    let launcher_path = manifest
+        .launcher
+        .as_ref()
+        .map(|launcher| {
+            resolve_launcher(directory, launcher, launcher_directory, "Launcher", allow_unset)
+        })
+        .transpose()?
+        .flatten();
+    let offline_launcher_path = manifest
+        .offline_launcher
+        .as_ref()
+        .and_then(|launcher| {
+            resolve_launcher(directory, launcher, launcher_directory, "Offline launcher", true)
+                .transpose()
+        });
 
     let sd_card = match &manifest.sd_card {
         Some(GameConfigSdCard::Path(path)) => {
@@ -601,11 +666,13 @@ fn resolve_manifest_files(
     }
 
     Ok(ResolvedGameConfig {
+        category: manifest.category(),
         key: manifest.effective_key(),
         name: manifest.name.clone(),
         game_id: manifest.game_id.clone(),
         revision: manifest.revision,
         launcher_path,
+        offline_launcher_path,
         base_disc: manifest.base_disc.clone(),
         frame_boundary: manifest
             .frame_boundary
@@ -705,6 +772,35 @@ fn read_manifest(directory: &Path) -> Result<GameConfigManifest, String> {
     let bytes = fs::read(directory.join(MANIFEST_FILE))
         .map_err(|error| format!("Could not read {MANIFEST_FILE}: {error}"))?;
     serde_json::from_slice(&bytes).map_err(|error| format!("Invalid {MANIFEST_FILE}: {error}"))
+}
+
+/// The launcher files configs name outside the bundled Dolphin launcher folder, which Dolphin
+/// always lists. Dolphin's game list must scan these too to show their banners. A config that
+/// cannot be read or a launcher that is missing is skipped; the catalog reports those.
+pub fn config_launcher_files(roots: &GameConfigRoots) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for source in [GameConfigSource::Bundled, GameConfigSource::User] {
+        let Ok(directories) = config_directories(roots.root(source)) else {
+            continue;
+        };
+        for (_, directory) in directories {
+            let Ok(manifest) = read_manifest(&directory) else {
+                continue;
+            };
+            for launcher in [&manifest.launcher, &manifest.offline_launcher] {
+                if let Some(GameConfigLauncher::Path(path)) = launcher {
+                    if let Ok(Some(file)) =
+                        resolve_player_file(&directory, path, "Launcher", false, true)
+                    {
+                        if !files.contains(&file) {
+                            files.push(file);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    files
 }
 
 #[derive(Clone, Debug, Default)]
@@ -974,6 +1070,8 @@ pub struct SaveGameConfigRequest {
     pub game_id: String,
     pub revision: u16,
     pub launcher: Option<LauncherInput>,
+    #[serde(default)]
+    pub offline_launcher: Option<LauncherInput>,
     pub base_disc: Vec<String>,
     pub frame_boundary: Option<GameConfigFrameBoundary>,
     pub gecko_codes: String,
@@ -1094,6 +1192,29 @@ impl StagedConfig<'_> {
         Ok(relative.replace('\\', "/"))
     }
 
+    /// Keeps a launcher inside the config folder along with the banner and metadata beside it.
+    fn keep_launcher(&self, relative: &str, description: &str) -> Result<String, String> {
+        let kept = self.keep(relative, description, false)?;
+        let source = resolve_config_asset(
+            self.previous.expect("keep requires a previous config"),
+            relative,
+            description,
+            false,
+        )?;
+        for companion in launcher_companions(&source) {
+            let name = companion
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| format!("The {description}'s banner has no usable file name"))?;
+            let companion_relative = match kept.rfind('/') {
+                Some(slash) => format!("{}/{name}", &kept[..slash]),
+                None => name.to_string(),
+            };
+            place_file(&companion, &self.place(&companion_relative)?, true)?;
+        }
+        Ok(kept)
+    }
+
     /// The player's own file stays where it is; the config records its absolute path.
     fn local(&self, path: &str, description: &str) -> Result<String, String> {
         if !Path::new(path).is_absolute() {
@@ -1131,12 +1252,23 @@ fn stage_manifest(
         None => None,
         Some(LauncherInput::Bundled { file }) => Some(GameConfigLauncher::Bundled(file.clone())),
         Some(LauncherInput::Existing { path }) => Some(GameConfigLauncher::Path(
-            staged.keep(path, "launcher", false)?,
+            staged.keep_launcher(path, "launcher")?,
         )),
         Some(LauncherInput::Local { path }) => {
             Some(GameConfigLauncher::Path(staged.local(path, "launcher")?))
         }
         Some(LauncherInput::Unset) => Some(GameConfigLauncher::Path(String::new())),
+    };
+    // Without an offline launcher, offline play boots the launcher above.
+    let offline_launcher = match &request.offline_launcher {
+        None | Some(LauncherInput::Unset) => None,
+        Some(LauncherInput::Bundled { file }) => Some(GameConfigLauncher::Bundled(file.clone())),
+        Some(LauncherInput::Existing { path }) => Some(GameConfigLauncher::Path(
+            staged.keep_launcher(path, "offline launcher")?,
+        )),
+        Some(LauncherInput::Local { path }) => Some(GameConfigLauncher::Path(
+            staged.local(path, "offline launcher")?,
+        )),
     };
     let sd_card = match &request.sd_card {
         None => None,
@@ -1184,6 +1316,7 @@ fn stage_manifest(
         game_id: request.game_id.clone(),
         revision: request.revision,
         launcher,
+        offline_launcher,
         base_disc: request.base_disc.clone(),
         frame_boundary: request.frame_boundary,
         gecko_codes,
@@ -1357,8 +1490,10 @@ pub fn export_user_config(
     };
     manifest.gecko_codes = gecko_codes.as_ref().map(|_| GECKO_CODES_FILE.to_string());
     // Paths to the exporter's own files mean nothing on another machine.
-    if let Some(GameConfigLauncher::Path(path)) = &mut manifest.launcher {
-        path.clear();
+    for launcher in [&mut manifest.launcher, &mut manifest.offline_launcher] {
+        if let Some(GameConfigLauncher::Path(path)) = launcher {
+            path.clear();
+        }
     }
     if let Some(GameConfigSdCard::Path(path)) = &mut manifest.sd_card {
         path.clear();
@@ -1385,12 +1520,14 @@ type ZipEntry = (String, Option<PathBuf>);
 
 /// Adds the player's launcher, SD card, or save to a zipped export under `folder`, returning the
 /// relative path the exported manifest records. A file the player has not chosen stays unset.
+/// A launcher brings the banner and metadata beside it.
 fn zip_player_file(
     directory: &Path,
     path: &str,
     description: &str,
     folder: &str,
     expect_directory: bool,
+    launcher: bool,
     entries: &mut Vec<ZipEntry>,
 ) -> Result<String, String> {
     let Some(source) = resolve_player_file(directory, path, description, expect_directory, true)?
@@ -1405,6 +1542,13 @@ fn zip_player_file(
     if expect_directory {
         zip_tree(&source, &relative, entries)?;
     } else {
+        if launcher {
+            for companion in launcher_companions(&source) {
+                if let Some(companion_name) = companion.file_name().and_then(|name| name.to_str()) {
+                    entries.push((format!("{folder}/{companion_name}"), Some(companion.clone())));
+                }
+            }
+        }
         entries.push((relative.clone(), Some(source)));
     }
     Ok(relative)
@@ -1460,10 +1604,30 @@ pub fn export_user_config_zip(
         manifest.gecko_codes = Some(GECKO_CODES_FILE.into());
     }
     if let Some(GameConfigLauncher::Path(path)) = &mut manifest.launcher {
-        *path = zip_player_file(&directory, path, "Launcher", "launcher", false, &mut entries)?;
+        *path =
+            zip_player_file(&directory, path, "Launcher", "launcher", false, true, &mut entries)?;
+    }
+    if let Some(GameConfigLauncher::Path(path)) = &mut manifest.offline_launcher {
+        *path = zip_player_file(
+            &directory,
+            path,
+            "Offline launcher",
+            "offline-launcher",
+            false,
+            true,
+            &mut entries,
+        )?;
     }
     if let Some(GameConfigSdCard::Path(path)) = &mut manifest.sd_card {
-        *path = zip_player_file(&directory, path, "SD card image", "sd", false, &mut entries)?;
+        *path = zip_player_file(
+            &directory,
+            path,
+            "SD card image",
+            "sd",
+            false,
+            false,
+            &mut entries,
+        )?;
     }
     if let Some(save) = &mut manifest.save {
         save.path = zip_player_file(
@@ -1472,6 +1636,7 @@ pub fn export_user_config_zip(
             save.kind.description(),
             "save",
             save.kind.is_directory(),
+            false,
             &mut entries,
         )?;
     }
@@ -1952,6 +2117,40 @@ mod tests {
     }
 
     #[test]
+    fn offline_launchers_are_optional_launcher_files() {
+        let manifest = |offline: serde_json::Value| -> GameConfigManifest {
+            serde_json::from_value(serde_json::json!({
+                "schema_version": 2,
+                "type": "brawl_mod",
+                "game_id": "ID-mod",
+                "revision": 0,
+                "launcher": { "bundled": "mod.dol" },
+                "offline_launcher": offline
+            }))
+            .expect("parse manifest")
+        };
+        // Its identity differs from the netplay launcher's, which only matters to peers.
+        assert!(manifest(serde_json::json!({ "bundled": "Mod Offline.dol" }))
+            .validate()
+            .is_ok());
+        assert!(manifest(serde_json::json!({ "path": "" })).validate().is_ok());
+        assert!(manifest(serde_json::json!({ "bundled": "mod.iso" }))
+            .validate()
+            .is_err());
+        assert!(manifest(serde_json::json!({ "bundled": "../mod.dol" }))
+            .validate()
+            .is_err());
+
+        let mut no_launcher = manifest(serde_json::json!({ "bundled": "Mod Offline.dol" }));
+        no_launcher.launcher = None;
+        assert!(no_launcher.validate().is_err());
+        let mut game = manifest(serde_json::json!({ "bundled": "Mod Offline.dol" }));
+        game.kind = Some(GameConfigType::Game);
+        game.launcher = None;
+        assert!(game.validate().is_err());
+    }
+
+    #[test]
     fn bundled_repository_configs_resolve() {
         let root = test_root("repository");
         let launchers = root.join("Launcher");
@@ -1978,6 +2177,11 @@ mod tests {
         }
         let brawl = catalog.by_key("brawl").unwrap().expect("Brawl config");
         assert_eq!(brawl.replay_folder.as_deref(), Some("Brawl"));
+        // The offline launchers aren't in this folder, which only stops offline play.
+        assert!(matches!(
+            &brawl.offline_launcher_path,
+            Some(Err(error)) if error.contains("vBrawl Offline Launcher.dol")
+        ));
         assert!(matches!(brawl.sd_card, Some(ResolvedSdCard::File(_))));
         let project_plus = catalog
             .by_key("project-plus")
@@ -2192,6 +2396,7 @@ mod tests {
             game_id: "ID-mod".into(),
             revision: 0,
             launcher: None,
+            offline_launcher: None,
             base_disc: Vec::new(),
             frame_boundary: Some(GameConfigFrameBoundary::ViEndField),
             gecko_codes: String::new(),
@@ -2543,6 +2748,106 @@ mod tests {
             .unwrap_err()
             .contains("unsafe entry"));
         assert!(!root.join("escape.txt").exists());
+        fs::remove_dir_all(root).expect("remove fixture");
+    }
+
+    #[test]
+    fn launcher_banners_travel_with_their_launchers() {
+        let root = test_root("launcher-banners");
+        let roots = roots(&root);
+        let sources = root.join("sources");
+        fs::create_dir_all(&sources).expect("create sources");
+        for name in [
+            "Mod Netplay.dol",
+            "Mod Netplay.png",
+            "Mod Netplay.xml",
+            "Mod Offline.dol",
+            "Mod Offline.png",
+            "icon.png",
+        ] {
+            fs::write(sources.join(name), name).expect("write source file");
+        }
+
+        let mut request = save_request("Mod");
+        request.game_id = "ID-Mod Netplay".into();
+        request.launcher = Some(LauncherInput::Local {
+            path: local(&sources.join("Mod Netplay.dol")),
+        });
+        request.offline_launcher = Some(LauncherInput::Local {
+            path: local(&sources.join("Mod Offline.dol")),
+        });
+        let folder = save_user_config(&roots, &request).expect("create config");
+        // Dolphin's game list scans the player's own launchers for their banners.
+        assert_eq!(
+            config_launcher_files(&roots),
+            [
+                sources.join("Mod Netplay.dol").canonicalize().unwrap(),
+                sources.join("Mod Offline.dol").canonicalize().unwrap(),
+            ]
+        );
+
+        // A zipped export carries each launcher's own banner and metadata, and nothing else.
+        let exported = root.join("Mod.zip");
+        export_user_config_zip(&roots, &folder, &exported, &mut |_, _| {}, &|| false)
+            .expect("export zip");
+        delete_user_config(&roots, &folder).expect("delete original");
+        let imported = import_user_config(&roots, &exported).expect("import zip");
+        let directory = roots.user.join(&imported);
+        let expected_launchers = ["Mod Netplay.dol", "Mod Netplay.png", "Mod Netplay.xml"];
+        let expected_offline = ["Mod Offline.dol", "Mod Offline.png"];
+        assert_eq!(installed_files(&directory.join("launcher")), expected_launchers);
+        assert_eq!(installed_files(&directory.join("offline-launcher")), expected_offline);
+        assert_eq!(
+            config_launcher_files(&roots),
+            [
+                directory.join("launcher/Mod Netplay.dol").canonicalize().unwrap(),
+                directory.join("offline-launcher/Mod Offline.dol").canonicalize().unwrap(),
+            ]
+        );
+
+        // Saving rebuilds the folder and keeps them beside their launchers.
+        let mut edit = save_request("Mod");
+        edit.folder = Some(imported.clone());
+        edit.game_id = request.game_id.clone();
+        edit.launcher = Some(LauncherInput::Existing {
+            path: "launcher/Mod Netplay.dol".into(),
+        });
+        edit.offline_launcher = Some(LauncherInput::Existing {
+            path: "offline-launcher/Mod Offline.dol".into(),
+        });
+        save_user_config(&roots, &edit).expect("save imported config");
+        assert_eq!(installed_files(&directory.join("launcher")), expected_launchers);
+        assert_eq!(installed_files(&directory.join("offline-launcher")), expected_offline);
+        delete_user_config(&roots, &imported).expect("delete imported");
+
+        // A dropped folder keeps a launcher at its top level, and saving keeps its banner there.
+        let dropped = write_config(
+            &root,
+            "dropped",
+            serde_json::json!({
+                "schema_version": 2,
+                "type": "brawl_mod",
+                "name": "Dropped",
+                "game_id": "ID-Mod Netplay",
+                "revision": 0,
+                "launcher": { "path": "./Mod Netplay.dol" }
+            }),
+        );
+        for name in ["Mod Netplay.dol", "Mod Netplay.png", "Mod Netplay.xml"] {
+            fs::copy(sources.join(name), dropped.join(name)).expect("copy launcher file");
+        }
+        let imported = import_user_config(&roots, &dropped).expect("import folder");
+        let mut edit = save_request("Dropped");
+        edit.folder = Some(imported.clone());
+        edit.game_id = request.game_id.clone();
+        edit.launcher = Some(LauncherInput::Existing {
+            path: "Mod Netplay.dol".into(),
+        });
+        save_user_config(&roots, &edit).expect("save dropped config");
+        assert_eq!(
+            installed_files(&roots.user.join(&imported)),
+            ["Mod Netplay.dol", "Mod Netplay.png", "Mod Netplay.xml", MANIFEST_FILE]
+        );
         fs::remove_dir_all(root).expect("remove fixture");
     }
 

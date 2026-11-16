@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import BrawlbackFullLogo from "../assets/brawlback-full-logo.svg?react";
 import {
   gameName,
@@ -7,12 +7,13 @@ import {
   type GameId,
   type GameOption,
   type LaunchState,
+  type ModerationCommand,
   type PlayerMenu,
   type QueueState,
   type ReplayEntry,
 } from "../app-model";
-
-import type { Availability, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, OutgoingChallenge, PeerPingResult, User } from "../types";
+import type { Availability, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, ModerationCapabilities, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, User } from "../types";
+import { Modal, ModalHeader } from "./dialogs/ModalBase";
 import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon, VolumeSlider } from "./shared";
 
 
@@ -29,6 +30,7 @@ export interface MainViewProps {
   playerFilter: string;
   chat: ChatLine[];
   chatCoolingDown: boolean;
+  moderation: ModerationCapabilities | null;
   queueState: QueueState;
   queueGame: GameId;
   partySize: 2 | 4;
@@ -42,8 +44,11 @@ export interface MainViewProps {
   gameLobbies: GameLobbySummary[];
   gameLobbyFilter: string;
   gameLobby: GameLobbyState | null;
+  gameLobbyPassword?: string;
   incomingChallenge: IncomingChallenge | null;
   outgoingChallenge: OutgoingChallenge | null;
+  incomingLobbyInvite: IncomingLobbyInvite | null;
+  outgoingLobbyInvite: OutgoingLobbyInvite | null;
   playerMenu: PlayerMenu | null;
   challengeGame: GameId;
   replayFolders: string[];
@@ -64,6 +69,8 @@ export interface MainViewProps {
   onAvailabilityChange: (availability: Availability) => void;
   onDismissError: () => void;
   onSendChat: (body: string) => boolean;
+  onModeratePlayer: (player: User, command: ModerationCommand, durationSeconds: number, reason: string) => boolean;
+  onDeleteChatMessage: (messageId: string) => boolean;
   onQueueGameChange: (game: GameId) => void;
   onPartySizeChange: (size: 2 | 4) => void;
   onLatencyOverrideChange: (override: { enabled: boolean; delay: number; rollback: number }) => void;
@@ -80,22 +87,74 @@ export interface MainViewProps {
   onStartLobby: () => void;
   onLeaveLobby: () => void;
   onRespondToChallenge: (accept: boolean) => void;
+  onRespondToLobbyInvite: (accept: boolean) => void;
+  onInvitePlayerToLobby: (player: User) => void;
   onReplayFolderChange: (folder: string) => void;
   onReplayFilterChange: (filter: string) => void;
   onRefreshReplays: () => void;
   onPlayReplay: (replay: ReplayEntry) => void;
   onChallengeGameChange: (game: GameId) => void;
   onChallengePlayer: (player: User) => void;
+  ownStatus: PresenceStatus;
 }
 
 export function MainView(props: MainViewProps) {
   const visibleChallenge = props.incomingChallenge ?? props.outgoingChallenge;
+  // A challenge needs an answer sooner, so it takes the banner slot over a lobby invite.
+  const visibleInvite = visibleChallenge ? null : props.incomingLobbyInvite ?? props.outgoingLobbyInvite;
   return <main className="app-shell">
     {visibleChallenge && <ChallengeBanner challenge={visibleChallenge} incoming={Boolean(props.incomingChallenge)} gameOptions={props.gameOptions} available={props.isGameAvailable(visibleChallenge.game)} onRespond={props.onRespondToChallenge} />}
+    {visibleInvite && <LobbyInviteBanner invite={visibleInvite} gameOptions={props.gameOptions} available={props.isGameAvailable(visibleInvite.lobby.game)} onRespond={props.onRespondToLobbyInvite} />}
     <Sidebar {...props} />
     {props.activeView === "lobby" ? <PlayView {...props} /> : <ReplayView {...props} />}
-    {props.playerMenu && <PlayerChallengeMenu menu={props.playerMenu} game={props.challengeGame} gameOptions={props.gameOptions} isGameAvailable={props.isGameAvailable} onGameChange={props.onChallengeGameChange} onChallenge={props.onChallengePlayer} />}
+    {props.playerMenu && <PlayerChallengeMenu
+      menu={props.playerMenu}
+      livePlayer={props.users.find((player) => player.id === props.playerMenu?.player.id)}
+      game={props.challengeGame}
+      gameOptions={props.gameOptions}
+      isGameAvailable={props.isGameAvailable}
+      inLobby={Boolean(props.gameLobby)}
+      gameLobby={props.gameLobby}
+      onGameChange={props.onChallengeGameChange}
+      onChallenge={props.onChallengePlayer}
+      onInvite={props.onInvitePlayerToLobby}
+      moderation={props.moderation}
+      onModerate={props.onModeratePlayer}
+    />}
   </main>;
+}
+
+/** The lobby the menu's player can be invited to: the one you're in, if it has room, they aren't in it, and they aren't away. */
+function invitableLobby(lobby: GameLobbyState | null, player: User): GameLobbySummary | null {
+  if (!lobby || lobby.members.length >= lobby.lobby.max_players) return null;
+  if (player.availability === "away") return null;
+  if (lobby.members.some((member) => member.id === player.id)) return null;
+  return lobby.lobby;
+}
+
+function LobbyInviteBanner({ invite, gameOptions, available, onRespond }: { invite: IncomingLobbyInvite | OutgoingLobbyInvite; gameOptions: ReadonlyArray<GameOption>; available: boolean; onRespond: (accept: boolean) => void }) {
+  const incoming = "from" in invite;
+  const peer = incoming ? invite.from : invite.to;
+  return (
+    <div className={`challenge-banner${incoming ? "" : " outgoing"}`}>
+      <UserAvatar user={peer} className="challenge-avatar" />
+      <div>
+        <strong>
+          <CountryFlag code={peer.country_code} />
+          {incoming
+            ? <>{peer.display_name}<ConnectionIcon type={peer.connection_type} />{" invited you to a lobby"}</>
+            : <>{"Lobby invite sent to "}{peer.display_name}<ConnectionIcon type={peer.connection_type} /></>}
+        </strong>
+        <span className="challenge-details">
+          {invite.lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}
+          {invite.lobby.name} · {invite.lobby.game_name || gameName(invite.lobby.game, gameOptions)}
+        </span>
+      </div>
+      {incoming && <button className="challenge-decline" onClick={() => onRespond(false)}>Decline</button>}
+      {incoming && <button className="challenge-accept" disabled={!available} onClick={() => onRespond(true)}>Join</button>}
+      <div className="challenge-expiry" key={invite.invite_id} style={{ animationDuration: `${Math.max(0, Date.parse(invite.expires_at) - Date.now())}ms` }} />
+    </div>
+  );
 }
 
 function ChallengePing({ ping }: { ping?: PeerPingResult }) {
@@ -135,12 +194,12 @@ function Sidebar(props: MainViewProps) {
       </div>
       <div className="player-list-scroll">
         {visibleUsers.length === 0 && <p className="player-filter-empty">{props.playerFilter ? "No matching players" : "No other players online"}</p>}
-        {visibleUsers.map((player) => <div className={`player-row${player.availability === "away" ? " away" : ""}`} key={player.id} onContextMenu={(event) => {
+        {visibleUsers.map((player) => <div className={`player-row${challengeBlockReason(player) ? " away" : ""}`} key={player.id} onContextMenu={(event) => {
           event.preventDefault();
           props.onPlayerMenuOpen(player, event.clientX, event.clientY);
         }}>
           <UserAvatar user={player} />
-          <div><strong><CountryFlag code={player.country_code} />{player.display_name}<ConnectionIcon type={player.connection_type} /></strong>{player.availability === "away" && <small>Away</small>}</div>
+          <div><strong><CountryFlag code={player.country_code} />{player.display_name}<ConnectionIcon type={player.connection_type} /></strong><PresenceLabel player={player} /></div>
         </div>)}
       </div>
     </section> : <section className="replay-folders" aria-label="Replay folders">
@@ -152,12 +211,12 @@ function Sidebar(props: MainViewProps) {
     </section>}
     <div className="profile">
       <div className="profile-status">
-        <label className={`profile-availability ${props.connected ? props.user.availability ?? "online" : "offline"}`}>
+        <label className={`profile-availability ${props.connected ? props.ownStatus.availability : "offline"}`} title={props.connected ? "Do not disturb blocks incoming challenges" : undefined}>
           <span className="sr-only">Availability</span>
-          <select value={props.connected ? props.user.availability ?? "online" : "offline"} disabled={!props.connected} onChange={(event) => props.onAvailabilityChange(event.target.value as Availability)}>
+          <select value={props.connected ? props.ownStatus.availability : "offline"} disabled={!props.connected} onChange={(event) => props.onAvailabilityChange(event.target.value as Availability)}>
             {!props.connected && <option value="offline">Offline</option>}
             <option value="online">Online</option>
-            <option value="away">Away</option>
+            <option value="away">Do not disturb</option>
           </select>
           <Icon name="chevron-down" />
         </label>
@@ -221,6 +280,7 @@ function VolumeControl({ volume, onVolumeChange }: { volume: number; onVolumeCha
 
 function PlayView(props: MainViewProps) {
   const chatFeedRef = useRef<HTMLDivElement>(null);
+  const [messageMenu, setMessageMenu] = useState<{ messageId: string; x: number; y: number } | null>(null);
   const latestChatKey = props.chat[props.chat.length - 1]?.key;
 
   useEffect(() => {
@@ -228,14 +288,58 @@ function PlayView(props: MainViewProps) {
     if (feed) feed.scrollTop = feed.scrollHeight;
   }, [latestChatKey]);
 
+  useEffect(() => {
+    if (!messageMenu) return;
+    const closeMenu = () => setMessageMenu(null);
+    window.addEventListener("pointerdown", closeMenu);
+    window.addEventListener("blur", closeMenu);
+    return () => {
+      window.removeEventListener("pointerdown", closeMenu);
+      window.removeEventListener("blur", closeMenu);
+    };
+  }, [messageMenu]);
+
   return <>
     <section className="lobby">
       <header><h2>Global lobby</h2><span className="status-line">{props.onlineCount} online</span></header>
       <ErrorToast message={props.error} onDismiss={props.onDismissError} />
-      <div className="chat-feed" ref={chatFeedRef}>
+      <div className="chat-feed" ref={chatFeedRef} onScroll={() => setMessageMenu(null)}>
         {props.chat.length === 0 && <div className="empty"><strong>No messages yet</strong><span>Say hello while you wait for a match.</span></div>}
-        {props.chat.map((line) => <div className={`message ${line.system ? "system" : ""}`} key={line.key}><strong>{line.author}</strong><span>{line.body}</span></div>)}
+        {props.chat.map((line) => {
+          const canDelete = Boolean(props.moderation?.delete_messages && line.messageId && line.authorId !== props.user.id);
+          return <div
+            className={`message ${line.system ? "system" : ""}`}
+            key={line.key}
+            tabIndex={canDelete ? 0 : undefined}
+            aria-haspopup={canDelete ? "menu" : undefined}
+            onContextMenu={canDelete ? (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              const bounds = event.currentTarget.getBoundingClientRect();
+              const requestedX = event.clientX || bounds.left + 16;
+              const requestedY = event.clientY || bounds.top + 16;
+              setMessageMenu({
+                messageId: line.messageId!,
+                x: Math.max(8, Math.min(requestedX, window.innerWidth - 184)),
+                y: Math.max(8, Math.min(requestedY, window.innerHeight - 52)),
+              });
+            } : undefined}
+          >
+            <strong>{line.author}</strong><span>{line.body}</span>
+          </div>;
+        })}
       </div>
+      {messageMenu && <div
+        className="message-context-menu"
+        role="menu"
+        style={{ left: messageMenu.x, top: messageMenu.y }}
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        <button type="button" role="menuitem" data-autofocus onClick={() => {
+          props.onDeleteChatMessage(messageMenu.messageId);
+          setMessageMenu(null);
+        }}>Delete message</button>
+      </div>}
       <ChatComposer coolingDown={props.chatCoolingDown} onSend={props.onSendChat} />
     </section>
     <MatchPanel {...props} />
@@ -259,52 +363,156 @@ function MatchPanel(props: MainViewProps) {
   const unavailableDuringGame = Boolean(props.match) || offlineActive || ["connecting", "launching", "started"].includes(props.launchState);
   const queueActive = props.queueState === "verifying" || props.queueState === "searching" || props.queueState === "checking";
   const latencyDisabled = queueActive || Boolean(props.gameLobby);
+  const [tab, setTab] = useState<"netplay" | "offline">("netplay");
+  // A match or joined lobby needs the player's attention, so it keeps Netplay showing.
+  const showNetplay = tab === "netplay" || Boolean(props.match) || Boolean(props.gameLobby);
   return <aside className="match-panel">
-    <section className="matchmaking-section">
-      <h2>{props.launchState === "launching" ? <>Starting game<AnimatedDots /></> : props.launchState === "connecting" ? <>Connecting<AnimatedDots /></> : props.launchState === "started" ? "Game started" : props.queueState === "matched" ? "Match ready" : props.queueState === "checking" ? <>Checking connection<AnimatedDots /></> : props.queueState === "verifying" ? <>Verifying game files<AnimatedDots /></> : props.queueState === "searching" ? <>Searching<AnimatedDots /></> : "Play"}</h2>
-      {!props.match ? <>
-        <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={queueActive || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
-        <label>Players<div className="native-selector"><select value={props.partySize} disabled={queueActive || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
-        <button type="button" className="matchmaking-disclosure" disabled={latencyDisabled} aria-expanded={latencyOpen} onClick={() => setLatencyOpen((open) => !open)}><Icon name="chevron-right" />Advanced settings</button>
-        {latencyOpen && <div className="matchmaking-foldout">
-          <label className="matchmaking-ping-limit">Maximum ping<div className="native-selector"><select disabled={latencyDisabled} value={props.maximumMatchPingMs} onChange={(event) => props.onMaximumMatchPingChange(Number(event.target.value))}>{[75, 100, 125, 150, 175, 200, 250, 300].map((ping) => <option value={ping} key={ping}>{ping} ms</option>)}</select><Icon name="chevron-down" /></div></label>
-          <LatencyOverrideControls enabled={props.latencyOverrideEnabled} delay={props.latencyOverrideDelay} rollback={props.latencyOverrideRollback} disabled={latencyDisabled} onEnabledChange={(enabled) => props.onLatencyOverrideChange({ enabled, delay: props.latencyOverrideDelay, rollback: props.latencyOverrideRollback })} onDelayChange={(delay) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay, rollback: props.latencyOverrideRollback })} onRollbackChange={(rollback) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay: props.latencyOverrideDelay, rollback })} />
-        </div>}
-        <button
-          className={queueActive ? "danger large" : "primary large"}
-          disabled={Boolean(props.gameLobby) || offlineActive}
-          onClick={!queueActive && !props.isGameAvailable(props.queueGame) ? props.onOpenSetup : props.onToggleQueue}
-        >{queueActive ? "Cancel search" : props.isGameAvailable(props.queueGame) ? "Find match" : "Set Game Path"}</button>
-        <button
-          type="button"
-          className="offline-play large"
-          disabled={queueActive || Boolean(props.gameLobby) || unavailableDuringGame || !props.isGameAvailable(props.queueGame)}
-          title={!props.isGameAvailable(props.queueGame) ? "Set this game's path before playing offline" : undefined}
-          onClick={props.onPlayOffline}
-        >{props.offlineLaunchState === "launching" ? <>Starting offline game<AnimatedDots /></> : props.offlineLaunchState === "running" ? "Offline game running" : "Play offline"}</button>
-      </> : <>
-        <div className="roster">{props.match.players.map((player) => <div key={player.player_id}><span>P{player.seat}</span><strong>{player.display_name}</strong></div>)}</div>
-        {props.launchState === "launching" && <p className="hint">Opening the game<AnimatedDots /></p>}
-        {props.launchState === "connecting" && <p className="hint">Connecting to the other players<AnimatedDots /></p>}
-        {props.launchState === "started" && <p className="hint">The game is running in Dolphin.</p>}
-        {props.launchState === "failed" && <div className="match-launch-actions">
-          <button className="primary large" onClick={props.onRetryLaunch}>Retry launch</button>
-          <button className="danger large" onClick={props.onLeaveMatch}>Leave match</button>
-        </div>}
-      </>}
-    </section>
-    <section className="game-lobbies-section">
-      <div className="game-lobbies-heading">{props.gameLobby ? <div className="game-lobbies-title"><strong>Custom Lobby</strong><small title={props.gameLobby.lobby.name}>{props.gameLobby.lobby.name}</small></div> : <strong>Open lobbies</strong>}{!props.gameLobby && <button type="button" disabled={queueActive || unavailableDuringGame} title={queueActive ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"} onClick={props.onOpenCreateLobby}><Icon name="plus" />Create</button>}</div>
-      {props.gameLobby ? <JoinedLobby lobby={props.gameLobby} gameOptions={props.gameOptions} user={props.user} onKick={props.onKickLobbyMember} onStart={props.onStartLobby} onLeave={props.onLeaveLobby} /> : <LobbyDirectory lobbies={props.gameLobbies} gameOptions={props.gameOptions} filter={props.gameLobbyFilter} isGameAvailable={props.isGameAvailable} onFilterChange={props.onGameLobbyFilterChange} onJoin={props.onJoinLobby} />}
-    </section>
+    <div className="main-nav match-panel-tabs" role="tablist" aria-label="Play mode">
+      <button type="button" role="tab" aria-selected={showNetplay} className={showNetplay ? "active" : ""} onClick={() => setTab("netplay")}><Icon name="globe" />Netplay</button>
+      <button type="button" role="tab" aria-selected={!showNetplay} className={showNetplay ? "" : "active"} disabled={Boolean(props.match) || Boolean(props.gameLobby)} onClick={() => setTab("offline")}><Icon name="play" />Offline</button>
+    </div>
+    {showNetplay ? <>
+      <section className="matchmaking-section">
+        <h2>{props.launchState === "launching" ? <>Starting game<AnimatedDots /></> : props.launchState === "connecting" ? <>Connecting<AnimatedDots /></> : props.launchState === "started" ? "Game started" : props.queueState === "matched" ? "Match ready" : props.queueState === "checking" ? <>Checking connection<AnimatedDots /></> : props.queueState === "verifying" ? <>Verifying game files<AnimatedDots /></> : props.queueState === "searching" ? <>Searching<AnimatedDots /></> : "Matchmaking & Lobbies"}</h2>
+        {!props.match ? <>
+          <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={queueActive || Boolean(props.gameLobby)} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
+          <label>Players<div className="native-selector"><select value={props.partySize} disabled={queueActive || Boolean(props.gameLobby)} onChange={(event) => props.onPartySizeChange(Number(event.target.value) as 2 | 4)}><option value={2}>2 players</option><option value={4}>4 players</option></select><Icon name="chevron-down" /></div></label>
+          <button type="button" className="matchmaking-disclosure" disabled={latencyDisabled} aria-expanded={latencyOpen} onClick={() => setLatencyOpen((open) => !open)}><Icon name="chevron-right" />Advanced settings</button>
+          {latencyOpen && <div className="matchmaking-foldout">
+            <label className="matchmaking-ping-limit">Maximum ping<div className="native-selector"><select disabled={latencyDisabled} value={props.maximumMatchPingMs} onChange={(event) => props.onMaximumMatchPingChange(Number(event.target.value))}>{[75, 100, 125, 150, 175, 200, 250, 300].map((ping) => <option value={ping} key={ping}>{ping} ms</option>)}</select><Icon name="chevron-down" /></div></label>
+            <LatencyOverrideControls enabled={props.latencyOverrideEnabled} delay={props.latencyOverrideDelay} rollback={props.latencyOverrideRollback} disabled={latencyDisabled} onEnabledChange={(enabled) => props.onLatencyOverrideChange({ enabled, delay: props.latencyOverrideDelay, rollback: props.latencyOverrideRollback })} onDelayChange={(delay) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay, rollback: props.latencyOverrideRollback })} onRollbackChange={(rollback) => props.onLatencyOverrideChange({ enabled: props.latencyOverrideEnabled, delay: props.latencyOverrideDelay, rollback })} />
+          </div>}
+          <button
+            className={queueActive ? "danger large" : "primary large"}
+            disabled={Boolean(props.gameLobby) || offlineActive}
+            onClick={!queueActive && !props.isGameAvailable(props.queueGame) ? props.onOpenSetup : props.onToggleQueue}
+          >{queueActive ? "Cancel search" : props.isGameAvailable(props.queueGame) ? "Find match" : "Set Game Path"}</button>
+        </> : <>
+          <div className="roster">{props.match.players.map((player) => <div key={player.player_id}><span>P{player.seat}</span><strong>{player.display_name}</strong></div>)}</div>
+          {props.launchState === "launching" && <p className="hint">Opening the game<AnimatedDots /></p>}
+          {props.launchState === "connecting" && <p className="hint">Connecting to the other players<AnimatedDots /></p>}
+          {props.launchState === "started" && <p className="hint">The game is running in Dolphin.</p>}
+          {props.launchState === "failed" && <div className="match-launch-actions">
+            <button className="primary large" onClick={props.onRetryLaunch}>Retry launch</button>
+            <button className="danger large" onClick={props.onLeaveMatch}>Leave match</button>
+          </div>}
+        </>}
+      </section>
+      <section className="game-lobbies-section">
+        <div className="game-lobbies-heading">
+          {props.gameLobby ? (
+            <div className="game-lobbies-title">
+              <strong>
+                {props.gameLobby.lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}
+                Custom Lobby
+              </strong>
+              <div className="game-lobbies-subtitle">
+                <small title={props.gameLobby.lobby.name}>{props.gameLobby.lobby.name}</small>
+                {props.gameLobby.lobby.password_protected && props.user.id === props.gameLobby.host_id && props.gameLobbyPassword && (
+                  <CopyPasswordButton password={props.gameLobbyPassword} />
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              <strong>Open lobbies</strong>
+              <button
+                type="button"
+                disabled={queueActive || unavailableDuringGame}
+                title={queueActive ? "Leave matchmaking first" : unavailableDuringGame ? "Unavailable while in game" : "Create lobby"}
+                onClick={props.onOpenCreateLobby}
+              >
+                <Icon name="plus" />
+                Create
+              </button>
+            </>
+          )}
+        </div>
+        {props.gameLobby ? <JoinedLobby lobby={props.gameLobby} gameOptions={props.gameOptions} user={props.user} onKick={props.onKickLobbyMember} onStart={props.onStartLobby} onLeave={props.onLeaveLobby} /> : <LobbyDirectory lobbies={props.gameLobbies} gameOptions={props.gameOptions} filter={props.gameLobbyFilter} isGameAvailable={props.isGameAvailable} onFilterChange={props.onGameLobbyFilterChange} onJoin={props.onJoinLobby} />}
+      </section>
+    </> : <section className="matchmaking-section" role="tabpanel" aria-label="Offline">
+      <h2>Play offline</h2>
+      <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={queueActive || unavailableDuringGame} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
+      <button
+        className="primary large"
+        disabled={queueActive || unavailableDuringGame}
+        onClick={props.isGameAvailable(props.queueGame) ? props.onPlayOffline : props.onOpenSetup}
+      >{props.offlineLaunchState === "launching" ? <>Starting offline game<AnimatedDots /></> : props.offlineLaunchState === "running" ? "Offline game running" : props.isGameAvailable(props.queueGame) ? "Play offline" : "Set Game Path"}</button>
+    </section>}
   </aside>;
 }
 
 function LobbyDirectory({ lobbies, gameOptions, filter, isGameAvailable, onFilterChange, onJoin }: { lobbies: GameLobbySummary[]; gameOptions: ReadonlyArray<GameOption>; filter: string; isGameAvailable: (game: string) => boolean; onFilterChange: (filter: string) => void; onJoin: (lobby: GameLobbySummary) => void }) {
+  const [roster, setRoster] = useState<LobbyRoster | null>(null);
+
+  // Rosters are only sent for open lobbies; private ones keep showing just the player count.
+  function showRoster(lobby: GameLobbySummary, row: HTMLElement) {
+    if (lobby.password_protected || !lobby.members?.length) return;
+    const rect = row.getBoundingClientRect();
+    setRoster({ lobbyName: lobby.name, members: lobby.members, distanceFromViewportRight: window.innerWidth - rect.left + 8, top: rect.top });
+  }
+
   return <><div className="game-lobby-filter"><Icon name="search" /><input value={filter} onChange={(event) => onFilterChange(event.target.value)} placeholder="Find a lobby..." aria-label="Filter lobbies by name or game" />{filter && <button type="button" onClick={() => onFilterChange("")} aria-label="Clear lobby filter"><Icon name="close" /></button>}</div><div className="game-lobby-list">
     {lobbies.length === 0 && <p className="game-lobby-empty">No open lobbies</p>}
-    {lobbies.map((lobby) => <div className="game-lobby-row" key={lobby.id}><div><strong>{lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}{lobby.name}</strong><small>{lobby.game_name || gameName(lobby.game, gameOptions)} · {lobby.players}/{lobby.max_players}</small></div><button disabled={lobby.players >= lobby.max_players || !isGameAvailable(lobby.game)} onClick={() => onJoin(lobby)}>Join</button></div>)}
-  </div></>;
+    {lobbies.map((lobby) => <div
+      className="game-lobby-row"
+      key={lobby.id}
+      onMouseEnter={(event) => showRoster(lobby, event.currentTarget)}
+      onMouseLeave={() => setRoster(null)}
+      onFocus={(event) => showRoster(lobby, event.currentTarget)}
+      onBlur={() => setRoster(null)}
+    ><div><strong>{lobby.password_protected && <Icon name="lock" className="game-lobby-lock" />}{lobby.name}</strong><small>{lobby.game_name || gameName(lobby.game, gameOptions)} · {lobby.players}/{lobby.max_players}</small></div><button disabled={lobby.players >= lobby.max_players || !isGameAvailable(lobby.game)} onClick={() => onJoin(lobby)}>Join</button></div>)}
+  </div>{roster && <LobbyRosterPopover roster={roster} />}</>;
+}
+
+interface LobbyRoster {
+  lobbyName: string;
+  members: User[];
+  distanceFromViewportRight: number;
+  top: number;
+}
+
+function LobbyRosterPopover({ roster }: { roster: LobbyRoster }) {
+  return (
+    <div className="game-lobby-roster" role="tooltip" style={{ right: roster.distanceFromViewportRight, top: roster.top }}>
+      <p>IN {roster.lobbyName.toUpperCase()}</p>
+      {roster.members.map((member) => (
+        <div key={member.id}>
+          <UserAvatar user={member} className="game-lobby-roster-avatar" />
+          <strong>
+            <CountryFlag code={member.country_code} />
+            {member.display_name}
+          </strong>
+          <ConnectionIcon type={member.connection_type} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function CopyPasswordButton({ password }: { password: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(password);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <button type="button" className="game-lobby-copy-password" title="Copy lobby password" onClick={copy}>
+      <Icon name={copied ? "check" : "copy"} />
+      {copied ? "Copied" : "Copy password"}
+    </button>
+  );
 }
 
 function JoinedLobby({ lobby, gameOptions, user, onKick, onStart, onLeave }: { lobby: GameLobbyState; gameOptions: ReadonlyArray<GameOption>; user: User; onKick: (playerId: string) => void; onStart: () => void; onLeave: () => void }) {
@@ -342,7 +550,68 @@ function ReplayView(props: MainViewProps) {
   </section>;
 }
 
-function PlayerChallengeMenu({ menu, game, gameOptions, isGameAvailable, onGameChange, onChallenge }: { menu: PlayerMenu; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void }) {
-  const away = menu.player.availability === "away";
-  return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}><p>CHALLENGE {menu.player.display_name.toUpperCase()}<ConnectionIcon type={menu.player.connection_type} /></p><label>Game<GameSelector value={game} onChange={onGameChange} disabled={away} isAvailable={isGameAvailable} options={gameOptions} /></label>{away && <span className="player-away-note">This player is away</span>}<button className="primary" disabled={away || !isGameAvailable(game)} onClick={() => onChallenge(menu.player)}>Send challenge</button></div>;
+/** Why a player can't be challenged right now, or null when they can. Mirrors the server's checks. */
+export function challengeBlockReason(player: User): string | null {
+  if (player.activity === "in_game") return "In a game";
+  if (player.activity === "in_lobby") return "In a lobby";
+  if (player.availability === "away") return "Do not disturb";
+  return null;
+}
+
+function PresenceLabel({ player }: { player: User }) {
+  const dnd = player.availability === "away";
+  if (player.activity === "in_game") return <small className="presence-label in-game">In game{dnd ? " · Do not disturb" : ""}</small>;
+  if (player.activity === "in_lobby") return <small className="presence-label in-lobby">In lobby{dnd ? " · Do not disturb" : ""}</small>;
+  if (dnd) return <small className="presence-label muted">Do not disturb</small>;
+  return null;
+}
+
+function PlayerChallengeMenu({ menu, livePlayer, game, gameOptions, isGameAvailable, inLobby, gameLobby, moderation, onGameChange, onChallenge, onInvite, onModerate }: { menu: PlayerMenu; livePlayer?: User; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; inLobby: boolean; gameLobby: GameLobbyState | null; moderation: ModerationCapabilities | null; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void; onInvite: (player: User) => void; onModerate: (player: User, command: ModerationCommand, durationSeconds: number, reason: string) => boolean }) {
+  const [moderationOpen, setModerationOpen] = useState(false);
+  // The menu keeps a snapshot from when it opened; prefer the live directory entry for status.
+  const player = livePlayer ?? menu.player;
+  const blocked = challengeBlockReason(player);
+  const inviteLobby = invitableLobby(gameLobby, player);
+  return <div className="player-context-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}>
+    <p>CHALLENGE {player.display_name.toUpperCase()}<ConnectionIcon type={player.connection_type} /></p>
+    <label>Game<GameSelector value={game} onChange={onGameChange} disabled={Boolean(blocked)} isAvailable={isGameAvailable} options={gameOptions} /></label>
+    {blocked && <small className="player-context-menu-note">{blocked}</small>}
+    {/* Like Find match, challenges are off while you are in a custom lobby. */}
+    <button className="primary" disabled={Boolean(blocked) || inLobby || !isGameAvailable(game)} title={inLobby ? "Leave your lobby to send a challenge" : undefined} onClick={() => onChallenge(player)}>Send challenge</button>
+    {inviteLobby && (
+      <button className="player-menu-invite" title={`Invite to ${inviteLobby.name}`} onClick={() => onInvite(player)}>
+        Invite to lobby
+      </button>
+    )}
+    {moderation && (moderation.mute_users || moderation.ban_users) && <>
+      <button type="button" className="player-menu-moderate" aria-haspopup="dialog" onClick={() => setModerationOpen(true)}>Moderate player</button>
+      {moderationOpen && <ModerationDialog player={player} capabilities={moderation} onClose={() => setModerationOpen(false)} onModerate={onModerate} />}
+    </>}
+  </div>;
+}
+
+function ModerationDialog({ player, capabilities, onClose, onModerate }: { player: User; capabilities: ModerationCapabilities; onClose: () => void; onModerate: (player: User, command: ModerationCommand, durationSeconds: number, reason: string) => boolean }) {
+  const titleId = useId();
+  const [command, setCommand] = useState<ModerationCommand>(capabilities.mute_users ? "mute" : "ban");
+  const [durationSeconds, setDurationSeconds] = useState(3600);
+  const appliesSanction = command === "mute" || command === "ban";
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    onModerate(player, command, durationSeconds, reason);
+  }
+
+  return <Modal className="moderation-dialog" labelledBy={titleId} onSubmit={submit} trapFocus onCancel={onClose}>
+    <ModalHeader title={`Moderate ${player.display_name}`} titleId={titleId} onClose={onClose} />
+    <label>Action<div className="native-selector"><select value={command} data-autofocus onChange={(event) => setCommand(event.target.value as ModerationCommand)}>
+      {capabilities.mute_users && <><option value="mute">Mute</option><option value="unmute">Remove mute</option></>}
+      {capabilities.ban_users && <><option value="ban">Ban</option><option value="unban">Remove ban</option></>}
+    </select><Icon name="chevron-down" /></div></label>
+    {appliesSanction && <label>Duration<div className="native-selector"><select value={durationSeconds} onChange={(event) => setDurationSeconds(Number(event.target.value))}>
+      <option value={3600}>1 hour</option><option value={86400}>1 day</option><option value={604800}>1 week</option>
+    </select><Icon name="chevron-down" /></div></label>}
+    <label>Reason<input name="reason" maxLength={200} required={appliesSanction} autoComplete="off" /></label>
+    <button type="submit" className={command === "ban" ? "danger" : "primary"}>Apply</button>
+  </Modal>;
 }

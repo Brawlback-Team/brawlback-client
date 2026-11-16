@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { defaultSettings, resetSettings, type ActiveView, type AuthMode, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
-import type { GameLobbySummary, IncomingChallenge, User } from "../types";
+import { defaultSettings, resetSettings, type ActiveView, type AuthMode, type PlayerMenu, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
+import type { GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, OutgoingLobbyInvite, PresenceStatus, User } from "../types";
 import { AuthView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
 import { CreateLobbyDialog, PasswordLobbyDialog } from "./dialogs/LobbyDialogs";
@@ -9,25 +9,37 @@ import { UpdateDialog } from "./dialogs/Overlays";
 import { SettingsDialog, type GameConfigSettingsProps } from "./dialogs/SettingsDialog";
 import { GameSetup, type SetupCallbacks } from "./dialogs/SetupWizard";
 
-type Scenario = "play" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "update" | "sign-in" | "register";
+type Scenario = "play" | "play-hosting" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "lobby-invite" | "update" | "sign-in" | "register";
 
 const self: User = { id: "designer", username: "designer", display_name: "Designer Preview", email: "designer@example.com", country_code: "JP" };
 const users: User[] = [
   self,
   { id: "2", username: "whitepoison", display_name: "WhiteTPoison" },
-  { id: "3", username: "pine", display_name: "PiNE" },
-  { id: "4", username: "long", display_name: "A Very Long Player Name Used For Overflow" },
+  { id: "3", username: "pine", display_name: "PiNE", activity: "in_game" },
+  { id: "4", username: "long", display_name: "A Very Long Player Name Used For Overflow", availability: "away" },
+  { id: "5", username: "host", display_name: "LobbyHost", activity: "in_lobby" },
 ];
 const lobbies: GameLobbySummary[] = [
-  { id: "open", name: "Tournament warmups", game: "project-plus", players: 3, max_players: 4, password_protected: false },
+  { id: "open", name: "Tournament warmups", game: "project-plus", players: 3, max_players: 4, password_protected: false, members: users.slice(1) },
   { id: "private", name: "Friends only", game: "brawl", players: 2, max_players: 4, password_protected: true },
 ];
+const hostedLobby: GameLobbyState = {
+  lobby: { id: "hosted", name: "Designer's private lobby", game: "project-plus", players: 2, max_players: 4, password_protected: true },
+  host_id: self.id,
+  members: [self, users[1]],
+};
 const challenge: IncomingChallenge = {
   challenge_id: "preview",
   from: users[1],
   game: "project-plus",
   expires_at: new Date(Date.now() + 25_000).toISOString(),
   ping: { challengeId: "preview", state: "complete", pingMs: 84, jitterMs: 4, lossPercent: 0 },
+};
+const lobbyInvite: IncomingLobbyInvite = {
+  invite_id: "preview-invite",
+  from: users[2],
+  lobby: { id: "invite", name: "PiNE's practice room", game: "project-plus", players: 2, max_players: 4, password_protected: true },
+  expires_at: new Date(Date.now() + 30_000).toISOString(),
 };
 const games: ReadonlyArray<GameOption> = [
   { id: "project-plus", name: "Project+", category: "brawl_mod" },
@@ -144,11 +156,24 @@ export function DesignGallery() {
   const [scenario, setScenario] = useState<Scenario>("play");
   const [activeView, setActiveView] = useState<ActiveView>("lobby");
   const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [ownStatus, setOwnStatus] = useState<PresenceStatus>({ activity: "available", availability: "online" });
   const [settings, setSettings] = useState({ ...defaultSettings, setupComplete: true, brawlIsoPath: "C:\\Games\\Super Smash Bros. Brawl.iso", projectPlusSdPath: "C:\\Brawlback\\Project+\\sd.raw" });
+  const [playerMenu, setPlayerMenu] = useState<PlayerMenu | null>(null);
+  const [outgoingLobbyInvite, setOutgoingLobbyInvite] = useState<OutgoingLobbyInvite | null>(null);
   const topModal = useTopModalDialog();
+
+  // Mirrors the app: any click outside the open player menu closes it.
+  useEffect(() => {
+    if (!playerMenu) return;
+    const close = () => setPlayerMenu(null);
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [playerMenu]);
 
   function choose(next: Scenario) {
     setScenario(next);
+    setPlayerMenu(null);
+    setOutgoingLobbyInvite(null);
     if (next === "replays") setActiveView("replays");
     else if (!next.startsWith("sign") && next !== "register") setActiveView("lobby");
     if (next === "register") setAuthMode("register");
@@ -170,6 +195,7 @@ export function DesignGallery() {
       { key: "3", author: "System", body: "A match has started.", system: true },
     ],
     chatCoolingDown: false,
+    moderation: null,
     queueState: "idle",
     queueGame: "project-plus",
     partySize: 2,
@@ -178,10 +204,13 @@ export function DesignGallery() {
     offlineLaunchState: "idle",
     gameLobbies: lobbies,
     gameLobbyFilter: "",
-    gameLobby: null,
+    gameLobby: scenario === "play-hosting" ? hostedLobby : null,
+    gameLobbyPassword: scenario === "play-hosting" ? "preview-password" : undefined,
     incomingChallenge: scenario === "challenge" ? challenge : null,
     outgoingChallenge: null,
-    playerMenu: null,
+    incomingLobbyInvite: scenario === "lobby-invite" ? lobbyInvite : null,
+    outgoingLobbyInvite,
+    playerMenu,
     challengeGame: "project-plus",
     replayFolders: ["Project+\\2026-10", "Brawl\\2026-09"],
     replayFolder: "Project+\\2026-10",
@@ -195,15 +224,17 @@ export function DesignGallery() {
     isGameAvailable: () => true,
     onActiveViewChange: setActiveView,
     onPlayerFilterChange: () => undefined,
-    onPlayerMenuOpen: () => undefined,
+    onPlayerMenuOpen: (player, x, y) => setPlayerMenu({ player, x, y }),
     onSignOut: () => choose("sign-in"),
     onOpenSettings: () => choose("settings"),
     volume: settings.volume,
     onVolumeChange: async (volume) => setSettings((current) => ({ ...current, volume })),
     onOpenProfile: () => choose("settings"),
-    onAvailabilityChange: (availability) => setSettings((current) => ({ ...current, availability })),
+    onAvailabilityChange: (availability) => setOwnStatus((current) => ({ ...current, availability })),
     onDismissError: () => undefined,
     onSendChat: () => true,
+    onModeratePlayer: () => true,
+    onDeleteChatMessage: () => true,
     onQueueGameChange: () => undefined,
     onPartySizeChange: () => undefined,
     latencyOverrideEnabled: settings.latencyOverrideEnabled,
@@ -213,10 +244,10 @@ export function DesignGallery() {
     onLatencyOverrideChange: ({ enabled, delay, rollback }) => setSettings((current) => ({ ...current, latencyOverrideEnabled: enabled, latencyOverrideDelay: delay, latencyOverrideRollback: rollback })),
     onMaximumMatchPingChange: (maximumMatchPingMs) => setSettings((current) => ({ ...current, maximumMatchPingMs })),
     onToggleQueue: () => undefined,
+    onPlayOffline: () => undefined,
     onOpenSetup: () => choose("setup-iso"),
     onRetryLaunch: () => undefined,
     onLeaveMatch: () => undefined,
-    onPlayOffline: () => undefined,
     onGameLobbyFilterChange: () => undefined,
     onOpenCreateLobby: () => choose("create-lobby"),
     onJoinLobby: (lobby) => { if (lobby.password_protected) choose("password-lobby"); },
@@ -224,12 +255,18 @@ export function DesignGallery() {
     onStartLobby: () => undefined,
     onLeaveLobby: () => undefined,
     onRespondToChallenge: () => choose("play"),
+    onRespondToLobbyInvite: () => choose("play"),
+    onInvitePlayerToLobby: (player) => {
+      setPlayerMenu(null);
+      setOutgoingLobbyInvite({ invite_id: `preview-${player.id}`, to: player, lobby: hostedLobby.lobby, expires_at: new Date(Date.now() + 30_000).toISOString() });
+    },
     onReplayFolderChange: () => undefined,
     onReplayFilterChange: () => undefined,
     onRefreshReplays: () => undefined,
     onPlayReplay: () => undefined,
     onChallengeGameChange: () => undefined,
     onChallengePlayer: () => undefined,
+    ownStatus,
   };
 
   const auth = scenario === "sign-in" || scenario === "register";
@@ -367,6 +404,7 @@ export function DesignGallery() {
         (event) => choose(event.target.value as Scenario)
       }>
         <option value="play">Play</option>
+        <option value="play-hosting">Play: Host locked lobby</option>
         <option value="replays">Replays</option>
         <option value="settings">Settings</option>
         <option value="settings-configs">Settings: Configs</option>
@@ -376,6 +414,7 @@ export function DesignGallery() {
         <option value="create-lobby">Create lobby</option>
         <option value="password-lobby">Private lobby</option>
         <option value="challenge">Incoming challenge</option>
+        <option value="lobby-invite">Incoming lobby invite</option>
         <option value="update">Client update</option>
         <option value="sign-in">Sign in</option>
         <option value="register">Register</option>

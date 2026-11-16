@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
-import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, MatchFound, MatchProbe, OutgoingChallenge, PeerPingResult, ServerEvent, User } from "./types";
+import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, MatchProbe, ModerationCapabilities, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, ServerEvent, User } from "./types";
 import {
   buildGameDefinitions,
   defaultSettings,
@@ -40,6 +40,7 @@ import {
   type GameOption,
   type GameId,
   type LaunchState,
+  type ModerationCommand,
   type PlayerMenu,
   type QueueState,
   type ReplayEntry,
@@ -114,7 +115,7 @@ import {
 } from "./services/native";
 import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
-import { MainView } from "./ui/MainView";
+import { MainView, challengeBlockReason } from "./ui/MainView";
 import { CreateLobbyDialog, PasswordLobbyDialog } from "./ui/dialogs/LobbyDialogs";
 import { ExportLock, UpdateDialog } from "./ui/dialogs/Overlays";
 import { SettingsDialog, type SettingsSection } from "./ui/dialogs/SettingsDialog";
@@ -189,6 +190,13 @@ function App() {
   const [dolphinGames, setDolphinGames] = useState<DolphinGame[]>([]);
   const [dolphinGamesLoaded, setDolphinGamesLoaded] = useState(false);
   const [gameConfigCatalog, setGameConfigCatalog] = useState<GameConfigCatalog>(emptyGameConfigCatalog);
+  const [gameConfigsLoaded, setGameConfigsLoaded] = useState(false);
+  // Dolphin's game list scans configs' own launcher files for their banners, so it is refreshed
+  // whenever those change.
+  const configLauncherFiles = gameConfigCatalog.configs
+    .flatMap((config) => [config.manifest?.launcher, config.manifest?.offline_launcher]
+      .flatMap((launcher) => launcher && "path" in launcher && launcher.path ? [`${config.source}/${config.folder}/${launcher.path}`] : []))
+    .join("\n");
   const [stateLoaded, setStateLoaded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("netplay");
@@ -209,12 +217,16 @@ function App() {
   const [challengeGame, setChallengeGame] = useState<GameId>("project-plus");
   const [chat, setChat] = useState<ChatLine[]>([]);
   const [chatCoolingDown, setChatCoolingDown] = useState(false);
+  const [moderation, setModeration] = useState<ModerationCapabilities | null>(null);
   const [online, setOnline] = useState<Map<string, User>>(new Map());
   const [onlineCount, setOnlineCount] = useState(0);
+  const [ownStatus, setOwnStatus] = useState<PresenceStatus>({ activity: "available", availability: "online" });
   const [playerFilter, setPlayerFilter] = useState("");
   const [gameLobbies, setGameLobbies] = useState<GameLobbySummary[]>([]);
   const [gameLobbyFilter, setGameLobbyFilter] = useState("");
   const [gameLobby, setGameLobby] = useState<GameLobbyState | null>(null);
+  const pendingLobbyPasswordRef = useRef("");
+  const [createdLobbyPassword, setCreatedLobbyPassword] = useState<{ lobbyId: string; password: string } | null>(null);
   const [showCreateLobby, setShowCreateLobby] = useState(false);
   const [passwordLobby, setPasswordLobby] = useState<GameLobbySummary | null>(null);
   const [match, setMatch] = useState<MatchFound | null>(null);
@@ -222,6 +234,8 @@ function App() {
   const [offlineLaunchState, setOfflineLaunchState] = useState<"idle" | "launching" | "running">("idle");
   const [incomingChallenge, setIncomingChallenge] = useState<IncomingChallenge | null>(null);
   const [outgoingChallenge, setOutgoingChallenge] = useState<OutgoingChallenge | null>(null);
+  const [incomingLobbyInvite, setIncomingLobbyInvite] = useState<IncomingLobbyInvite | null>(null);
+  const [outgoingLobbyInvite, setOutgoingLobbyInvite] = useState<OutgoingLobbyInvite | null>(null);
   const [playerMenu, setPlayerMenu] = useState<PlayerMenu | null>(null);
   const [activeView, setActiveView] = useState<ActiveView>("lobby");
   const [replays, setReplays] = useState<ReplayEntry[]>([]);
@@ -469,7 +483,6 @@ function App() {
           maximumMatchPingMs: Number.isInteger(state.settings?.maximumMatchPingMs) && state.settings.maximumMatchPingMs >= 50 && state.settings.maximumMatchPingMs <= 500
             ? state.settings.maximumMatchPingMs
             : defaultSettings.maximumMatchPingMs,
-          availability: state.settings?.availability === "away" ? "away" : "online",
           brawlIsoPath: state.settings?.brawlIsoPath ?? defaultSettings.brawlIsoPath,
           projectPlusSdPath: state.settings?.projectPlusSdPath ?? defaultSettings.projectPlusSdPath,
           otherGamesPath: state.settings?.otherGamesPath ?? defaultSettings.otherGamesPath,
@@ -521,7 +534,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!stateLoaded) return;
+    if (!stateLoaded || !gameConfigsLoaded) return;
     let disposed = false;
     void refreshDolphinGameList(settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles)
       .then((result) => {
@@ -532,7 +545,7 @@ function App() {
       .catch((reason) => { if (!disposed) setError(`Could not refresh Dolphin game list: ${String(reason)}`); })
       .finally(() => { if (!disposed) setDolphinGamesLoaded(true); });
     return () => { disposed = true; };
-  }, [stateLoaded, settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles.join("\n")]);
+  }, [stateLoaded, gameConfigsLoaded, configLauncherFiles, settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles.join("\n")]);
 
   useEffect(() => {
     if (stateLoaded) void reloadGameConfigs();
@@ -591,6 +604,7 @@ function App() {
     const scheduleReconnect = () => {
       writeClientLog("websocket", "disconnected; reconnect scheduled in 5 seconds");
       setConnected(false);
+      setModeration(null);
 
       // These states belong to the disconnected socket. The server removes queued players,
       // challenges, and custom-lobby membership when that connection closes.
@@ -599,6 +613,8 @@ function App() {
       setGameLobby(null);
       setIncomingChallenge(null);
       setOutgoingChallenge(null);
+      setIncomingLobbyInvite(null);
+      setOutgoingLobbyInvite(null);
       setPasswordLobby(null);
       if (disposed || retryTimer !== undefined) return;
       retryTimer = window.setTimeout(connect, 5000);
@@ -647,6 +663,7 @@ function App() {
       socketRef.current = null;
       socket?.close();
       setConnected(false);
+      setModeration(null);
     };
   }, [token, settings.serverUrl, stateLoaded]);
 
@@ -682,13 +699,13 @@ function App() {
     };
   }, [connected]);
 
+  // The server can't see offline play, so report it; it shows this player as "in game" to others.
+  // Re-sent on every (re)connect because the server clears it when a connection ends.
+  const offlineGameActive = offlineLaunchState !== "idle";
   useEffect(() => {
     if (!connected || socketRef.current?.readyState !== WebSocket.OPEN) return;
-    socketRef.current.send(JSON.stringify({
-      action: "availability_update",
-      availability: settings.availability,
-    }));
-  }, [connected, settings.availability]);
+    socketRef.current.send(JSON.stringify({ action: "offline_game_update", active: offlineGameActive }));
+  }, [connected, offlineGameActive]);
 
   useEffect(() => {
     if (!connected) return;
@@ -739,6 +756,24 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [outgoingChallenge]);
 
+  useEffect(() => {
+    if (!incomingLobbyInvite) return;
+    const remaining = Math.max(0, Date.parse(incomingLobbyInvite.expires_at) - Date.now());
+    const timer = window.setTimeout(() => {
+      setIncomingLobbyInvite((current) => current?.invite_id === incomingLobbyInvite.invite_id ? null : current);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [incomingLobbyInvite]);
+
+  useEffect(() => {
+    if (!outgoingLobbyInvite) return;
+    const remaining = Math.max(0, Date.parse(outgoingLobbyInvite.expires_at) - Date.now());
+    const timer = window.setTimeout(() => {
+      setOutgoingLobbyInvite((current) => current?.invite_id === outgoingLobbyInvite.invite_id ? null : current);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [outgoingLobbyInvite]);
+
   function measureChallengePing(challenge: IncomingChallenge | OutgoingChallenge): PeerPingResult {
     const measuring: PeerPingResult = {
       challengeId: challenge.challenge_id,
@@ -764,18 +799,28 @@ function App() {
         : event.user);
       setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
       setOnlineCount(event.online_count);
+      setOwnStatus(event.status ?? { activity: "available", availability: "online" });
+      setModeration(event.moderation ?? null);
       setChat(event.history.map((message, index) => ({
-        key: `history-${message.sent_at}-${index}`,
+        key: message.message_id || `history-${message.sent_at}-${index}`,
+        messageId: message.message_id,
+        authorId: message.user.id,
         author: message.user.display_name,
         body: message.body,
       })));
+      return;
+    }
+    if (event.type === "presence_status") {
+      setOwnStatus(event.status);
       return;
     }
     if (event.type === "lobby_snapshot") {
       setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
       setOnlineCount(event.online_count);
       setChat(event.history.map((message, index) => ({
-        key: `history-${message.sent_at}-${index}`,
+        key: message.message_id || `history-${message.sent_at}-${index}`,
+        messageId: message.message_id,
+        authorId: message.user.id,
         author: message.user.display_name,
         body: message.body,
       })));
@@ -788,7 +833,21 @@ function App() {
     }
     if (event.type === "presence_summary") {
       setOnlineCount(event.online_count);
-      if (socketRef.current?.readyState === WebSocket.OPEN) {
+      const statusUpdates = event.status_updates ?? [];
+      if (statusUpdates.length > 0) {
+        setOnline((current) => {
+          let next: Map<string, User> | null = null;
+          for (const { user_id, activity, availability } of statusUpdates) {
+            const existing = current.get(user_id);
+            if (!existing) continue;
+            next ??= new Map(current);
+            next.set(user_id, { ...existing, activity, availability });
+          }
+          return next ?? current;
+        });
+      }
+      // Status-only batches are patched above; only joins/leaves need a fresh directory page.
+      if (event.membership_changed !== false && socketRef.current?.readyState === WebSocket.OPEN) {
         socketRef.current.send(JSON.stringify({ action: "players_search", query: playerFilterRef.current.trim() }));
       }
       return;
@@ -799,6 +858,10 @@ function App() {
     }
     if (event.type === "game_lobby_snapshot") {
       setGameLobby({ lobby: event.lobby, host_id: event.host_id, members: event.members });
+      if (pendingLobbyPasswordRef.current) {
+        setCreatedLobbyPassword({ lobbyId: event.lobby.id, password: pendingLobbyPasswordRef.current });
+        pendingLobbyPasswordRef.current = "";
+      }
       setPasswordLobby(null);
       setShowCreateLobby(false);
       setQueueState("idle");
@@ -841,29 +904,24 @@ function App() {
       });
       setGameLobby((current) => current ? { ...current, members: current.members.map((member) => member.id === event.user.id ? event.user : member) } : current);
       setIncomingChallenge((current) => current?.from.id === event.user.id ? { ...current, from: event.user } : current);
+      setIncomingLobbyInvite((current) => current?.from.id === event.user.id ? { ...current, from: event.user } : current);
       setPlayerMenu((current) => current?.player.id === event.user.id ? { ...current, player: event.user } : current);
       return;
     }
-    if (event.type === "availability_updated") {
-      const updateAvailability = (present: User): User => present.id === event.user_id
-        ? { ...present, availability: event.availability }
-        : present;
-      setUser((current) => current ? updateAvailability(current) : current);
-      setOnline((current) => {
-        const present = current.get(event.user_id);
-        if (!present) return current;
-        const next = new Map(current);
-        next.set(event.user_id, updateAvailability(present));
-        return next;
-      });
-      setGameLobby((current) => current ? { ...current, members: current.members.map(updateAvailability) } : current);
-      setIncomingChallenge((current) => current?.from.id === event.user_id ? { ...current, from: updateAvailability(current.from) } : current);
-      setOutgoingChallenge((current) => current?.to.id === event.user_id ? { ...current, to: updateAvailability(current.to) } : current);
-      setPlayerMenu((current) => current?.player.id === event.user_id ? { ...current, player: updateAvailability(current.player) } : current);
+    if (event.type === "chat") {
+      setChat((current) => [...current.slice(-199), { key: event.message_id || messageKey(), messageId: event.message_id, authorId: event.user.id, author: event.user.display_name, body: event.body }]);
       return;
     }
-    if (event.type === "chat") {
-      setChat((current) => [...current.slice(-199), { key: messageKey(), author: event.user.display_name, body: event.body }]);
+    if (event.type === "chat_deleted") {
+      setChat((current) => current.filter((line) => line.messageId !== event.message_id));
+      return;
+    }
+    if (event.type === "moderation_notice") {
+      const expiry = event.expires_at ? ` until ${new Date(event.expires_at).toLocaleString()}` : "";
+      setError(event.command === "ban" ? `Your account was banned${expiry}: ${event.reason}` : `You were muted${expiry}: ${event.reason}`);
+      return;
+    }
+    if (event.type === "moderation_result") {
       return;
     }
     if (event.type === "queue") {
@@ -886,16 +944,26 @@ function App() {
     }
     if (event.type === "challenge_received") {
       setIncomingChallenge({ ...event, ping: measureChallengePing(event) });
-      const challengeAudio = challengeAudioRef.current;
-      if (challengeAudio) {
-        challengeAudio.currentTime = 0;
-        void challengeAudio.play().catch((reason) => {
-          writeClientLog("challenge", `could not play challenge alert: ${String(reason)}`);
-        });
-      }
-      void requestChallengeAttention().catch((reason) => {
-        writeClientLog("challenge", `could not request taskbar attention: ${String(reason)}`);
-      });
+      alertPlayer("challenge");
+      return;
+    }
+    if (event.type === "game_lobby_invite_received") {
+      setIncomingLobbyInvite(event);
+      alertPlayer("lobby-invite");
+      return;
+    }
+    if (event.type === "game_lobby_invite_sent") {
+      setOutgoingLobbyInvite(event);
+      setChat((current) => [...current.slice(-199), { key: messageKey(), author: "System", body: `Lobby invite sent to ${event.to.display_name}`, system: true }]);
+      return;
+    }
+    if (event.type === "game_lobby_invite_resolved") {
+      setIncomingLobbyInvite((current) => current?.invite_id === event.invite_id ? null : current);
+      setOutgoingLobbyInvite((current) => current?.invite_id === event.invite_id ? null : current);
+      const body = event.status === "failed"
+        ? `${event.user.display_name} couldn't join the lobby`
+        : `${event.user.display_name} ${event.status} the lobby invite`;
+      setChat((current) => [...current.slice(-199), { key: messageKey(), author: "System", body, system: true }]);
       return;
     }
     if (event.type === "challenge_sent") {
@@ -955,6 +1023,22 @@ function App() {
     return true;
   }
 
+  function submitModeration(player: User, command: ModerationCommand, durationSeconds: number, reason: string): boolean {
+    const sent = send({
+      action: "moderation_action",
+      command,
+      target_user_id: player.id,
+      duration_seconds: durationSeconds,
+      reason: reason.trim(),
+    });
+    if (sent) setPlayerMenu(null);
+    return sent;
+  }
+
+  function deleteChatMessage(messageId: string): boolean {
+    return send({ action: "moderation_action", command: "delete_message", message_id: messageId, reason: "" });
+  }
+
   async function submitAuth(mode: AuthMode, displayName?: string) {
     setError("");
     try {
@@ -996,6 +1080,8 @@ function App() {
       setGameConfigCatalog(await listGameConfigs());
     } catch (reason) {
       setError(`Could not load game configs: ${String(reason)}`);
+    } finally {
+      setGameConfigsLoaded(true);
     }
   }
 
@@ -1100,6 +1186,7 @@ function App() {
     settingsRef.current = updatedSettings;
     setSettings(updatedSettings);
     try {
+      pendingLobbyPasswordRef.current = submission.password;
       send({
         action: "game_lobby_create",
         name: submission.name,
@@ -1115,8 +1202,9 @@ function App() {
   }
 
   async function challengePlayer(player: User) {
-    if (player.availability === "away") {
-      setError("This player is away");
+    const blocked = challengeBlockReason(player);
+    if (blocked) {
+      setError(`Can't challenge ${player.display_name}: ${blocked.toLowerCase()}`);
       setPlayerMenu(null);
       return;
     }
@@ -1139,6 +1227,41 @@ function App() {
       return;
     }
     setIncomingChallenge(null);
+  }
+
+  function invitePlayerToLobby(player: User) {
+    send({ action: "game_lobby_invite_send", target_player_id: player.id });
+    setPlayerMenu(null);
+  }
+
+  async function respondToLobbyInvite(accept: boolean) {
+    if (!incomingLobbyInvite) return;
+    const { invite_id, lobby } = incomingLobbyInvite;
+    if (accept && reportUnavailable(lobby.game, lobby.game_name || gameName(lobby.game, gameOptions))) return;
+    try {
+      // Joining needs the same session details as a regular join; declining needs nothing else.
+      send(accept
+        ? { action: "game_lobby_invite_respond", invite_id, accept, ...(await sessionProposal(lobby.game)) }
+        : { action: "game_lobby_invite_respond", invite_id, accept });
+    } catch (reason) {
+      setError(String(reason));
+      return;
+    }
+    setIncomingLobbyInvite(null);
+  }
+
+  /** Plays the alert sound and flashes the taskbar for something the player needs to answer. */
+  function alertPlayer(source: string) {
+    const challengeAudio = challengeAudioRef.current;
+    if (challengeAudio) {
+      challengeAudio.currentTime = 0;
+      void challengeAudio.play().catch((reason) => {
+        writeClientLog(source, `could not play alert: ${String(reason)}`);
+      });
+    }
+    void requestChallengeAttention().catch((reason) => {
+      writeClientLog(source, `could not request taskbar attention: ${String(reason)}`);
+    });
   }
 
   async function launchDolphin(ticket: MatchFound | null = match) {
@@ -1524,6 +1647,7 @@ function App() {
       playerFilter={playerFilter}
       chat={chat}
       chatCoolingDown={chatCoolingDown}
+      moderation={moderation}
       queueState={queueState}
       queueGame={queueGame}
       partySize={partySize}
@@ -1533,8 +1657,11 @@ function App() {
       gameLobbies={filteredGameLobbies}
       gameLobbyFilter={gameLobbyFilter}
       gameLobby={gameLobby}
+      gameLobbyPassword={gameLobby && createdLobbyPassword?.lobbyId === gameLobby.lobby.id ? createdLobbyPassword.password : undefined}
       incomingChallenge={incomingChallenge}
       outgoingChallenge={outgoingChallenge}
+      incomingLobbyInvite={incomingLobbyInvite}
+      outgoingLobbyInvite={outgoingLobbyInvite}
       playerMenu={playerMenu}
       challengeGame={challengeGame}
       replayFolders={replayFolders}
@@ -1555,13 +1682,11 @@ function App() {
       volume={settings.volume}
       onVolumeChange={(volume) => changeVolume(volume).catch((reason) => setError(String(reason)))}
       onOpenProfile={() => { setSettingsSection("profile"); setShowSettings(true); }}
-      onAvailabilityChange={(availability) => {
-        const updatedSettings = { ...settingsRef.current, availability };
-        settingsRef.current = updatedSettings;
-        setSettings(updatedSettings);
-      }}
+      onAvailabilityChange={(availability) => send({ action: "availability_update", availability })}
       onDismissError={() => setError("")}
       onSendChat={submitChat}
+      onModeratePlayer={submitModeration}
+      onDeleteChatMessage={deleteChatMessage}
       onQueueGameChange={setQueueGame}
       onPartySizeChange={setPartySize}
       latencyOverrideEnabled={settings.latencyOverrideEnabled}
@@ -1590,12 +1715,15 @@ function App() {
       onStartLobby={() => { send({ action: "game_lobby_start" }); }}
       onLeaveLobby={() => { send({ action: "game_lobby_leave" }); }}
       onRespondToChallenge={respondToChallenge}
+      onRespondToLobbyInvite={(accept) => void respondToLobbyInvite(accept)}
+      onInvitePlayerToLobby={invitePlayerToLobby}
       onReplayFolderChange={setReplayFolder}
       onReplayFilterChange={setReplayFilter}
       onRefreshReplays={() => void refreshReplays()}
       onPlayReplay={(replay) => void playReplay(replay)}
       onChallengeGameChange={setChallengeGame}
       onChallengePlayer={challengePlayer}
+      ownStatus={ownStatus}
     />
     {loginTransition !== "idle" && <LoginTransition fading={loginTransition === "fade"} />}
     {overlays}

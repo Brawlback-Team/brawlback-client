@@ -7,7 +7,8 @@ $sourceWithoutSd = Join-Path $temporaryRoot 'source-without-sd'
 $targetWithoutSd = Join-Path $temporaryRoot 'target-without-sd'
 $emptyTargetWithoutSd = Join-Path $temporaryRoot 'empty-target-without-sd'
 $archiveWithoutSd = Join-Path $temporaryRoot 'gameconfig-without-sd.7z'
-$sevenZip = 'C:\Program Files\PeaZip\res\bin\7z\7z.exe'
+. (Join-Path $PSScriptRoot 'Resolve-SevenZip.ps1')
+$sevenZip = Resolve-SevenZip
 $syncScript = Join-Path $PSScriptRoot 'Sync-VBrawlNetplayGameConfig.ps1'
 
 function Write-TestFile([string]$Path, [string]$Value) {

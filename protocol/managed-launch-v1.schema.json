@@ -11,7 +11,7 @@
   ],
   "properties": {
     "schema_version": { "const": 1 },
-    "mode": { "enum": ["netplay", "netplay_replay", "replay"] },
+    "mode": { "enum": ["netplay", "netplay_replay", "replay", "offline"] },
     "match_id": { "type": "string", "minLength": 1 },
     "player_id": { "type": "string", "minLength": 1 },
     "seat": { "type": "integer", "minimum": 1, "maximum": 4 },
@@ -48,6 +48,7 @@
     "replay_game_name": { "type": "string" },
     "controller_tag": { "type": "string" },
     "controller_profile": { "type": "string" },
+    "controller_type": { "enum": ["gamecube", "wiimote"] },
     "game_id": { "type": "string" },
     "game_revision": { "type": "integer", "minimum": 0, "maximum": 65535 },
     "game_platform": { "type": "integer", "minimum": 0, "maximum": 255 },
@@ -101,6 +102,26 @@
           "replay_game_name", "controller_tag", "controller_profile", "replay_path",
           "disable_project_plus_music"
         ]
+      }
+    },
+    {
+      "if": { "properties": { "mode": { "const": "offline" } } },
+      "then": {
+        "required": [
+          "game_path", "game_id", "game_revision", "brawl_iso_path", "project_plus_sd_path",
+          "sd_card_path", "base_disc_path", "gecko_codes_path", "wii_save_data_bin_path",
+          "replay_game_name", "controller_tag", "controller_profile", "controller_type",
+          "disable_project_plus_music", "input_delay_override"
+        ],
+        "properties": {
+          "game_path": { "minLength": 1 },
+          "game_id": { "minLength": 1 },
+          "input_delay_override": { "const": 0 },
+          "save_replays": { "const": false },
+          "wii_save_data_bin_path": { "const": "" },
+          "gamecube_memory_card_path": { "const": "" },
+          "wii_nand_path": { "const": "" }
+        }
       }
     }
   ],

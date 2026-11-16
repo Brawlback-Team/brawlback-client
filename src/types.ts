@@ -6,7 +6,18 @@ export interface User {
   country_code?: string;
   avatar_url?: string;
   connection_type?: "wifi" | "ethernet" | null;
+  // Live status, present on directory entries (players list) only.
+  activity?: PresenceActivity;
   availability?: Availability;
+}
+
+/** Derived by the server: in a managed or offline game, in a custom lobby, or free. */
+export type PresenceActivity = "available" | "in_lobby" | "in_game";
+
+/** Server-owned player status. `availability: "away"` (Do Not Disturb) blocks challenges independently of activity. */
+export interface PresenceStatus {
+  activity: PresenceActivity;
+  availability: Availability;
 }
 
 export type Availability = "online" | "away";
@@ -77,10 +88,17 @@ export interface MatchFound {
 }
 
 export interface ChatMessage {
+  message_id: string;
   lobby: string;
   user: User;
   body: string;
   sent_at: string;
+}
+
+export interface ModerationCapabilities {
+  mute_users: boolean;
+  ban_users: boolean;
+  delete_messages: boolean;
 }
 
 export interface IncomingChallenge {
@@ -136,6 +154,7 @@ export interface GameLobbySummary {
   players: number;
   max_players: 2 | 3 | 4;
   password_protected: boolean;
+  members?: User[];
 }
 
 export interface GameLobbyState {
@@ -144,15 +163,33 @@ export interface GameLobbyState {
   members: User[];
 }
 
+export interface IncomingLobbyInvite {
+  invite_id: string;
+  from: User;
+  lobby: GameLobbySummary;
+  expires_at: string;
+}
+
+export interface OutgoingLobbyInvite {
+  invite_id: string;
+  to: User;
+  lobby: GameLobbySummary;
+  expires_at: string;
+}
+
 export type ServerEvent =
-  | { type: "hello"; user: User; lobby: string; rendezvous: string; users: User[]; online_count: number; history: ChatMessage[] }
+  | { type: "hello"; user: User; status?: PresenceStatus; moderation?: ModerationCapabilities; lobby: string; rendezvous: string; users: User[]; online_count: number; history: ChatMessage[] }
   | { type: "lobby_snapshot"; lobby: string; users: User[]; online_count: number; history: ChatMessage[] }
   | { type: "player_directory"; query: string; users: User[]; online_count: number }
-  | { type: "presence_summary"; online_count: number }
+  | { type: "presence_summary"; online_count: number; membership_changed?: boolean; status_updates?: Array<{ user_id: string } & PresenceStatus> }
+  | { type: "presence_status"; status: PresenceStatus }
   | { type: "presence"; event: "join" | "leave"; user: User }
   | { type: "presence_batch"; joined: User[]; left: string[] }
   | { type: "profile_updated"; user: User }
-  | { type: "chat"; lobby: string; user: User; body: string; sent_at: string }
+  | { type: "chat"; message_id: string; lobby: string; user: User; body: string; sent_at: string }
+  | { type: "chat_deleted"; message_id: string; lobby: string }
+  | { type: "moderation_result"; command: "mute" | "unmute" | "ban" | "unban" | "delete_message"; target_user_id?: string; message_id?: string }
+  | { type: "moderation_notice"; command: "mute" | "ban"; reason: string; expires_at?: string }
   | { type: "queue"; state: "idle" | "searching" | "checking" }
   | MatchProbe
   | ({ type: "challenge_received" } & IncomingChallenge)
@@ -162,11 +199,13 @@ export type ServerEvent =
   | ({ type: "game_lobby_snapshot" } & GameLobbyState)
   | { type: "game_lobby_left" }
   | { type: "game_lobby_closed"; lobby_id: string; reason: string }
+  | ({ type: "game_lobby_invite_received" } & IncomingLobbyInvite)
+  | ({ type: "game_lobby_invite_sent" } & OutgoingLobbyInvite)
+  | { type: "game_lobby_invite_resolved"; invite_id: string; status: "accepted" | "declined" | "expired" | "failed"; user: User }
   | { type: "match_cancelled"; match_id: string; reason: string }
   | MatchFound
   | { type: "error"; error: string }
-  | { type: "connection_type_updated"; user_id: string; connection_type: "wifi" | "ethernet" | null }
-  | { type: "availability_updated"; user_id: string; availability: Availability };
+  | { type: "connection_type_updated"; user_id: string; connection_type: "wifi" | "ethernet" | null };
 
 export interface ClientSettings {
   serverUrl: string;
@@ -202,7 +241,6 @@ export interface ClientSettings {
   latencyOverrideDelay: number;
   latencyOverrideRollback: number;
   maximumMatchPingMs: number;
-  availability: Availability;
   brawlIsoPath: string;
   projectPlusSdPath: string;
   otherGamesPath: string;

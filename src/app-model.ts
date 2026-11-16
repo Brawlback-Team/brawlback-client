@@ -41,10 +41,14 @@ export interface ClientState {
 
 export interface ChatLine {
   key: string;
+  messageId?: string;
+  authorId?: string;
   author: string;
   body: string;
   system?: boolean;
 }
+
+export type ModerationCommand = "mute" | "unmute" | "ban" | "unban";
 
 export interface DolphinExited {
   matchId: string;
@@ -269,7 +273,6 @@ export const defaultSettings: ClientSettings = {
   latencyOverrideDelay: 1,
   latencyOverrideRollback: 5,
   maximumMatchPingMs: 150,
-  availability: "online",
   brawlIsoPath: "",
   projectPlusSdPath: "",
   otherGamesPath: "",
@@ -499,6 +502,8 @@ export interface GameConfigManifest {
   game_id: string;
   revision: number;
   launcher?: GameConfigLauncher;
+  /** What Play offline boots; without one it boots `launcher`. */
+  offline_launcher?: GameConfigLauncher;
   base_disc?: string[];
   frame_boundary?: FrameBoundaryName;
   gecko_codes?: string;
@@ -548,6 +553,7 @@ export interface SaveGameConfigRequest {
   gameId: string;
   revision: number;
   launcher: LauncherInput | null;
+  offlineLauncher: LauncherInput | null;
   baseDisc: string[];
   frameBoundary: FrameBoundaryName | null;
   geckoCodes: string;
@@ -674,6 +680,11 @@ export function buildGameDefinitions(catalog: GameConfigCatalog, dolphinGames: R
   // Launcher files and the discs they chain-load are parts of other games, not games themselves,
   // unless a config describes that disc directly (vanilla Brawl as a Brawl mod, for example).
   const launcherIds = new Set(launcherConfigs.map((config) => config.manifest!.game_id));
+  for (const config of launcherConfigs) {
+    const offline = config.manifest!.offline_launcher;
+    const fileName = offline && ("bundled" in offline ? offline.bundled : offline.path.split(/[\\/]/).pop());
+    if (fileName) launcherIds.add(launcherGameId(fileName));
+  }
   const baseDiscIds = new Set(configs.flatMap((config) => config.manifest?.base_disc ?? []));
   const launcherDirectory = catalog.bundledLauncherDirectory ? comparablePath(catalog.bundledLauncherDirectory) : undefined;
 

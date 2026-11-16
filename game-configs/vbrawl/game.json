@@ -8,6 +8,9 @@
   "launcher": {
     "bundled": "vBrawl Netplay Launcher.dol"
   },
+  "offline_launcher": {
+    "bundled": "vBrawl Offline Launcher.dol"
+  },
   "base_disc": ["RSBE01", "RSBP01", "RSBJ01", "RSBK01"],
   "frame_boundary": "vi_begin_field",
   "sd_card": "vBrawl_V4.raw",
