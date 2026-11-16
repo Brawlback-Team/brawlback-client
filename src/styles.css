@@ -1162,30 +1162,41 @@ select:focus,
 
 .message {
   display: grid;
-  grid-template-columns: minmax(96px, 120px) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(96px, 120px) minmax(0, 1fr);
   gap: var(--space-sm);
   max-width: 72ch;
 }
 
-.message-delete {
-  align-self: start;
-  min-height: 44px;
-  padding: 0 var(--space-2xs);
+.message-context-menu {
+  position: fixed;
+  z-index: calc(var(--z-dropdown) + 1);
+  width: 176px;
+  padding: var(--space-3xs);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-input);
+  background: var(--color-paper-3);
+  box-shadow: var(--shadow-overlay);
+}
+
+.message-context-menu button {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-xs);
   border: 0;
+  border-radius: var(--radius-input);
   background: transparent;
-  color: var(--color-muted);
-  font-size: var(--text-xs);
-  opacity: 0.65;
-  transition: color var(--dur-hover) var(--ease-out), opacity var(--dur-hover) var(--ease-out);
-}
-
-.message:hover .message-delete,
-.message-delete:focus-visible {
   color: var(--color-danger);
-  opacity: 1;
+  font-weight: 600;
+  text-align: left;
 }
 
-.message-delete:active:not(:disabled) {
+.message-context-menu button:hover,
+.message-context-menu button:focus-visible {
+  background: var(--color-danger-soft);
+  color: var(--color-danger-ink);
+}
+
+.message-context-menu button:active:not(:disabled) {
   transform: translateY(1px);
 }
 
@@ -2274,29 +2285,14 @@ select:focus,
   color: var(--color-accent);
 }
 
-.moderation-controls {
-  display: grid;
-  gap: var(--space-xs);
-  padding-top: var(--space-xs);
-  border-top: var(--rule-hair) solid var(--color-rule);
+.moderation-dialog {
+  width: min(420px, 92vw);
 }
 
-.moderation-controls label {
-  display: grid;
-  gap: var(--space-3xs);
-  color: var(--color-muted);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
-.moderation-controls input,
-.moderation-controls select {
+.moderation-dialog > .primary,
+.moderation-dialog > .danger {
   width: 100%;
-}
-
-.moderation-controls .primary,
-.moderation-controls .danger {
-  width: 100%;
+  margin-top: var(--space-2xs);
 }
 
 .player-context-menu p {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import BrawlbackFullLogo from "../assets/brawlback-full-logo.svg?react";
 import {
   gameName,
@@ -13,6 +13,7 @@ import {
   type ReplayEntry,
 } from "../app-model";
 import type { Availability, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, ModerationCapabilities, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, User } from "../types";
+import { Modal, ModalHeader } from "./dialogs/ModalBase";
 import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
 
 
@@ -242,6 +243,7 @@ function Sidebar(props: MainViewProps) {
 
 function PlayView(props: MainViewProps) {
   const chatFeedRef = useRef<HTMLDivElement>(null);
+  const [messageMenu, setMessageMenu] = useState<{ messageId: string; x: number; y: number } | null>(null);
   const latestChatKey = props.chat[props.chat.length - 1]?.key;
 
   useEffect(() => {
@@ -249,17 +251,58 @@ function PlayView(props: MainViewProps) {
     if (feed) feed.scrollTop = feed.scrollHeight;
   }, [latestChatKey]);
 
+  useEffect(() => {
+    if (!messageMenu) return;
+    const closeMenu = () => setMessageMenu(null);
+    window.addEventListener("pointerdown", closeMenu);
+    window.addEventListener("blur", closeMenu);
+    return () => {
+      window.removeEventListener("pointerdown", closeMenu);
+      window.removeEventListener("blur", closeMenu);
+    };
+  }, [messageMenu]);
+
   return <>
     <section className="lobby">
       <header><h2>Global lobby</h2><span className="status-line">{props.onlineCount} online</span></header>
       <ErrorToast message={props.error} onDismiss={props.onDismissError} />
-      <div className="chat-feed" ref={chatFeedRef}>
+      <div className="chat-feed" ref={chatFeedRef} onScroll={() => setMessageMenu(null)}>
         {props.chat.length === 0 && <div className="empty"><strong>No messages yet</strong><span>Say hello while you wait for a match.</span></div>}
-        {props.chat.map((line) => <div className={`message ${line.system ? "system" : ""}`} key={line.key}>
-          <strong>{line.author}</strong><span>{line.body}</span>
-          {props.moderation?.delete_messages && line.messageId && line.authorId !== props.user.id && <button type="button" className="message-delete" onClick={() => props.onDeleteChatMessage(line.messageId!)}>Delete</button>}
-        </div>)}
+        {props.chat.map((line) => {
+          const canDelete = Boolean(props.moderation?.delete_messages && line.messageId && line.authorId !== props.user.id);
+          return <div
+            className={`message ${line.system ? "system" : ""}`}
+            key={line.key}
+            tabIndex={canDelete ? 0 : undefined}
+            aria-haspopup={canDelete ? "menu" : undefined}
+            onContextMenu={canDelete ? (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              const bounds = event.currentTarget.getBoundingClientRect();
+              const requestedX = event.clientX || bounds.left + 16;
+              const requestedY = event.clientY || bounds.top + 16;
+              setMessageMenu({
+                messageId: line.messageId!,
+                x: Math.max(8, Math.min(requestedX, window.innerWidth - 184)),
+                y: Math.max(8, Math.min(requestedY, window.innerHeight - 52)),
+              });
+            } : undefined}
+          >
+            <strong>{line.author}</strong><span>{line.body}</span>
+          </div>;
+        })}
       </div>
+      {messageMenu && <div
+        className="message-context-menu"
+        role="menu"
+        style={{ left: messageMenu.x, top: messageMenu.y }}
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        <button type="button" role="menuitem" data-autofocus onClick={() => {
+          props.onDeleteChatMessage(messageMenu.messageId);
+          setMessageMenu(null);
+        }}>Delete message</button>
+      </div>}
       <ChatComposer coolingDown={props.chatCoolingDown} onSend={props.onSendChat} />
     </section>
     <MatchPanel {...props} />
@@ -488,8 +531,6 @@ function PresenceLabel({ player }: { player: User }) {
 
 function PlayerChallengeMenu({ menu, livePlayer, game, gameOptions, isGameAvailable, inLobby, gameLobby, moderation, onGameChange, onChallenge, onInvite, onModerate }: { menu: PlayerMenu; livePlayer?: User; game: GameId; gameOptions: ReadonlyArray<GameOption>; isGameAvailable: (game: string) => boolean; inLobby: boolean; gameLobby: GameLobbyState | null; moderation: ModerationCapabilities | null; onGameChange: (game: GameId) => void; onChallenge: (player: User) => void; onInvite: (player: User) => void; onModerate: (player: User, command: ModerationCommand, durationSeconds: number, reason: string) => boolean }) {
   const [moderationOpen, setModerationOpen] = useState(false);
-  const [moderationCommand, setModerationCommand] = useState<ModerationCommand>("mute");
-  const [durationSeconds, setDurationSeconds] = useState(3600);
   // The menu keeps a snapshot from when it opened; prefer the live directory entry for status.
   const player = livePlayer ?? menu.player;
   const blocked = challengeBlockReason(player);
@@ -506,22 +547,34 @@ function PlayerChallengeMenu({ menu, livePlayer, game, gameOptions, isGameAvaila
       </button>
     )}
     {moderation && (moderation.mute_users || moderation.ban_users) && <>
-      <button type="button" className="player-menu-moderate" aria-expanded={moderationOpen} onClick={() => setModerationOpen((open) => !open)}>Moderate player</button>
-      {moderationOpen && <form className="moderation-controls" onSubmit={(event) => {
-        event.preventDefault();
-        const reason = (event.currentTarget.elements.namedItem("reason") as HTMLInputElement).value;
-        onModerate(player, moderationCommand, durationSeconds, reason);
-      }}>
-        <label>Action<div className="native-selector"><select value={moderationCommand} onChange={(event) => setModerationCommand(event.target.value as ModerationCommand)}>
-          {moderation.mute_users && <><option value="mute">Mute</option><option value="unmute">Remove mute</option></>}
-          {moderation.ban_users && <><option value="ban">Ban</option><option value="unban">Remove ban</option></>}
-        </select><Icon name="chevron-down" /></div></label>
-        {(moderationCommand === "mute" || moderationCommand === "ban") && <label>Duration<div className="native-selector"><select value={durationSeconds} onChange={(event) => setDurationSeconds(Number(event.target.value))}>
-          <option value={3600}>1 hour</option><option value={86400}>1 day</option><option value={604800}>1 week</option>
-        </select><Icon name="chevron-down" /></div></label>}
-        <label>Reason<input name="reason" maxLength={200} required={moderationCommand === "mute" || moderationCommand === "ban"} autoComplete="off" /></label>
-        <button type="submit" className={moderationCommand === "ban" ? "danger" : "primary"}>Apply</button>
-      </form>}
+      <button type="button" className="player-menu-moderate" aria-haspopup="dialog" onClick={() => setModerationOpen(true)}>Moderate player</button>
+      {moderationOpen && <ModerationDialog player={player} capabilities={moderation} onClose={() => setModerationOpen(false)} onModerate={onModerate} />}
     </>}
   </div>;
+}
+
+function ModerationDialog({ player, capabilities, onClose, onModerate }: { player: User; capabilities: ModerationCapabilities; onClose: () => void; onModerate: (player: User, command: ModerationCommand, durationSeconds: number, reason: string) => boolean }) {
+  const titleId = useId();
+  const [command, setCommand] = useState<ModerationCommand>(capabilities.mute_users ? "mute" : "ban");
+  const [durationSeconds, setDurationSeconds] = useState(3600);
+  const appliesSanction = command === "mute" || command === "ban";
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    onModerate(player, command, durationSeconds, reason);
+  }
+
+  return <Modal className="moderation-dialog" labelledBy={titleId} onSubmit={submit} trapFocus onCancel={onClose}>
+    <ModalHeader title={`Moderate ${player.display_name}`} titleId={titleId} onClose={onClose} />
+    <label>Action<div className="native-selector"><select value={command} data-autofocus onChange={(event) => setCommand(event.target.value as ModerationCommand)}>
+      {capabilities.mute_users && <><option value="mute">Mute</option><option value="unmute">Remove mute</option></>}
+      {capabilities.ban_users && <><option value="ban">Ban</option><option value="unban">Remove ban</option></>}
+    </select><Icon name="chevron-down" /></div></label>
+    {appliesSanction && <label>Duration<div className="native-selector"><select value={durationSeconds} onChange={(event) => setDurationSeconds(Number(event.target.value))}>
+      <option value={3600}>1 hour</option><option value={86400}>1 day</option><option value={604800}>1 week</option>
+    </select><Icon name="chevron-down" /></div></label>}
+    <label>Reason<input name="reason" maxLength={200} required={appliesSanction} autoComplete="off" /></label>
+    <button type="submit" className={command === "ban" ? "danger" : "primary"}>Apply</button>
+  </Modal>;
 }
