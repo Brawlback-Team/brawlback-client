@@ -1,14 +1,25 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { DolphinGame, GameConfigCatalog, SetupKind } from "../../app-model";
-import { internalResolutionLabel, normalizeBrawlTag } from "../../app-model";
-import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, User, VideoBackend } from "../../types";
+import {
+  ANTI_ALIASING_CHOICES,
+  AUDIO_BACKEND_CHOICES,
+  antiAliasingChoice,
+  dolphinSettingLockReason,
+  internalResolutionLabel,
+  normalizeBrawlTag,
+  ON_SCREEN_DISPLAY_TOGGLES,
+  TEXTURE_FILTERING_CHOICES,
+  textureFilteringChoice,
+} from "../../app-model";
+import type { AntiAliasing, AspectRatio, AudioBackend, BrawlControllerAction, ClientSettings, ControllerType, OnScreenDisplayToggle, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "../../types";
 import { countries } from "../../countries";
 import { GameConfigSettings, type GameConfigCallbacks } from "../GameConfigSettings";
 import { Modal, ModalHeader, useClosingTransition } from "./ModalBase";
 import type { SetupCallbacks } from "./SetupWizard";
-import { AnimatedDots, Icon, SettingsToggle, ThemeToggle, UserAvatar, type IconName } from "../shared";
+import { AnimatedDots, Icon, SettingsToggle, ThemeToggle, UserAvatar, VolumeSlider, type IconName } from "../shared";
 
-export type SettingsSection = "profile" | "netplay" | "controllers" | "graphics" | "game-files" | "configs" | "debug";
+export type SettingsSection = "profile" | "netplay" | "controllers" | "graphics" | "on-screen-display" | "game-files" | "configs" | "debug";
+type SettingsPane = "general" | "enhancements" | "advanced";
 
 export interface GameConfigSettingsProps {
   catalog: GameConfigCatalog;
@@ -30,21 +41,49 @@ export interface SettingsDialogProps {
   onOpenGravatar: () => Promise<void>;
   onClose: () => void;
   onConfigureDolphin: () => Promise<void>;
+  dolphinConfigureOpen: boolean;
+  dolphinGameRunning: boolean;
+  onInternalResolutionChange: (scale: number) => Promise<void>;
+  onStartFullscreenChange: (startFullscreen: boolean) => Promise<void>;
+  onVideoBackendChange: (videoBackend: VideoBackend) => Promise<void>;
+  onAspectRatioChange: (aspectRatio: AspectRatio) => Promise<void>;
+  onShaderCompilationModeChange: (mode: ShaderCompilationMode) => Promise<void>;
+  onWaitForShadersChange: (waitForShaders: boolean) => Promise<void>;
+  onLoadCustomTexturesChange: (loadCustomTextures: boolean) => Promise<void>;
+  onAntiAliasingChange: (antiAliasing: AntiAliasing) => Promise<void>;
+  onTextureFilteringChange: (textureFiltering: TextureFiltering) => Promise<void>;
+  onPostProcessingShaderChange: (shader: string) => Promise<void>;
+  loadPostProcessingShaders: () => Promise<string[]>;
+  onOnScreenDisplayChange: (toggle: OnScreenDisplayToggle, enabled: boolean) => Promise<void>;
+  onVolumeChange: (volume: number) => Promise<void>;
+  onAudioBackendChange: (audioBackend: AudioBackend) => Promise<void>;
+  /** Refused while Dolphin is open. */
+  onResetAllSettings: () => Promise<void>;
   onSelectOtherGamesFolder: () => Promise<string | null>;
   files: SetupCallbacks;
   gameConfigs: GameConfigSettingsProps;
 }
 
-type ToggleSetting = "saveReplays" | "disableProjectPlusMusic" | "enableDeepLogging" | "startFullscreen" | "enableNetplayReplays" | "enableRandomInputs" | "remoteRamMatch";
+type ToggleSetting = "saveReplays" | "disableProjectPlusMusic" | "enableDeepLogging" | "enableNetplayReplays" | "enableRandomInputs" | "remoteRamMatch";
 
 const settingsMenu: ReadonlyArray<readonly [SettingsSection, string, IconName]> = [
   ["netplay", "Netplay", "gamepad"],
   ["controllers", "Controllers", "gamepad"],
   ["graphics", "Graphics", "display"],
+  ["on-screen-display", "On-Screen Display", "overlay"],
   ["game-files", "Game Files", "files"],
   ["configs", "Configs", "play"],
   ["debug", "Debug", "debug"],
 ];
+
+// Sections split into panes. Selecting the section opens its first pane and lists the rest under it.
+const settingsPanes: Partial<Record<SettingsSection, ReadonlyArray<readonly [SettingsPane, string]>>> = {
+  graphics: [
+    ["general", "General"],
+    ["enhancements", "Enhancements"],
+    ["advanced", "Advanced"],
+  ],
+};
 
 export function SettingsDialog({
   user,
@@ -55,11 +94,62 @@ export function SettingsDialog({
   onOpenGravatar,
   onClose,
   onConfigureDolphin,
+  dolphinConfigureOpen,
+  dolphinGameRunning,
+  onInternalResolutionChange,
+  onStartFullscreenChange,
+  onVideoBackendChange,
+  onAspectRatioChange,
+  onShaderCompilationModeChange,
+  onWaitForShadersChange,
+  onLoadCustomTexturesChange,
+  onAntiAliasingChange,
+  onTextureFilteringChange,
+  onPostProcessingShaderChange,
+  loadPostProcessingShaders,
+  onOnScreenDisplayChange,
+  onVolumeChange,
+  onAudioBackendChange,
+  onResetAllSettings,
   onSelectOtherGamesFolder,
   files,
   gameConfigs,
 }: SettingsDialogProps) {
+  const internalResolutionLock = dolphinSettingLockReason("internalResolution", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const startFullscreenLock = dolphinSettingLockReason("startFullscreen", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const videoBackendLock = dolphinSettingLockReason("videoBackend", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const aspectRatioLock = dolphinSettingLockReason("aspectRatio", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const shaderCompilationModeLock = dolphinSettingLockReason("shaderCompilationMode", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const waitForShadersLock = dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  // The controller type and tag share one lock, since Dolphin reads both when a game starts.
+  const controllerLock = dolphinSettingLockReason("controllerType", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const loadCustomTexturesLock = dolphinSettingLockReason("loadCustomTextures", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const antiAliasingLock = dolphinSettingLockReason("antiAliasing", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const textureFilteringLock = dolphinSettingLockReason("textureFiltering", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const postProcessingLock = dolphinSettingLockReason("postProcessingShader", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  const audioBackendLock = dolphinSettingLockReason("audioBackend", { configureOpen: dolphinConfigureOpen, gameRunning: dolphinGameRunning });
+  // Reset writes every Dolphin-synced setting, so it waits until Dolphin is closed.
+  const resetLock = dolphinConfigureOpen ? "Close Dolphin to reset settings"
+    : dolphinGameRunning ? "Can't reset settings during a game" : "";
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [pane, setPane] = useState<SettingsPane>("general");
+  const [postProcessingShaders, setPostProcessingShaders] = useState<string[]>([]);
+  const showingEnhancements = section === "graphics" && pane === "enhancements";
+
+  // Reloaded each time the pane opens, since shaders can be added to Dolphin's folders at any time.
+  // Read through a ref so a loader recreated on every render does not reload in a loop.
+  const loadPostProcessingShadersRef = useRef(loadPostProcessingShaders);
+  loadPostProcessingShadersRef.current = loadPostProcessingShaders;
+  useEffect(() => {
+    if (!showingEnhancements) return;
+    let current = true;
+    loadPostProcessingShadersRef.current()
+      .then((shaders) => { if (current) setPostProcessingShaders(shaders); })
+      .catch((reason) => { if (current) setActionError(String(reason)); });
+    return () => { current = false; };
+  }, [showingEnhancements]);
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
@@ -77,6 +167,95 @@ export function SettingsDialog({
     try { await onConfigureDolphin(); }
     catch (reason) { setActionError(String(reason)); }
     finally { setOpeningDolphin(false); }
+  }
+
+  async function changeInternalResolution(scale: number) {
+    setActionError("");
+    try { await onInternalResolutionChange(scale); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeStartFullscreen(startFullscreen: boolean) {
+    setActionError("");
+    try { await onStartFullscreenChange(startFullscreen); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeVideoBackend(videoBackend: VideoBackend) {
+    setActionError("");
+    try { await onVideoBackendChange(videoBackend); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeAspectRatio(aspectRatio: AspectRatio) {
+    setActionError("");
+    try { await onAspectRatioChange(aspectRatio); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeShaderCompilationMode(mode: ShaderCompilationMode) {
+    setActionError("");
+    try { await onShaderCompilationModeChange(mode); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeWaitForShaders(waitForShaders: boolean) {
+    setActionError("");
+    try { await onWaitForShadersChange(waitForShaders); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeLoadCustomTextures(loadCustomTextures: boolean) {
+    setActionError("");
+    try { await onLoadCustomTexturesChange(loadCustomTextures); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeVolume(volume: number) {
+    setActionError("");
+    try { await onVolumeChange(volume); }
+    catch (reason) { setActionError(String(reason)); throw reason; }
+  }
+
+  async function changeAudioBackend(audioBackend: AudioBackend) {
+    setActionError("");
+    try { await onAudioBackendChange(audioBackend); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function resetAll() {
+    setActionError("");
+    setResetting(true);
+    try { await onResetAllSettings(); }
+    catch (reason) { setActionError(String(reason)); }
+    finally {
+      setResetting(false);
+      setConfirmingReset(false);
+    }
+  }
+
+  async function changeOnScreenDisplay(toggle: OnScreenDisplayToggle, enabled: boolean) {
+    setActionError("");
+    try { await onOnScreenDisplayChange(toggle, enabled); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeAntiAliasing(antiAliasing: AntiAliasing) {
+    setActionError("");
+    try { await onAntiAliasingChange(antiAliasing); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changeTextureFiltering(textureFiltering: TextureFiltering) {
+    setActionError("");
+    try { await onTextureFilteringChange(textureFiltering); }
+    catch (reason) { setActionError(String(reason)); }
+  }
+
+  async function changePostProcessingShader(shader: string) {
+    setActionError("");
+    try { await onPostProcessingShaderChange(shader); }
+    catch (reason) { setActionError(String(reason)); }
   }
 
   async function selectGameFile(kind: SetupKind) {
@@ -116,20 +295,60 @@ export function SettingsDialog({
 
   function menuItem(item: SettingsSection, label: string, icon: IconName) {
     const active = section === item;
+    const panes = settingsPanes[item];
+    if (!panes) {
+      return (
+        <li className={active ? "active" : ""} key={item}>
+          <a
+            href={`#settings-${item}`}
+            aria-current={active ? "page" : undefined}
+            onClick={(event) => {
+              event.preventDefault();
+              setActionError("");
+              setSection(item);
+            }}
+          >
+            <Icon name={icon} className="settings-menu-icon" />
+            <strong>{label}</strong>
+          </a>
+        </li>
+      );
+    }
     return (
-      <li className={active ? "active" : ""} key={item}>
+      <li className={active ? "open" : ""} key={item}>
         <a
           href={`#settings-${item}`}
-          aria-current={active ? "page" : undefined}
+          aria-expanded={active}
           onClick={(event) => {
             event.preventDefault();
             setActionError("");
             setSection(item);
+            setPane(panes[0][0]);
           }}
         >
           <Icon name={icon} className="settings-menu-icon" />
           <strong>{label}</strong>
+          <Icon name="chevron-down" className="settings-menu-caret" />
         </a>
+        {active && (
+          <ul className="settings-submenu">
+            {panes.map(([paneItem, paneLabel]) => (
+              <li className={pane === paneItem ? "active" : ""} key={paneItem}>
+                <a
+                  href={`#settings-${item}-${paneItem}`}
+                  aria-current={pane === paneItem ? "page" : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    setActionError("");
+                    setPane(paneItem);
+                  }}
+                >
+                  {paneLabel}
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
       </li>
     );
   }
@@ -154,7 +373,7 @@ export function SettingsDialog({
             {menuItem("profile", "Profile", "user")}
           </ul>
         </nav>
-        <section className="settings-page" key={section}>
+        <section className="settings-page" key={settingsPanes[section] ? `${section}-${pane}` : section}>
           {section === "profile" ? (
             <ProfileSettings user={user} onUpdate={onUpdateProfile} onOpenGravatar={onOpenGravatar} onError={setActionError} />
           ) : section === "netplay" ? (
@@ -168,30 +387,138 @@ export function SettingsDialog({
               {toggle("Save replays", "saveReplays")}
               {toggle("Disable Music (Brawl/P+)", "disableProjectPlusMusic")}
               {toggle("Enable Deep Logging", "enableDeepLogging")}
+              <label className="settings-select">
+                <span>
+                  <strong>Audio backend</strong>
+                  {audioBackendLock && <small>{audioBackendLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={settings.audioBackend} disabled={Boolean(audioBackendLock)} onChange={(event) => void changeAudioBackend(event.target.value as AudioBackend)}>
+                    {AUDIO_BACKEND_CHOICES.map(([backend, label]) => <option value={backend} key={backend}>{label}</option>)}
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+              <div className="settings-select settings-volume">
+                <span><strong>Volume</strong></span>
+                <VolumeSlider value={settings.volume} onCommit={changeVolume} />
+              </div>
             </>
           ) : section === "controllers" ? (
             <>
               <div><h3>Controllers</h3></div>
               <label className="settings-select">
-                <span><strong>Controller type</strong></span>
+                <span>
+                  <strong>Controller type</strong>
+                  {controllerLock && <small>{controllerLock}</small>}
+                </span>
                 <span className="native-selector">
-                  <select value={settings.controllerType} onChange={(event) => onChange({ ...settings, controllerType: event.target.value as ControllerType })}>
+                  <select value={settings.controllerType} disabled={Boolean(controllerLock)}
+                    onChange = {
+                        (event) => onChange(
+                          { ...settings, controllerType: event.target.value as ControllerType }
+                        )
+                      }>
                     <option value="gamecube">GameCube</option>
                     <option value="wiimote">Wii Remote</option>
                   </select>
                   <Icon name="chevron-down" />
                 </span>
               </label>
-              <ControllerTagSettings user={user} settings={settings} onChange={onChange} />
+              <ControllerTagSettings user={user} settings={settings} lockReason={controllerLock} onChange={onChange} />
+            </>
+          ) : section === "graphics" && pane === "enhancements" ? (
+            <>
+              <div><h3>Enhancements</h3></div>
+              <label className="settings-select">
+                <span>
+                  <strong>Internal resolution</strong>
+                  {internalResolutionLock && <small>{internalResolutionLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={settings.internalResolution} disabled={Boolean(internalResolutionLock)} onChange={(event) => void changeInternalResolution(Number(event.target.value))}>
+                    {Array.from({ length: 13 }, (_, scale) => scale).map((scale) => (
+                      <option value={scale} key={scale}>{internalResolutionLabel(scale)}</option>
+                    ))}
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+              <label className="settings-select">
+                <span>
+                  <strong>Anti-aliasing</strong>
+                  {antiAliasingLock && <small>{antiAliasingLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={antiAliasingChoice(settings.antiAliasing)} disabled={Boolean(antiAliasingLock)} onChange={(event) => void changeAntiAliasing(ANTI_ALIASING_CHOICES[Number(event.target.value)][0])}>
+                    {ANTI_ALIASING_CHOICES.map(([, label], index) => <option value={index} key={label}>{label}</option>)}
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+              <label className="settings-select">
+                <span>
+                  <strong>Texture filtering</strong>
+                  {textureFilteringLock && <small>{textureFilteringLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={textureFilteringChoice(settings.textureFiltering)} disabled={Boolean(textureFilteringLock)} onChange={(event) => void changeTextureFiltering(TEXTURE_FILTERING_CHOICES[Number(event.target.value)][0])}>
+                    {TEXTURE_FILTERING_CHOICES.map(([, label], index) => <option value={index} key={label}>{label}</option>)}
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+              <label className="settings-select">
+                <span>
+                  <strong>Post-processing effect</strong>
+                  {postProcessingLock && <small>{postProcessingLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={settings.postProcessingShader} disabled={Boolean(postProcessingLock)} onChange={(event) => void changePostProcessingShader(event.target.value)}>
+                    <option value="">None</option>
+                    {/* Kept while the list loads, or if its file has since been removed. */}
+                    {settings.postProcessingShader && !postProcessingShaders.includes(settings.postProcessingShader) && (
+                      <option value={settings.postProcessingShader}>{settings.postProcessingShader}</option>
+                    )}
+                    {postProcessingShaders.map((shader) => <option value={shader} key={shader}>{shader}</option>)}
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+            </>
+          ) : section === "graphics" && pane === "advanced" ? (
+            <>
+              <div><h3>Advanced</h3></div>
+              <SettingsToggle label="Load custom textures" description={loadCustomTexturesLock} checked={settings.loadCustomTextures} disabled={Boolean(loadCustomTexturesLock)} onChange={(checked) => void changeLoadCustomTextures(checked)} />
+            </>
+          ) : section === "on-screen-display" ? (
+            <>
+              <div><h3>On-Screen Display</h3></div>
+              {ON_SCREEN_DISPLAY_TOGGLES.map(([toggle, label]) => {
+                const lock = dolphinSettingLockReason(toggle, {
+                  configureOpen: dolphinConfigureOpen,
+                  gameRunning: dolphinGameRunning
+                });
+                return <SettingsToggle
+                  key={toggle}
+                  label={label}
+                  description={lock}
+                  checked={settings[toggle]}
+                  disabled={Boolean(lock)}
+                  onChange={(checked) => void changeOnScreenDisplay(toggle, checked)} />;
+              })}
             </>
           ) : section === "graphics" ? (
             <>
-              <div><h3>Graphics</h3></div>
-              {toggle("Start in full screen", "startFullscreen")}
+              <div><h3>General</h3></div>
+              <SettingsToggle label="Start in full screen" description={startFullscreenLock} checked={settings.startFullscreen} disabled={Boolean(startFullscreenLock)} onChange={(checked) => void changeStartFullscreen(checked)} />
               <label className="settings-select">
-                <span><strong>Video backend</strong></span>
+                <span>
+                  <strong>Video backend</strong>
+                  {videoBackendLock && <small>{videoBackendLock}</small>}
+                </span>
                 <span className="native-selector">
-                  <select value={settings.videoBackend} onChange={(event) => onChange({ ...settings, videoBackend: event.target.value as VideoBackend })}>
+                  <select value={settings.videoBackend} disabled={Boolean(videoBackendLock)} onChange={(event) => void changeVideoBackend(event.target.value as VideoBackend)}>
                     <option value="D3D">Direct3D 11</option>
                     <option value="D3D12">Direct3D 12</option>
                     <option value="Vulkan">Vulkan</option>
@@ -201,20 +528,12 @@ export function SettingsDialog({
                 </span>
               </label>
               <label className="settings-select">
-                <span><strong>Enhancements resolution</strong></span>
-                <span className="native-selector">
-                  <select value={settings.internalResolution} onChange={(event) => onChange({ ...settings, internalResolution: Number(event.target.value) })}>
-                    {Array.from({ length: 12 }, (_, index) => index + 1).map((scale) => (
-                      <option value={scale} key={scale}>{internalResolutionLabel(scale)}</option>
-                    ))}
-                  </select>
-                  <Icon name="chevron-down" />
+                <span>
+                  <strong>Aspect ratio</strong>
+                  {aspectRatioLock && <small>{aspectRatioLock}</small>}
                 </span>
-              </label>
-              <label className="settings-select">
-                <span><strong>Aspect ratio</strong></span>
                 <span className="native-selector">
-                  <select value={settings.aspectRatio} onChange={(event) => onChange({ ...settings, aspectRatio: Number(event.target.value) as AspectRatio })}>
+                  <select value={settings.aspectRatio} disabled={Boolean(aspectRatioLock)} onChange={(event) => void changeAspectRatio(Number(event.target.value) as AspectRatio)}>
                     <option value={0}>Auto</option>
                     <option value={1}>16:9</option>
                     <option value={2}>4:3</option>
@@ -225,6 +544,22 @@ export function SettingsDialog({
                   <Icon name="chevron-down" />
                 </span>
               </label>
+              <label className="settings-select">
+                <span>
+                  <strong>Shaders</strong>
+                  {shaderCompilationModeLock && <small>{shaderCompilationModeLock}</small>}
+                </span>
+                <span className="native-selector">
+                  <select value={settings.shaderCompilationMode} disabled={Boolean(shaderCompilationModeLock)} onChange={(event) => void changeShaderCompilationMode(Number(event.target.value) as ShaderCompilationMode)}>
+                    <option value={0}>Specialized</option>
+                    <option value={1}>Exclusive Ubershaders</option>
+                    <option value={2}>Hybrid Ubershaders</option>
+                    <option value={3}>Skip Drawing</option>
+                  </select>
+                  <Icon name="chevron-down" />
+                </span>
+              </label>
+              <SettingsToggle label="Compile shaders before starting" description={waitForShadersLock} checked={settings.waitForShadersBeforeStarting} disabled={Boolean(waitForShadersLock)} onChange={(checked) => void changeWaitForShaders(checked)} />
             </>
           ) : section === "game-files" ? (
             <>
@@ -276,6 +611,22 @@ export function SettingsDialog({
               {toggle("Enable Netplay Replays", "enableNetplayReplays")}
               {toggle("Enable Random Inputs", "enableRandomInputs")}
               {toggle("Remote RAM Match", "remoteRamMatch")}
+              <div className="settings-select settings-reset">
+                <span>
+                  <strong>Reset all settings</strong>
+                  <small>{resetLock || (confirmingReset ? "Reset every setting to its default?" : "Keeps your game files and folders")}</small>
+                </span>
+                {confirmingReset && !resetLock ? (
+                  <span className="settings-reset-actions">
+                    <button type="button" className="text-button" disabled={resetting} onClick={() => setConfirmingReset(false)}>Cancel</button>
+                    <button type="button" className="danger" disabled={resetting} onClick={() => void resetAll()}>
+                      {resetting ? <>Resetting<AnimatedDots /></> : "Reset"}
+                    </button>
+                  </span>
+                ) : (
+                  <button type="button" className="danger" disabled={Boolean(resetLock)} onClick={() => setConfirmingReset(true)}>Reset</button>
+                )}
+              </div>
             </>
           )}
           {actionError && <p className="error">{actionError}</p>}
@@ -310,25 +661,37 @@ const controllerBindings: ReadonlyArray<readonly [ControllerBinding, string]> = 
 interface ControllerTagSettingsProps {
   user: User;
   settings: ClientSettings;
+  /** Why the tag cannot be changed right now, or "" when it can. */
+  lockReason: string;
   onChange: (settings: ClientSettings) => void;
 }
 
-function ControllerTagSettings({ user, settings, onChange }: ControllerTagSettingsProps) {
+function ControllerTagSettings({ user, settings, lockReason, onChange }: ControllerTagSettingsProps) {
   const profile = settings.controllerTagProfile;
+  // Wii Remotes map their buttons differently, which the tag's layout does not cover. The saved tag
+  // is kept for when the player switches back to GameCube.
+  const wiimote = settings.controllerType === "wiimote";
+  const enabled = profile.enabled && !wiimote;
   const update = (changes: Partial<ControllerTagProfile>) => onChange({
     ...settings,
     controllerTagProfile: { ...profile, ...changes },
   });
 
-  function enable(enabled: boolean) {
-    update({ enabled, tag: profile.tag || normalizeBrawlTag(user.display_name || user.username) });
+  function enable(checked: boolean) {
+    update({ enabled: checked, tag: profile.tag || normalizeBrawlTag(user.display_name || user.username) });
   }
 
   return (
     <div className="controller-tag-settings">
-      <SettingsToggle label="Enable Custom Controller Tag" checked={profile.enabled} onChange={enable} />
-      {profile.enabled && (
-        <div className="controller-tag-editor">
+      <SettingsToggle
+        label="Enable Custom Controller Tag"
+        description={wiimote ? "Not available with a Wii Remote" : lockReason}
+        checked={enabled}
+        disabled={wiimote || Boolean(lockReason)}
+        onChange={enable}
+      />
+      {enabled && (
+        <fieldset className="controller-tag-editor" disabled={Boolean(lockReason)}>
           <label className="controller-tag-name">
             <span>Tag</span>
             <input value={profile.tag} maxLength={5} autoCapitalize="none" spellCheck={false} onChange={(event) => update({ tag: normalizeBrawlTag(event.target.value) })} />
@@ -348,32 +711,28 @@ function ControllerTagSettings({ user, settings, onChange }: ControllerTagSettin
                 </label>
               );
             })}
-            <EnabledSelect label="Rumble" value={profile.rumble} onChange={(rumble) => update({ rumble })} />
-            <EnabledSelect label="Tap jump" value={profile.tapJump} onChange={(tapJump) => update({ tapJump })} />
+            <MappingToggle label="Rumble" checked={profile.rumble} onChange={(rumble) => update({ rumble })} />
+            <MappingToggle label="Tap jump" checked={profile.tapJump} onChange={(tapJump) => update({ tapJump })} />
           </div>
-        </div>
+        </fieldset>
       )}
     </div>
   );
 }
 
-interface EnabledSelectProps {
+interface MappingToggleProps {
   label: string;
-  value: boolean;
-  onChange: (value: boolean) => void;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
 }
 
-function EnabledSelect({ label, value, onChange }: EnabledSelectProps) {
+/** A switch sized to sit in the mapping grid beside the button selects. */
+function MappingToggle({ label, checked, onChange }: MappingToggleProps) {
   return (
-    <label className="controller-mapping-row">
+    <label className="controller-mapping-row controller-mapping-toggle">
       <span>{label}</span>
-      <span className="native-selector">
-        <select value={value ? "enabled" : "disabled"} onChange={(event) => onChange(event.target.value === "enabled")}>
-          <option value="enabled">Enabled</option>
-          <option value="disabled">Disabled</option>
-        </select>
-        <Icon name="chevron-down" />
-      </span>
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span className="settings-toggle-track" aria-hidden="true"><span /></span>
     </label>
   );
 }

@@ -28,6 +28,55 @@ assert.equal(appModel.defaultLobbyName("A".repeat(40)).length, 32);
 assert.equal(appModel.internalResolutionLabel(1), "Native (640x528)");
 assert.equal(appModel.internalResolutionLabel(2), "2× Native (1280x1056) for 720p");
 assert.equal(appModel.internalResolutionLabel(3), "3× Native (1920x1584) for 1080p");
+assert.equal(appModel.dolphinSettingLockReason("internalResolution", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("internalResolution", { configureOpen: false, gameRunning: true }), "");
+assert.equal(appModel.dolphinSettingLockReason("internalResolution", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+assert.equal(appModel.dolphinSettingLockReason("startFullscreen", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("startFullscreen", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
+assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
+assert.equal(appModel.dolphinSettingLockReason("videoBackend", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+assert.equal(appModel.dolphinSettingLockReason("aspectRatio", { configureOpen: false, gameRunning: true }), "");
+assert.equal(appModel.dolphinSettingLockReason("aspectRatio", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+assert.equal(appModel.dolphinSettingLockReason("shaderCompilationMode", { configureOpen: false, gameRunning: true }), "");
+assert.equal(appModel.dolphinSettingLockReason("shaderCompilationMode", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+for (const setting of ["controllerType", "controllerTagProfile"]) {
+  assert.equal(appModel.dolphinSettingLockReason(setting, { configureOpen: false, gameRunning: false }), "");
+  assert.equal(appModel.dolphinSettingLockReason(setting, { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
+  assert.equal(appModel.dolphinSettingLockReason(setting, { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+}
+for (const setting of ["antiAliasing", "textureFiltering", "postProcessingShader", "showFps", "showFrameTimes", "showNetplayPing", "showNetplayChat"]) {
+  assert.equal(appModel.dolphinSettingLockReason(setting, { configureOpen: false, gameRunning: true }), "");
+  assert.equal(appModel.dolphinSettingLockReason(setting, { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+}
+// Volume is the one setting Configure Dolphin also applies, and the audio backend only applies at startup.
+assert.equal(appModel.dolphinSettingLockReason("volume", { configureOpen: true, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("volume", { configureOpen: false, gameRunning: true }), "");
+assert.equal(appModel.dolphinSettingLockReason("audioBackend", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
+assert.equal(appModel.dolphinSettingLockReason("audioBackend", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+{
+  const customized = { ...appModel.defaultSettings, brawlIsoPath: "C:/Brawl.iso", extraGameFiles: ["C:/Other.iso"], setupComplete: true, dolphinGraphicsSynced: true, volume: 80, showFps: false, saveReplays: false };
+  const reset = appModel.resetSettings(customized);
+  assert.equal(reset.brawlIsoPath, "C:/Brawl.iso");
+  assert.deepEqual(reset.extraGameFiles, ["C:/Other.iso"]);
+  assert.equal(reset.setupComplete, true);
+  assert.equal(reset.dolphinGraphicsSynced, true);
+  assert.equal(reset.volume, appModel.defaultSettings.volume);
+  assert.equal(reset.showFps, appModel.defaultSettings.showFps);
+  assert.equal(reset.saveReplays, appModel.defaultSettings.saveReplays);
+}
+assert.equal(appModel.antiAliasingChoice({ samples: 1, supersampling: true }), 0);
+assert.equal(appModel.antiAliasingChoice({ samples: 4, supersampling: true }), 5);
+assert.equal(appModel.antiAliasingChoice({ samples: 16, supersampling: false }), -1);
+assert.equal(appModel.textureFilteringChoice({ mode: 0, anisotropy: -1 }), 0);
+assert.equal(appModel.textureFilteringChoice({ mode: 2, anisotropy: 4 }), 11);
+assert.equal(appModel.textureFilteringChoice({ mode: 1, anisotropy: 2 }), -1);
+assert.equal(appModel.dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("loadCustomTextures", { configureOpen: false, gameRunning: false }), "");
+assert.equal(appModel.dolphinSettingLockReason("loadCustomTextures", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
+assert.equal(appModel.dolphinSettingLockReason("loadCustomTextures", { configureOpen: true, gameRunning: false }), "Close Dolphin to change this here");
+assert.equal(appModel.dolphinSettingLockReason("waitForShadersBeforeStarting", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
+assert.equal(appModel.dolphinSettingLockReason("saveReplays", { configureOpen: false, gameRunning: true }), "Can't be changed during a game");
 
 const matchFound = {
   type: "match_found",

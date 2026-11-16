@@ -14,10 +14,17 @@ import {
   gameName,
   isAspectRatio,
   isInternalResolution,
+  isShaderCompilationMode,
+  isAntiAliasing,
+  isTextureFiltering,
   isVideoBackend,
   resolveBaseDisc,
   rollbackWindowProposal,
   SAFE_LATENCY_MODE,
+  ON_SCREEN_DISPLAY_TOGGLES,
+  isAudioBackend,
+  isVolume,
+  resetSettings,
   type ActiveView,
   type AuthMode,
   type ChatLine,
@@ -75,6 +82,26 @@ import {
   selectSetupFile,
   startPeerPing,
   stopDolphinMatch,
+  readDolphinGraphicsSettings,
+  readDolphinStartupSettings,
+  setDolphinAspectRatio,
+  setDolphinInternalResolution,
+  setDolphinShaderCompilationMode,
+  setDolphinAntiAliasing,
+  setDolphinTextureFiltering,
+  setDolphinPostProcessingShader,
+  setDolphinOnScreenDisplay,
+  setDolphinAudioBackend,
+  setDolphinVolume,
+  listDolphinPostProcessingShaders,
+  setDolphinStartFullscreen,
+  setDolphinVideoBackend,
+  setDolphinWaitForShaders,
+  setDolphinLoadCustomTextures,
+  subscribeDolphinConfigureOpen,
+  subscribeDolphinGameRunning,
+  subscribeDolphinSettings,
+  subscribeDolphinStartupSettings,
   subscribeDolphinExit,
   subscribeClientUpdateProgress,
   subscribePeerPingResult,
@@ -107,6 +134,55 @@ function formatErrorMessage(message: string): string {
   return `${trimmed[0].toLocaleUpperCase()}${trimmed.slice(1)}`;
 }
 
+// Managed launches used to ignore Dolphin's config, so the first sync keeps the settings players have
+// been playing with. Dolphin's config wins after that. A client without Dolphin beside it has nothing
+// to sync.
+/** Writes every Dolphin-synced setting to Dolphin's config. Refused while any Dolphin is open. */
+async function writeDolphinSettings(settings: ClientSettings) {
+  await setDolphinInternalResolution(settings.internalResolution);
+  await setDolphinAspectRatio(settings.aspectRatio);
+  await setDolphinShaderCompilationMode(settings.shaderCompilationMode);
+  await setDolphinAntiAliasing(settings.antiAliasing);
+  await setDolphinTextureFiltering(settings.textureFiltering);
+  await setDolphinPostProcessingShader(settings.postProcessingShader);
+  for (const [toggle] of ON_SCREEN_DISPLAY_TOGGLES) await setDolphinOnScreenDisplay(toggle, settings[toggle]);
+  await setDolphinVolume(settings.volume);
+  await setDolphinStartFullscreen(settings.startFullscreen);
+  await setDolphinVideoBackend(settings.videoBackend);
+  await setDolphinWaitForShaders(settings.waitForShadersBeforeStarting);
+  await setDolphinLoadCustomTextures(settings.loadCustomTextures);
+  await setDolphinAudioBackend(settings.audioBackend);
+}
+
+async function syncDolphinGraphics(settings: ClientSettings) {
+  try {
+    if (!settings.dolphinGraphicsSynced) {
+      await writeDolphinSettings(settings);
+      settings.dolphinGraphicsSynced = true;
+      return;
+    }
+    const graphics = await readDolphinGraphicsSettings();
+    if (isInternalResolution(graphics?.internalResolution)) settings.internalResolution = graphics.internalResolution;
+    if (isAspectRatio(graphics?.aspectRatio)) settings.aspectRatio = graphics.aspectRatio;
+    if (isShaderCompilationMode(graphics?.shaderCompilationMode)) settings.shaderCompilationMode = graphics.shaderCompilationMode;
+    if (isAntiAliasing(graphics?.antiAliasing)) settings.antiAliasing = graphics.antiAliasing;
+    if (isTextureFiltering(graphics?.textureFiltering)) settings.textureFiltering = graphics.textureFiltering;
+    if (typeof graphics?.postProcessingShader === "string") settings.postProcessingShader = graphics.postProcessingShader;
+    for (const [toggle] of ON_SCREEN_DISPLAY_TOGGLES) {
+      const shown = graphics?.[toggle];
+      if (typeof shown === "boolean") settings[toggle] = shown;
+    }
+    if (isVolume(graphics?.volume)) settings.volume = graphics.volume;
+    const startup = await readDolphinStartupSettings();
+    if (typeof startup?.startFullscreen === "boolean") settings.startFullscreen = startup.startFullscreen;
+    if (typeof startup?.waitForShadersBeforeStarting === "boolean") settings.waitForShadersBeforeStarting = startup.waitForShadersBeforeStarting;
+    if (typeof startup?.loadCustomTextures === "boolean") settings.loadCustomTextures = startup.loadCustomTextures;
+    if (isVideoBackend(startup?.videoBackend)) settings.videoBackend = startup.videoBackend;
+    if (isAudioBackend(startup?.audioBackend)) settings.audioBackend = startup.audioBackend;
+  } catch (reason) {
+    console.warn("Could not sync Dolphin graphics settings", reason);
+  }
+}
 
 function App() {
   const testServerOverrideRef = useRef<string | null>(null);
@@ -124,6 +200,8 @@ function App() {
   const [stateLoaded, setStateLoaded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("netplay");
+  const [dolphinConfigureOpen, setDolphinConfigureOpen] = useState(false);
+  const [dolphinGameRunning, setDolphinGameRunning] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
   const [exporting, setExporting] = useState<{ name: string; withFiles: boolean; progress?: GameConfigExportProgress; cancelling?: boolean } | null>(null);
   const exportCancelled = useRef(false);
@@ -200,6 +278,42 @@ function App() {
   useEffect(() => {
     playerFilterRef.current = playerFilter;
   }, [playerFilter]);
+
+  useEffect(() => {
+    let disposed = false;
+    const stops: Array<() => void> = [];
+    const keep = (stop: () => void) => { if (disposed) stop(); else stops.push(stop); };
+    void subscribeDolphinSettings((graphics) => {
+      const { internalResolution, aspectRatio, shaderCompilationMode, antiAliasing, textureFiltering, postProcessingShader } = graphics;
+      const updatedSettings = { ...settingsRef.current };
+      if (isInternalResolution(internalResolution)) updatedSettings.internalResolution = internalResolution;
+      if (isAspectRatio(aspectRatio)) updatedSettings.aspectRatio = aspectRatio;
+      if (isShaderCompilationMode(shaderCompilationMode)) updatedSettings.shaderCompilationMode = shaderCompilationMode;
+      if (isAntiAliasing(antiAliasing)) updatedSettings.antiAliasing = antiAliasing;
+      if (isTextureFiltering(textureFiltering)) updatedSettings.textureFiltering = textureFiltering;
+      if (typeof postProcessingShader === "string") updatedSettings.postProcessingShader = postProcessingShader;
+      for (const [toggle] of ON_SCREEN_DISPLAY_TOGGLES) {
+        const shown = graphics[toggle];
+        if (typeof shown === "boolean") updatedSettings[toggle] = shown;
+      }
+      if (isVolume(graphics.volume)) updatedSettings.volume = graphics.volume;
+      settingsRef.current = updatedSettings;
+      setSettings(updatedSettings);
+    }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
+    void subscribeDolphinStartupSettings(({ startFullscreen, videoBackend, waitForShadersBeforeStarting, loadCustomTextures, audioBackend }) => {
+      const updatedSettings = { ...settingsRef.current };
+      if (typeof startFullscreen === "boolean") updatedSettings.startFullscreen = startFullscreen;
+      if (isVideoBackend(videoBackend)) updatedSettings.videoBackend = videoBackend;
+      if (typeof waitForShadersBeforeStarting === "boolean") updatedSettings.waitForShadersBeforeStarting = waitForShadersBeforeStarting;
+      if (typeof loadCustomTextures === "boolean") updatedSettings.loadCustomTextures = loadCustomTextures;
+      if (isAudioBackend(audioBackend)) updatedSettings.audioBackend = audioBackend;
+      settingsRef.current = updatedSettings;
+      setSettings(updatedSettings);
+    }).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
+    void subscribeDolphinConfigureOpen(setDolphinConfigureOpen).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
+    void subscribeDolphinGameRunning(setDolphinGameRunning).then(keep).catch((reason) => setError(`Could not monitor Dolphin settings: ${String(reason)}`));
+    return () => { disposed = true; stops.forEach((stop) => stop()); };
+  }, []);
 
   useEffect(() => {
     let stopExitListening: (() => void) | undefined;
@@ -338,6 +452,28 @@ function App() {
           internalResolution: isInternalResolution(state.settings?.internalResolution)
             ? state.settings.internalResolution
             : defaultSettings.internalResolution,
+          shaderCompilationMode: isShaderCompilationMode(state.settings?.shaderCompilationMode)
+            ? state.settings.shaderCompilationMode
+            : defaultSettings.shaderCompilationMode,
+          antiAliasing: isAntiAliasing(state.settings?.antiAliasing)
+            ? state.settings.antiAliasing
+            : defaultSettings.antiAliasing,
+          textureFiltering: isTextureFiltering(state.settings?.textureFiltering)
+            ? state.settings.textureFiltering
+            : defaultSettings.textureFiltering,
+          postProcessingShader: typeof state.settings?.postProcessingShader === "string"
+            ? state.settings.postProcessingShader
+            : defaultSettings.postProcessingShader,
+          waitForShadersBeforeStarting: state.settings?.waitForShadersBeforeStarting ?? defaultSettings.waitForShadersBeforeStarting,
+          loadCustomTextures: state.settings?.loadCustomTextures ?? defaultSettings.loadCustomTextures,
+          showFps: state.settings?.showFps ?? defaultSettings.showFps,
+          showFrameTimes: state.settings?.showFrameTimes ?? defaultSettings.showFrameTimes,
+          showNetplayPing: state.settings?.showNetplayPing ?? defaultSettings.showNetplayPing,
+          showNetplayChat: state.settings?.showNetplayChat ?? defaultSettings.showNetplayChat,
+          audioBackend: isAudioBackend(state.settings?.audioBackend)
+            ? state.settings.audioBackend
+            : defaultSettings.audioBackend,
+          volume: isVolume(state.settings?.volume) ? state.settings.volume : defaultSettings.volume,
           controllerType: state.settings?.controllerType === "wiimote" ? "wiimote" : "gamecube",
           controllerTagProfile: normalizeControllerTagProfile(state.settings?.controllerTagProfile),
           latencyMode: SAFE_LATENCY_MODE,
@@ -354,7 +490,9 @@ function App() {
             ? state.settings.extraGameFiles.filter((file): file is string => typeof file === "string")
             : defaultSettings.extraGameFiles,
           setupComplete: state.settings?.setupComplete ?? defaultSettings.setupComplete,
+          dolphinGraphicsSynced: state.settings?.dolphinGraphicsSynced ?? defaultSettings.dolphinGraphicsSynced,
         };
+        await syncDolphinGraphics(loadedSettings);
         settingsRef.current = loadedSettings;
         let loadedToken = state.token ?? "";
         let loadedUser = state.user ?? null;
@@ -949,6 +1087,11 @@ function App() {
 
   /** Shows why a game cannot be played and opens setup when the missing piece is a setup file. */
   function reportUnavailable(game: string, displayName = gameName(game, gameOptions)): boolean {
+    // A second Dolphin shares this one's config, and whichever saves last would undo the other.
+    if (dolphinConfigureOpen) {
+      setError("Close Dolphin before starting or joining a game");
+      return true;
+    }
     const definition = gameDefinitionMap.get(game);
     const availability = gameAvailability(definition, settings, dolphinGames);
     if (availability.available) return false;
@@ -969,12 +1112,15 @@ function App() {
   async function sessionProposal(game: string) {
     const customGame = customGameMapRef.current.get(game);
     const sessionConfig = await resolveMatchSessionConfig(game, customGame);
+    const controllerType = controllerTypeForSession(settingsRef.current);
+    // A tag's layout only covers GameCube buttons, so a Wii Remote seat never sends one.
+    const supportsControllerTags = controllerType === "gamecube" && Boolean(gameDefinitionsRef.current.get(game)?.controllerTags);
     return buildSessionProposal({
       inputDelayMode: SAFE_LATENCY_MODE,
       rollback: rollbackWindowProposal(settingsRef.current),
       frameBoundary: sessionConfig.frameBoundary,
       controllerType: controllerTypeForSession(settingsRef.current),
-      controllerTag: controllerTagSessionFields(settingsRef.current, Boolean(gameDefinitionsRef.current.get(game)?.controllerTags)),
+      controllerTag: controllerTagSessionFields(settingsRef.current, supportsControllerTags)
     });
   }
 
@@ -1194,12 +1340,49 @@ function App() {
   }
 
   async function playReplay(replay: ReplayEntry) {
+    if (dolphinConfigureOpen) {
+      setError("Close Dolphin before playing a replay");
+      return;
+    }
     setError("");
     try {
       await launchReplay(replay, settingsRef.current, launchFiles(replay.gameKey));
     } catch (reason) {
       setError(`Could not play replay: ${String(reason)}`);
     }
+  }
+
+  async function changeDolphinSetting<Key extends keyof ClientSettings>(key: Key, value: ClientSettings[Key], apply: (value: ClientSettings[Key]) => Promise<void>) {
+    const previous = settingsRef.current[key];
+    const updatedSettings = { ...settingsRef.current, [key]: value };
+    settingsRef.current = updatedSettings;
+    setSettings(updatedSettings);
+    try {
+      await apply(value);
+    } catch (reason) {
+      const restoredSettings = { ...settingsRef.current, [key]: previous };
+      settingsRef.current = restoredSettings;
+      setSettings(restoredSettings);
+      throw reason;
+    }
+  }
+
+  /** Refused while Dolphin is open, since it would overwrite the reset when it saves. */
+  async function resetAllSettings() {
+    if (dolphinConfigureOpen || dolphinGameRunning) throw new Error("Close Dolphin to reset settings");
+    const reset = resetSettings(settingsRef.current);
+    await writeDolphinSettings(reset);
+    settingsRef.current = reset;
+    setSettings(reset);
+  }
+
+  async function changeVolume(volume: number) {
+    await changeDolphinSetting("volume", volume, setDolphinVolume);
+  }
+
+  async function openDolphinToConfigure() {
+    if (queueState !== "idle" || gameLobby || match) throw new Error("Leave the queue, lobby, or match before opening Dolphin");
+    await configureDolphin();
   }
 
   async function downloadUpdate() {
@@ -1324,17 +1507,115 @@ function App() {
 
   const displayedError = formatErrorMessage(error);
 
-  const overlays = <>
-    {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} displayName={user?.display_name ?? "Player"} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
-    {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
-    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
-    {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
-    {exporting && <ExportLock name={exporting.name} withFiles={exporting.withFiles} progress={exporting.progress} cancelling={Boolean(exporting.cancelling)} onCancel={exporting.withFiles ? () => {
-      exportCancelled.current = true;
-      setExporting((current) => current && { ...current, cancelling: true });
-      void cancelGameConfigExport();
-    } : undefined} />}
-  </>;
+  const overlays = (
+    <>
+      {showCreateLobby && (
+        <CreateLobbyDialog
+          defaultGame={queueGame}
+          displayName={user?.display_name ?? "Player"}
+          settings={settings}
+          games={gameOptions}
+          isAvailable={isGameAvailable}
+          onSubmit={createGameLobby}
+          onClose={() => setShowCreateLobby(false)}
+        />
+      )}
+      {passwordLobby && (
+        <PasswordLobbyDialog
+          lobby={passwordLobby}
+          onJoin={(password) => joinGameLobby(passwordLobby, password)}
+          onClose={() => setPasswordLobby(null)}
+        />
+      )}
+      {user && showSettings && (
+        <SettingsDialog
+          user={user}
+          initialSection={settingsSection}
+          settings={settings}
+          onChange={setSettings}
+          onUpdateProfile={updateUserProfile}
+          onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")}
+          onClose={() => setShowSettings(false)}
+          onConfigureDolphin={openDolphinToConfigure}
+          dolphinConfigureOpen={dolphinConfigureOpen}
+          dolphinGameRunning={dolphinGameRunning}
+          onInternalResolutionChange = {
+            (scale) => changeDolphinSetting("internalResolution", scale, setDolphinInternalResolution)
+          }
+          onStartFullscreenChange = {
+            (startFullscreen) => changeDolphinSetting("startFullscreen", startFullscreen, setDolphinStartFullscreen)
+          }
+          onVideoBackendChange = {
+            (videoBackend) => changeDolphinSetting("videoBackend", videoBackend, setDolphinVideoBackend)
+          }
+          onAspectRatioChange = {
+            (aspectRatio) => changeDolphinSetting("aspectRatio", aspectRatio, setDolphinAspectRatio)
+          }
+          onShaderCompilationModeChange = {
+            (mode) => changeDolphinSetting("shaderCompilationMode", mode, setDolphinShaderCompilationMode)
+          }
+          onAntiAliasingChange = {
+            (antiAliasing) => changeDolphinSetting("antiAliasing", antiAliasing, setDolphinAntiAliasing)
+          }
+          onTextureFilteringChange = {
+            (textureFiltering) => changeDolphinSetting("textureFiltering", textureFiltering, setDolphinTextureFiltering)
+          }
+          onPostProcessingShaderChange = {
+            (shader) => changeDolphinSetting("postProcessingShader", shader, setDolphinPostProcessingShader)
+          }
+          loadPostProcessingShaders={listDolphinPostProcessingShaders}
+          onVolumeChange={changeVolume}
+          onAudioBackendChange = {
+            (audioBackend) => changeDolphinSetting("audioBackend", audioBackend, setDolphinAudioBackend)
+          }
+          onResetAllSettings={resetAllSettings}
+          onOnScreenDisplayChange = {
+            (toggle, enabled) => changeDolphinSetting(toggle, enabled, (shown) => setDolphinOnScreenDisplay(toggle, shown))
+          }
+          onWaitForShadersChange = {
+            (waitForShaders) => changeDolphinSetting("waitForShadersBeforeStarting", waitForShaders, setDolphinWaitForShaders)
+          }
+          onLoadCustomTexturesChange = {
+            (loadCustomTextures) => changeDolphinSetting("loadCustomTextures", loadCustomTextures, setDolphinLoadCustomTextures)
+          }
+          onSelectOtherGamesFolder={selectOtherGamesFolder}
+          files={setupCallbacks}
+          gameConfigs={{
+            catalog: gameConfigCatalog,
+            dolphinGames,
+            callbacks: gameConfigCallbacks,
+          }}
+        />
+      )}
+      {showSetup && (
+        <GameSetup
+          settings={settings}
+          onChange={setSettings}
+          onClose={() => setShowSetup(false)}
+          files={setupCallbacks}
+        />
+      )}
+      {exporting && (
+        <ExportLock
+          name={exporting.name}
+          withFiles={exporting.withFiles}
+          progress={exporting.progress}
+          cancelling={Boolean(exporting.cancelling)}
+          onCancel={
+            exporting.withFiles
+              ? () => {
+                  exportCancelled.current = true;
+                  setExporting(
+                    (current) => current && { ...current, cancelling: true },
+                  );
+                  void cancelGameConfigExport();
+                }
+              : undefined
+          }
+        />
+      )}
+    </>
+  );
 
   if (!stateLoaded) return <LoadingView />;
 
@@ -1398,6 +1679,8 @@ function App() {
       }}
       onSignOut={() => void signOut()}
       onOpenSettings={() => { setSettingsSection("netplay"); setShowSettings(true); }}
+      volume={settings.volume}
+      onVolumeChange={(volume) => changeVolume(volume).catch((reason) => setError(String(reason)))}
       onOpenProfile={() => { setSettingsSection("profile"); setShowSettings(true); }}
       onAvailabilityChange={(availability) => send({ action: "availability_update", availability })}
       onDismissError={() => setError("")}

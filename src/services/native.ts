@@ -23,13 +23,16 @@ import {
   type SetupKind,
 } from "../app-model";
 import type {
+  AntiAliasing,
   ClientSettings,
   FrameBoundary,
   IncomingChallenge,
   MatchFound,
   MatchProbe,
+  OnScreenDisplayToggle,
   OutgoingChallenge,
   PeerPingResult,
+  TextureFiltering,
 } from "../types";
 import { buildManagedLaunchRequest, type LaunchGameFiles } from "../launch-contract";
 
@@ -102,6 +105,119 @@ export function subscribeDolphinExit(
   onExit: (exit: DolphinExited) => void,
 ): Promise<() => void> {
   return listen<DolphinExited>("dolphin-exited", ({ payload }) => onExit(payload));
+}
+
+export interface DolphinGraphicsSettings {
+  internalResolution?: number;
+  aspectRatio?: number;
+  shaderCompilationMode?: number;
+  antiAliasing?: AntiAliasing;
+  textureFiltering?: TextureFiltering;
+  postProcessingShader?: string;
+  showFps?: boolean;
+  showFrameTimes?: boolean;
+  showNetplayPing?: boolean;
+  showNetplayChat?: boolean;
+  volume?: number;
+}
+
+export function subscribeDolphinSettings(
+  onSettings: (settings: DolphinGraphicsSettings) => void,
+): Promise<() => void> {
+  return listen<DolphinGraphicsSettings>("dolphin-settings", ({ payload }) => onSettings(payload));
+}
+
+export function setDolphinAspectRatio(aspectRatio: number): Promise<void> {
+  return invoke("set_dolphin_aspect_ratio", { aspectRatio });
+}
+
+export function setDolphinAntiAliasing(antiAliasing: AntiAliasing): Promise<void> {
+  return invoke("set_dolphin_anti_aliasing", { antiAliasing });
+}
+
+export function setDolphinTextureFiltering(textureFiltering: TextureFiltering): Promise<void> {
+  return invoke("set_dolphin_texture_filtering", { textureFiltering });
+}
+
+/** An empty name turns post-processing off. */
+export function setDolphinPostProcessingShader(postProcessingShader: string): Promise<void> {
+  return invoke("set_dolphin_post_processing_shader", { postProcessingShader });
+}
+
+export function setDolphinOnScreenDisplay(toggle: OnScreenDisplayToggle, enabled: boolean): Promise<void> {
+  return invoke("set_dolphin_on_screen_display", { toggle, enabled });
+}
+
+/** The post-processing shaders the client offers: Dolphin's, less those with options. */
+export function listDolphinPostProcessingShaders(): Promise<string[]> {
+  return invoke("list_dolphin_post_processing_shaders");
+}
+
+export function setDolphinShaderCompilationMode(shaderCompilationMode: number): Promise<void> {
+  return invoke("set_dolphin_shader_compilation_mode", { shaderCompilationMode });
+}
+
+export function subscribeDolphinConfigureOpen(
+  onChange: (open: boolean) => void,
+): Promise<() => void> {
+  return listen<boolean>("dolphin-configure-open", ({ payload }) => onChange(payload));
+}
+
+export function subscribeDolphinGameRunning(
+  onChange: (running: boolean) => void,
+): Promise<() => void> {
+  return listen<boolean>("dolphin-game-running", ({ payload }) => onChange(payload));
+}
+
+export function readDolphinGraphicsSettings(): Promise<DolphinGraphicsSettings | null> {
+  return invoke("read_dolphin_graphics_settings");
+}
+
+export function setDolphinInternalResolution(internalResolution: number): Promise<void> {
+  return invoke("set_dolphin_internal_resolution", { internalResolution });
+}
+
+export interface DolphinStartupSettings {
+  startFullscreen?: boolean;
+  videoBackend?: string;
+  waitForShadersBeforeStarting?: boolean;
+  loadCustomTextures?: boolean;
+  audioBackend?: string;
+}
+
+export function subscribeDolphinStartupSettings(
+  onSettings: (settings: DolphinStartupSettings) => void,
+): Promise<() => void> {
+  return listen<DolphinStartupSettings>("dolphin-startup-settings", ({ payload }) => onSettings(payload));
+}
+
+export function readDolphinStartupSettings(): Promise<DolphinStartupSettings | null> {
+  return invoke("read_dolphin_startup_settings");
+}
+
+export function setDolphinStartFullscreen(startFullscreen: boolean): Promise<void> {
+  return invoke("set_dolphin_start_fullscreen", { startFullscreen });
+}
+
+export function setDolphinVideoBackend(videoBackend: string): Promise<void> {
+  return invoke("set_dolphin_video_backend", { videoBackend });
+}
+
+export function setDolphinAudioBackend(audioBackend: string): Promise<void> {
+  return invoke("set_dolphin_audio_backend", { audioBackend });
+}
+
+/** Also applies while Dolphin is open through Configure Dolphin. */
+export function setDolphinVolume(volume: number): Promise<void> {
+  return invoke("set_dolphin_volume", { volume });
+}
+
+export function setDolphinWaitForShaders(waitForShaders: boolean): Promise<void> {
+  return invoke("set_dolphin_wait_for_shaders", { waitForShaders });
+}
+
+export function setDolphinLoadCustomTextures(loadCustomTextures: boolean): Promise<void> {
+  return invoke("set_dolphin_load_custom_textures", { loadCustomTextures });
 }
 
 export function subscribePeerPingResult(

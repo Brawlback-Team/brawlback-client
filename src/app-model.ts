@@ -1,4 +1,4 @@
-import type { AspectRatio, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, User, VideoBackend } from "./types";
+import type { AntiAliasing, AspectRatio, AudioBackend, BrawlControllerAction, BrawlControllerTagProfile, ClientSettings, LatencyMode, OnScreenDisplayToggle, ShaderCompilationMode, TextureFiltering, User, VideoBackend } from "./types";
 
 export type GameId = string;
 export type AuthMode = "login" | "register";
@@ -251,6 +251,21 @@ export const defaultSettings: ClientSettings = {
   aspectRatio: 5,
   videoBackend: "Vulkan",
   internalResolution: 1,
+  // This Dolphin build defaults to skip drawing, unlike upstream Dolphin.
+  shaderCompilationMode: 3,
+  waitForShadersBeforeStarting: false,
+  loadCustomTextures: false,
+  antiAliasing: { samples: 1, supersampling: false },
+  textureFiltering: { mode: 0, anisotropy: -1 },
+  postProcessingShader: "",
+  // This Dolphin build shows FPS by default, unlike upstream Dolphin.
+  showFps: true,
+  showFrameTimes: false,
+  showNetplayPing: true,
+  showNetplayChat: true,
+  audioBackend: "Cubeb",
+  // This Dolphin build defaults to 10 percent, unlike upstream Dolphin.
+  volume: 10,
   controllerType: "gamecube",
   controllerTagProfile: defaultControllerTagProfile,
   latencyMode: SAFE_LATENCY_MODE,
@@ -263,6 +278,7 @@ export const defaultSettings: ClientSettings = {
   otherGamesPath: "",
   extraGameFiles: [],
   setupComplete: false,
+  dolphinGraphicsSynced: false,
 };
 
 export function defaultLobbyName(displayName: string): string {
@@ -285,6 +301,7 @@ const INTERNAL_RESOLUTION_TARGETS: ReadonlyArray<string> = [
 ];
 
 export function internalResolutionLabel(scale: number): string {
+  if (scale === 0) return "Auto (Multiple of 640x528)";
   const width = 640 * scale;
   const height = 528 * scale;
   const target = INTERNAL_RESOLUTION_TARGETS[scale - 1] ?? "";
@@ -292,8 +309,146 @@ export function internalResolutionLabel(scale: number): string {
   return target ? `${base} for ${target}` : base;
 }
 
+export const ON_SCREEN_DISPLAY_TOGGLES: ReadonlyArray<readonly [OnScreenDisplayToggle, string]> = [
+  ["showFps", "Show FPS"],
+  ["showFrameTimes", "Show frame times"],
+  ["showNetplayPing", "Show netplay ping"],
+  ["showNetplayChat", "Show netplay chat"],
+];
+
+// The Dolphin-synced settings that can be changed while Dolphin is running a game. Set one to false
+// to lock it during games, such as after finding it desyncs rollback, and a setting that is not
+// listed stays locked. All of them are locked while Configure Dolphin is open.
+const LIVE_DOLPHIN_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
+  internalResolution: true,
+  aspectRatio: true,
+  shaderCompilationMode: true,
+  antiAliasing: true,
+  textureFiltering: true,
+  postProcessingShader: true,
+  showFps: true,
+  showFrameTimes: true,
+  showNetplayPing: true,
+  showNetplayChat: true,
+  volume: true,
+  // Dolphin only reads these when a game starts.
+  startFullscreen: false,
+  videoBackend: false,
+  waitForShadersBeforeStarting: false,
+  loadCustomTextures: false,
+  audioBackend: false,
+  // Not synced with Dolphin's config, but sent to Dolphin when a game starts.
+  controllerType: false,
+  controllerTagProfile: false,
+};
+
+// The live settings Configure Dolphin also applies while it is open. Dolphin overwrites the others
+// when it saves.
+const CONFIGURE_DOLPHIN_LIVE_SETTINGS: Partial<Record<keyof ClientSettings, boolean>> = {
+  volume: true,
+};
+
+/** Why a Dolphin-synced setting cannot be changed right now, or "" when it can. */
+export function dolphinSettingLockReason(
+  setting: keyof ClientSettings,
+  dolphin: { configureOpen: boolean; gameRunning: boolean },
+): string {
+  if (dolphin.configureOpen && !CONFIGURE_DOLPHIN_LIVE_SETTINGS[setting]) return "Close Dolphin to change this here";
+  if (dolphin.gameRunning && !LIVE_DOLPHIN_SETTINGS[setting]) return "Can't be changed during a game";
+  return "";
+}
+
 export function isAspectRatio(value: unknown): value is AspectRatio {
   return value === 0 || value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
+}
+
+export function isShaderCompilationMode(value: unknown): value is ShaderCompilationMode {
+  return value === 0 || value === 1 || value === 2 || value === 3;
+}
+
+// Dolphin's Graphics window lists the sample counts the GPU supports. These are the common ones, and
+// Dolphin falls back to none for one the GPU lacks.
+export const ANTI_ALIASING_CHOICES: ReadonlyArray<readonly [AntiAliasing, string]> = [
+  [{ samples: 1, supersampling: false }, "None"],
+  [{ samples: 2, supersampling: false }, "2x MSAA"],
+  [{ samples: 4, supersampling: false }, "4x MSAA"],
+  [{ samples: 8, supersampling: false }, "8x MSAA"],
+  [{ samples: 2, supersampling: true }, "2x SSAA"],
+  [{ samples: 4, supersampling: true }, "4x SSAA"],
+  [{ samples: 8, supersampling: true }, "8x SSAA"],
+];
+
+/** The choice's index, or -1. One sample is no anti-aliasing whatever SSAA says, as in Dolphin. */
+export function antiAliasingChoice(value: AntiAliasing): number {
+  if (value.samples === 1) return 0;
+  return ANTI_ALIASING_CHOICES.findIndex(([choice]) =>
+    choice.samples === value.samples && choice.supersampling === value.supersampling);
+}
+
+export function isAntiAliasing(value: unknown): value is AntiAliasing {
+  const candidate = value as AntiAliasing | null | undefined;
+  return typeof candidate?.samples === "number" && typeof candidate.supersampling === "boolean"
+    && antiAliasingChoice(candidate) >= 0;
+}
+
+// Dolphin's Graphics window choices, in its order.
+export const TEXTURE_FILTERING_CHOICES: ReadonlyArray<readonly [TextureFiltering, string]> = [
+  [{ mode: 0, anisotropy: -1 }, "Default"],
+  [{ mode: 0, anisotropy: 0 }, "1x Anisotropic"],
+  [{ mode: 0, anisotropy: 1 }, "2x Anisotropic"],
+  [{ mode: 0, anisotropy: 2 }, "4x Anisotropic"],
+  [{ mode: 0, anisotropy: 3 }, "8x Anisotropic"],
+  [{ mode: 0, anisotropy: 4 }, "16x Anisotropic"],
+  [{ mode: 1, anisotropy: 0 }, "Force Nearest and 1x Anisotropic"],
+  [{ mode: 2, anisotropy: 0 }, "Force Linear and 1x Anisotropic"],
+  [{ mode: 2, anisotropy: 1 }, "Force Linear and 2x Anisotropic"],
+  [{ mode: 2, anisotropy: 2 }, "Force Linear and 4x Anisotropic"],
+  [{ mode: 2, anisotropy: 3 }, "Force Linear and 8x Anisotropic"],
+  [{ mode: 2, anisotropy: 4 }, "Force Linear and 16x Anisotropic"],
+];
+
+/** The choice's index, or -1. */
+export function textureFilteringChoice(value: TextureFiltering): number {
+  return TEXTURE_FILTERING_CHOICES.findIndex(([choice]) =>
+    choice.mode === value.mode && choice.anisotropy === value.anisotropy);
+}
+
+export function isTextureFiltering(value: unknown): value is TextureFiltering {
+  const candidate = value as TextureFiltering | null | undefined;
+  return typeof candidate?.mode === "number" && typeof candidate.anisotropy === "number"
+    && textureFilteringChoice(candidate) >= 0;
+}
+
+export const AUDIO_BACKEND_CHOICES: ReadonlyArray<readonly [AudioBackend, string]> = [
+  ["Cubeb", "Cubeb"],
+  ["WASAPI (Exclusive Mode)", "WASAPI (Exclusive Mode)"],
+  ["No Audio Output", "No audio output"],
+];
+
+export function isAudioBackend(value: unknown): value is AudioBackend {
+  return AUDIO_BACKEND_CHOICES.some(([backend]) => backend === value);
+}
+
+export function isVolume(value: unknown): value is number {
+  return Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 100;
+}
+
+/**
+ * Every setting back to its default, except what the player set up: the game files and folders,
+ * the server, and whether setup and the first Dolphin sync have happened.
+ */
+export function resetSettings(settings: ClientSettings): ClientSettings {
+  return {
+    ...defaultSettings,
+    serverUrl: settings.serverUrl,
+    settingsDefaultsVersion: settings.settingsDefaultsVersion,
+    brawlIsoPath: settings.brawlIsoPath,
+    projectPlusSdPath: settings.projectPlusSdPath,
+    otherGamesPath: settings.otherGamesPath,
+    extraGameFiles: settings.extraGameFiles,
+    setupComplete: settings.setupComplete,
+    dolphinGraphicsSynced: settings.dolphinGraphicsSynced,
+  };
 }
 
 export function isVideoBackend(value: unknown): value is VideoBackend {
@@ -301,7 +456,7 @@ export function isVideoBackend(value: unknown): value is VideoBackend {
 }
 
 export function isInternalResolution(value: unknown): value is number {
-  return Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 12;
+  return Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 12;
 }
 
 export function dolphinGameKey(game: Pick<DolphinGame, "gameId" | "revision" | "discNumber" | "platform" | "region" | "country">): string {

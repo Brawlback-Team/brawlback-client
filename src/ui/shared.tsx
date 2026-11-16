@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useModalDialog } from "./dialogs/useModalDialog";
 import { gameConfigTypeLabels, gameName, type GameConfigType, type GameId, type GameOption } from "../app-model";
@@ -35,11 +35,14 @@ export type IconName =
   | "gamepad"
   | "globe"
   | "lock"
+  | "overlay"
   | "play"
   | "plus"
   | "search"
   | "settings"
-  | "user";
+  | "user"
+  | "volume"
+  | "volume-off";
 
 export function Icon({ name, className }: { name: IconName; className?: string }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -56,14 +59,59 @@ export function Icon({ name, className }: { name: IconName; className?: string }
     gamepad: <><path d="M7 8h10a4 4 0 0 1 3.8 5.2l-1.1 3.4a2.5 2.5 0 0 1-4.1 1l-1.7-1.6h-3.8l-1.7 1.6a2.5 2.5 0 0 1-4.1-1l-1.1-3.4A4 4 0 0 1 7 8Z"/><path d="M7 12v4M5 14h4M16.5 12.5h.01M18.5 14.5h.01"/></>,
     globe: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z"/></>,
     lock: <><rect x="5" y="10" width="14" height="10"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>,
+    overlay: <><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M6 8h5M6 11h3"/></>,
     play: <path d="m9 6 9 6-9 6V6Z"/>,
     plus: <path d="M12 5v14M5 12h14"/>,
     search: <><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></>,
     settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 .6 1.65 1.65 0 0 0-.4 1.08V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.5 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.5-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06A2 2 0 1 1 7.03 4.3l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.5 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.25.61.84 1 1.5 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.39-1.5 1Z"/></>,
     user: <><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></>,
+    volume: <><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></>,
+    "volume-off": <><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="m17 10 4 4M21 10l-4 4"/></>,
   };
 
   return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+interface VolumeSliderProps {
+  value: number;
+  /** Applies the volume. Called at most every 120 ms while dragging, then once on release. */
+  onCommit: (volume: number) => Promise<void>;
+  autoFocus?: boolean;
+}
+
+/** Dolphin's 0 to 100 percent volume. Shows the dragged value until release, so a slower report of
+ * an earlier value cannot pull the thumb back. */
+export function VolumeSlider({ value, onCommit, autoFocus }: VolumeSliderProps) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const shown = draft ?? value;
+  function commit(volume: number) {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    void onCommit(volume).catch(() => setDraft(null));
+  }
+  return <span className="volume-slider">
+    <input
+      type="range"
+      min={0}
+      max={100}
+      step={1}
+      value={shown}
+      autoFocus={autoFocus}
+      aria-label="Volume"
+      aria-valuetext={`${shown}%`}
+      style={{ "--volume": `${shown}%` } as CSSProperties}
+      onChange={(event) => {
+        const volume = Number(event.target.value);
+        setDraft(volume);
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => commit(volume), 120);
+      }}
+      onPointerUp={() => { if (draft !== null) commit(draft); }}
+      onBlur={() => setDraft(null)}
+    />
+    <output>{shown}%</output>
+  </span>;
 }
 
 export function AnimatedDots() {

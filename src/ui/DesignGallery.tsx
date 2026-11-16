@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { defaultSettings, type ActiveView, type AuthMode, type PlayerMenu, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
+import { defaultSettings, resetSettings, type ActiveView, type AuthMode, type PlayerMenu, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
 import type { GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, OutgoingLobbyInvite, PresenceStatus, User } from "../types";
 import { AuthView } from "./AuthView";
 import { MainView, type MainViewProps } from "./MainView";
@@ -227,6 +227,8 @@ export function DesignGallery() {
     onPlayerMenuOpen: (player, x, y) => setPlayerMenu({ player, x, y }),
     onSignOut: () => choose("sign-in"),
     onOpenSettings: () => choose("settings"),
+    volume: settings.volume,
+    onVolumeChange: async (volume) => setSettings((current) => ({ ...current, volume })),
     onOpenProfile: () => choose("settings"),
     onAvailabilityChange: (availability) => setOwnStatus((current) => ({ ...current, availability })),
     onDismissError: () => undefined,
@@ -268,15 +270,132 @@ export function DesignGallery() {
   };
 
   const auth = scenario === "sign-in" || scenario === "register";
-  const dialogs = <>
-    {(scenario === "settings" || scenario === "settings-configs") && <SettingsDialog key={scenario} user={self} initialSection={scenario === "settings-configs" ? "configs" : "netplay"} settings={settings} gameConfigs={gameConfigs} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
-    {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "setup-sd" && <GameSetup settings={{ ...settings, projectPlusSdPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "setup-games" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
-    {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" displayName={self.display_name} settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
-    {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
-    {scenario === "update" && <UpdateDialog update={{ version: "0.2.0", downloadUrl: "https://example.invalid/client.zip", sha256: "preview", size: 1, publishedAt: new Date().toISOString() }} currentVersion="0.1.9" phase="downloading" progress={{ downloaded: 62, total: 100 }} onDownload={() => undefined} />}
-  </>;
+  const dialogs = (
+    <>
+      {(scenario === "settings" || scenario === "settings-configs") && (
+        <SettingsDialog
+          key={scenario}
+          user={self}
+          initialSection={
+            scenario === "settings-configs" ? "configs" : "netplay"
+          }
+          settings={settings}
+          gameConfigs={gameConfigs}
+          onChange={setSettings}
+          onUpdateProfile={async () => undefined}
+          onOpenGravatar={async () => undefined}
+          onClose={() => choose("play")}
+          onConfigureDolphin={async () => undefined}
+          dolphinConfigureOpen={false}
+          dolphinGameRunning={false}
+          onInternalResolutionChange={async (internalResolution) =>
+            setSettings((current) => ({ ...current, internalResolution }))
+          }
+          onStartFullscreenChange={async (startFullscreen) =>
+            setSettings((current) => ({ ...current, startFullscreen }))
+          }
+          onVideoBackendChange={async (videoBackend) =>
+            setSettings((current) => ({ ...current, videoBackend }))
+          }
+          onAspectRatioChange={async (aspectRatio) =>
+            setSettings((current) => ({ ...current, aspectRatio }))
+          }
+          onShaderCompilationModeChange={async (shaderCompilationMode) =>
+            setSettings((current) => ({ ...current, shaderCompilationMode }))
+          }
+          onWaitForShadersChange={async (waitForShadersBeforeStarting) =>
+            setSettings((current) => ({ ...current, waitForShadersBeforeStarting }))
+          }
+          onLoadCustomTexturesChange={async (loadCustomTextures) =>
+            setSettings((current) => ({ ...current, loadCustomTextures }))
+          }
+          onAntiAliasingChange={async (antiAliasing) =>
+            setSettings((current) => ({ ...current, antiAliasing }))
+          }
+          onTextureFilteringChange={async (textureFiltering) =>
+            setSettings((current) => ({ ...current, textureFiltering }))
+          }
+          onPostProcessingShaderChange={async (postProcessingShader) =>
+            setSettings((current) => ({ ...current, postProcessingShader }))
+          }
+          loadPostProcessingShaders={async () => ["16bit", "FXAA", "grayscale", "sepia"]}
+          onVolumeChange={async (volume) => setSettings((current) => ({ ...current, volume }))}
+          onAudioBackendChange={async (audioBackend) => setSettings((current) => ({ ...current, audioBackend }))}
+          onResetAllSettings={async () => setSettings((current) => resetSettings(current))}
+          onOnScreenDisplayChange={async (toggle, enabled) =>
+            setSettings((current) => ({ ...current, [toggle]: enabled }))
+          }
+          onSelectOtherGamesFolder={async () => "C:\\Games"}
+          files={setupFiles}
+        />
+      )}
+      {scenario === "setup-iso" && (
+        <GameSetup
+          settings={{ ...settings, brawlIsoPath: "" }}
+          onChange={setSettings}
+          onClose={() => choose("play")}
+          files={setupFiles}
+        />
+      )}
+      {scenario === "setup-sd" && (
+        <GameSetup
+          settings={{ ...settings, projectPlusSdPath: "" }}
+          onChange={setSettings}
+          onClose={() => choose("play")}
+          files={setupFiles}
+        />
+      )}
+      {scenario === "setup-games" && (
+        <GameSetup
+          settings={settings}
+          onChange={setSettings}
+          onClose={() => choose("play")}
+          files={setupFiles}
+        />
+      )}
+      {scenario === "create-lobby" && (
+        <CreateLobbyDialog
+          defaultGame="project-plus"
+          displayName={self.display_name}
+          settings={settings}
+          games={games}
+          isAvailable={() => true}
+          onSubmit={(submission) => {
+            setSettings((current) => ({
+              ...current,
+              latencyOverrideEnabled: submission.latencyOverrideEnabled,
+              latencyOverrideDelay: submission.latencyOverrideDelay,
+              latencyOverrideRollback: submission.latencyOverrideRollback,
+            }));
+            choose("play");
+          }}
+          onClose={() => choose("play")}
+        />
+      )}
+      {scenario === "password-lobby" && (
+        <PasswordLobbyDialog
+          lobby={lobbies[1]}
+          onJoin={() => choose("play")}
+          onClose={() => choose("play")}
+        />
+      )}
+      {scenario === "update" && (
+        <UpdateDialog
+          update={{
+            version: "0.2.0",
+            downloadUrl: "https://example.invalid/client.zip",
+            sha256: "preview",
+            size: 1,
+            publishedAt: new Date().toISOString(),
+          }}
+          currentVersion="0.1.9"
+          phase="downloading"
+          progress={{ downloaded: 62, total: 100 }}
+          onDownload={() => undefined}
+        />
+      )}
+    </>
+  );
 
   const picker =
     <label className="design-gallery-picker">

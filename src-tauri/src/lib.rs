@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc, Mutex, OnceLock,
     },
     thread,
@@ -17,9 +17,14 @@ use std::{
 };
 use tauri::{Emitter, Manager, State};
 
+mod dolphin_settings;
 mod game_config;
 mod game_titles;
 
+use dolphin_settings::{
+    configure::ensure_dolphin_configure_closed, create_dolphin_control, forward_dolphin_settings,
+    DolphinGraphicsSettings,
+};
 use game_config::{
     validate_game_config_identity, GameConfigCatalog, GameConfigCatalogView, GameConfigDocument,
     GameConfigRoots, GameConfigSource, GameConfigUserFile, ResolvedGameConfig, ResolvedSdCard,
@@ -464,10 +469,22 @@ struct ActiveDolphinProcess {
     id: String,
     stop_request: Arc<AtomicU8>,
     lifecycle_log_path: PathBuf,
+    control: Arc<DolphinControl>,
+}
+
+/// The file a running managed Dolphin polls for settings the client changes.
+struct DolphinControl {
+    path: PathBuf,
+    match_id: String,
+    sequence: AtomicU64,
 }
 
 #[derive(Default)]
 struct DolphinProcessState(Mutex<Option<ActiveDolphinProcess>>);
+
+/// Whether the player has Dolphin open through Configure Dolphin.
+#[derive(Default)]
+struct DolphinConfigureState(AtomicBool);
 
 #[derive(Clone)]
 struct PreparedClientUpdate {
@@ -1201,6 +1218,10 @@ struct DolphinStatus {
     error_code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     process_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settings: Option<DolphinGraphicsSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied_control_sequence: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1248,6 +1269,30 @@ struct ClientSettings {
     video_backend: String,
     #[serde(default = "default_internal_resolution")]
     internal_resolution: u8,
+    #[serde(default = "dolphin_settings::default_shader_compilation_mode")]
+    shader_compilation_mode: u8,
+    #[serde(default)]
+    wait_for_shaders_before_starting: bool,
+    #[serde(default)]
+    load_custom_textures: bool,
+    #[serde(default)]
+    anti_aliasing: dolphin_settings::AntiAliasing,
+    #[serde(default)]
+    texture_filtering: dolphin_settings::TextureFiltering,
+    #[serde(default)]
+    post_processing_shader: String,
+    #[serde(default = "dolphin_settings::default_shown")]
+    show_fps: bool,
+    #[serde(default)]
+    show_frame_times: bool,
+    #[serde(default = "dolphin_settings::default_shown")]
+    show_netplay_ping: bool,
+    #[serde(default = "dolphin_settings::default_shown")]
+    show_netplay_chat: bool,
+    #[serde(default = "dolphin_settings::default_audio_backend")]
+    audio_backend: String,
+    #[serde(default = "dolphin_settings::default_volume")]
+    volume: u8,
     #[serde(default)]
     controller_type: ControllerType,
     #[serde(default)]
@@ -1273,6 +1318,10 @@ struct ClientSettings {
     extra_game_files: Vec<String>,
     #[serde(default)]
     setup_complete: bool,
+    /// Whether this client's resolution has been written to Dolphin's GFX.ini once. GFX.ini wins
+    /// from then on.
+    #[serde(default)]
+    dolphin_graphics_synced: bool,
 }
 
 fn default_save_replays() -> bool {
@@ -1310,6 +1359,9 @@ fn default_video_backend() -> String {
 fn default_internal_resolution() -> u8 {
     1
 }
+
+/// Dolphin's scale: 0 is Auto, 1 is native, and 12 is the highest its Graphics window offers.
+const MAX_INTERNAL_RESOLUTION: u8 = 12;
 
 fn default_rumble() -> bool {
     true
@@ -1394,6 +1446,18 @@ impl Default for ClientSettings {
             aspect_ratio: default_aspect_ratio(),
             video_backend: default_video_backend(),
             internal_resolution: default_internal_resolution(),
+            shader_compilation_mode: dolphin_settings::default_shader_compilation_mode(),
+            wait_for_shaders_before_starting: false,
+            load_custom_textures: false,
+            anti_aliasing: dolphin_settings::AntiAliasing::default(),
+            texture_filtering: dolphin_settings::TextureFiltering::default(),
+            post_processing_shader: String::new(),
+            show_fps: true,
+            show_frame_times: false,
+            show_netplay_ping: true,
+            show_netplay_chat: true,
+            audio_backend: dolphin_settings::default_audio_backend(),
+            volume: dolphin_settings::default_volume(),
             controller_type: ControllerType::Gamecube,
             controller_tag_profile: ControllerTagProfile::default(),
             latency_mode: LatencyMode::Safe,
@@ -1406,6 +1470,7 @@ impl Default for ClientSettings {
             other_games_path: String::new(),
             extra_game_files: Vec::new(),
             setup_complete: false,
+            dolphin_graphics_synced: false,
         }
     }
 }
@@ -1498,6 +1563,8 @@ struct ManagedLaunchTicketV1 {
     game_revision: u16,
     game_platform: u8,
     status_path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    control_path: String,
     replay_output_path: String,
     save_replays: bool,
     start_fullscreen: bool,
@@ -1579,6 +1646,7 @@ impl From<MatchAssignmentV1> for ManagedLaunchTicketV1 {
             game_revision: 0,
             game_platform: default_wii_platform(),
             status_path: String::new(),
+            control_path: String::new(),
             replay_output_path: String::new(),
             save_replays: true,
             start_fullscreen: false,
@@ -1788,7 +1856,7 @@ fn finalize_managed_launch_ticket(ticket: &mut ManagedLaunchTicketV1) -> Result<
         return Err("The managed launch roster is not contiguous".into());
     }
     if ticket.aspect_ratio > 5
-        || !(1..=12).contains(&ticket.internal_resolution)
+        || ticket.internal_resolution > MAX_INTERNAL_RESOLUTION
         || ticket.frame_boundary > 5
         || !matches!(
             ticket.video_backend.as_str(),
@@ -2527,6 +2595,8 @@ struct ManagedReplayLaunchTicketV1 {
     controller_profile: String,
     replay_path: String,
     status_path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    control_path: String,
     aspect_ratio: u8,
     video_backend: String,
     internal_resolution: u8,
@@ -2605,6 +2675,7 @@ fn prepare_replay_launch_ticket(
         },
         replay_path: request.replay_path,
         status_path: request.status_path,
+        control_path: String::new(),
         aspect_ratio: request.aspect_ratio,
         video_backend: request.video_backend,
         internal_resolution: request.internal_resolution,
@@ -2630,7 +2701,7 @@ fn validate_replay_launch_ticket(ticket: &ManagedReplayLaunchTicketV1) -> Result
         return Err("The managed replay launch identity is incomplete".into());
     }
     if ticket.aspect_ratio > 5
-        || !(1..=12).contains(&ticket.internal_resolution)
+        || ticket.internal_resolution > MAX_INTERNAL_RESOLUTION
         || !matches!(
             ticket.video_backend.as_str(),
             "D3D" | "D3D12" | "Vulkan" | "OGL"
@@ -2696,6 +2767,7 @@ struct ManagedOfflineLaunchTicketV1 {
     controller_tag: String,
     controller_profile: String,
     status_path: String,
+    control_path: String,
     aspect_ratio: u8,
     video_backend: String,
     internal_resolution: u8,
@@ -2766,6 +2838,8 @@ fn prepare_offline_launch_ticket(
         controller_tag: request.controller_tag,
         controller_profile: request.controller_profile,
         status_path,
+        // Filled in by the caller, which owns the control file.
+        control_path: String::new(),
         aspect_ratio: request.aspect_ratio,
         video_backend: request.video_backend,
         internal_resolution: request.internal_resolution,
@@ -3870,6 +3944,7 @@ mod game_launch_tests {
             controller_tag: "P1".into(),
             controller_profile: "001122".into(),
             status_path: "offline.status.json".into(),
+            control_path: "offline.control.json".into(),
             aspect_ratio: 5,
             video_backend: "Vulkan".into(),
             internal_resolution: 1,
@@ -4670,15 +4745,6 @@ fn save_client_state(mut state: ClientState) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn configure_dolphin() -> Result<(), String> {
-    let executable = bundled_dolphin_path()?;
-    Command::new(executable)
-        .spawn()
-        .map_err(|error| format!("Could not open Dolphin: {error}"))?;
-    Ok(())
-}
-
-#[tauri::command]
 async fn refresh_dolphin_game_list(
     app: tauri::AppHandle,
     other_games_path: String,
@@ -4844,7 +4910,7 @@ fn prepare_managed_launch_ticket(
     if !matches!(video_backend.as_str(), "D3D" | "D3D12" | "Vulkan" | "OGL") {
         return Err("The selected video backend is invalid".into());
     }
-    if !(1..=12).contains(&internal_resolution) {
+    if internal_resolution > MAX_INTERNAL_RESOLUTION {
         return Err("The selected internal resolution is invalid".into());
     }
     if latency_override_enabled && latency_override_delay > 60 {
@@ -4942,6 +5008,7 @@ pub fn build_managed_ticket_from_launch_request_file(
 fn launch_dolphin(
     app: tauri::AppHandle,
     process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
     request: ManagedLaunchRequest,
 ) -> Result<(), String> {
     // Serialize the complete prepare/write/spawn transition. A second request must not publish an
@@ -4956,6 +5023,7 @@ fn launch_dolphin(
             active.id
         ));
     }
+    ensure_dolphin_configure_closed(&configure_state)?;
     let match_id = request.assignment.match_id.clone();
     let player_id = request.assignment.player_id.clone();
     let ticket_dir = app
@@ -4974,7 +5042,13 @@ fn launch_dolphin(
         match_id, player_id
     ));
     let replay_output_path = replay_root()?;
-    let ticket = prepare_managed_launch_ticket(request, &status_path, &replay_output_path)?;
+    let mut ticket = prepare_managed_launch_ticket(request, &status_path, &replay_output_path)?;
+    let control = create_dolphin_control(
+        &ticket_dir,
+        &format!("{}-{}-{launch_suffix}", match_id, player_id),
+        &match_id,
+    );
+    ticket.control_path = control.path.to_string_lossy().into_owned();
     let _ = fs::remove_file(&status_path);
     publish_launch_ticket(&ticket_path, &ticket)?;
     let executable = bundled_dolphin_path()?;
@@ -5026,13 +5100,16 @@ fn launch_dolphin(
         id: match_id.clone(),
         stop_request: Arc::clone(&stop_request),
         lifecycle_log_path: lifecycle_log.clone(),
+        control: Arc::clone(&control),
     });
     drop(active_match);
+    let _ = app.emit("dolphin-game-running", true);
 
     thread::spawn(move || {
         append_dolphin_lifecycle_log(&lifecycle_log, "process supervisor started");
         let mut last_status = String::new();
         let mut last_status_sequence = 0;
+        let mut last_settings = None;
         let (mut result, exit_code) = loop {
             let requested_stop = stop_request.load(Ordering::Acquire);
             if requested_stop != STOP_NONE {
@@ -5068,12 +5145,16 @@ fn launch_dolphin(
                         && status.sequence > last_status_sequence
                     {
                         last_status_sequence = status.sequence;
-                        last_status = status.state.clone();
-                        append_dolphin_lifecycle_log(
-                            &lifecycle_log,
-                            &format!("managed Dolphin status changed state={}", status.state),
-                        );
-                        let _ = app.emit("dolphin-status", status);
+                        forward_dolphin_settings(&app, &status, &control, &mut last_settings);
+                        // Dolphin also republishes its state to report a settings change.
+                        if status.state != last_status {
+                            last_status = status.state.clone();
+                            append_dolphin_lifecycle_log(
+                                &lifecycle_log,
+                                &format!("managed Dolphin status changed state={}", status.state),
+                            );
+                            let _ = app.emit("dolphin-status", status);
+                        }
                     }
                 }
             }
@@ -5113,12 +5194,15 @@ fn launch_dolphin(
                     && status.sequence > last_status_sequence
                 {
                     last_status_sequence = status.sequence;
-                    last_status = status.state.clone();
-                    append_dolphin_lifecycle_log(
-                        &lifecycle_log,
-                        &format!("final managed Dolphin status state={}", status.state),
-                    );
-                    let _ = app.emit("dolphin-status", status);
+                    forward_dolphin_settings(&app, &status, &control, &mut last_settings);
+                    if status.state != last_status {
+                        last_status = status.state.clone();
+                        append_dolphin_lifecycle_log(
+                            &lifecycle_log,
+                            &format!("final managed Dolphin status state={}", status.state),
+                        );
+                        let _ = app.emit("dolphin-status", status);
+                    }
                 }
             }
         }
@@ -5138,10 +5222,13 @@ fn launch_dolphin(
                     reason: "Dolphin closed before the game started".into(),
                     error_code: Some("process_exited_before_start".into()),
                     process_id: None,
+                    settings: None,
+                    applied_control_sequence: None,
                 },
             );
         }
         let _ = fs::remove_file(status_path);
+        let _ = fs::remove_file(&control.path);
 
         if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
             if active
@@ -5150,6 +5237,7 @@ fn launch_dolphin(
             {
                 active.take();
                 append_dolphin_lifecycle_log(&lifecycle_log, "active process state cleared");
+                let _ = app.emit("dolphin-game-running", false);
             }
         }
         append_dolphin_lifecycle_log(
@@ -5259,6 +5347,7 @@ fn stop_active_dolphin_for_client_exit(app: &tauri::AppHandle) {
 fn launch_offline_game(
     app: tauri::AppHandle,
     process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
     request: OfflineLaunchRequest,
 ) -> Result<String, String> {
     // Keep ticket publication and process creation in one serialized lifecycle transition.
@@ -5269,6 +5358,7 @@ fn launch_offline_game(
     if active.is_some() {
         return Err("Dolphin is already running".into());
     }
+    ensure_dolphin_configure_closed(&configure_state)?;
     let executable = bundled_dolphin_path()?;
     let launch = resolve_launch_game(
         &load_game_configs()?,
@@ -5301,13 +5391,15 @@ fn launch_offline_game(
     let ticket_path = ticket_dir.join(format!("{launch_id}.json"));
     let status_path = ticket_dir.join(format!("{launch_id}.status.json"));
     let _ = fs::remove_file(&status_path);
-    let ticket = prepare_offline_launch_ticket(
+    let control = create_dolphin_control(&ticket_dir, &launch_id, &launch_id);
+    let mut ticket = prepare_offline_launch_ticket(
         request,
         launch_id.clone(),
         status_path.to_string_lossy().into_owned(),
         &launch,
         paths,
     )?;
+    ticket.control_path = control.path.to_string_lossy().into_owned();
     publish_launch_ticket(&ticket_path, &ticket)?;
 
     spawn_ticketed_dolphin(
@@ -5318,6 +5410,7 @@ fn launch_offline_game(
         launch_id.clone(),
         ticket_path,
         status_path,
+        control,
     )?;
     Ok(launch_id)
 }
@@ -5326,6 +5419,7 @@ fn launch_offline_game(
 fn launch_replay(
     app: tauri::AppHandle,
     process_state: State<'_, DolphinProcessState>,
+    configure_state: State<'_, DolphinConfigureState>,
     replay_path: String,
     game: String,
     start_fullscreen: bool,
@@ -5349,6 +5443,7 @@ fn launch_replay(
     if active.is_some() {
         return Err("Dolphin is already running".into());
     }
+    ensure_dolphin_configure_closed(&configure_state)?;
     let executable = bundled_dolphin_path()?;
     if aspect_ratio > 5 {
         return Err("The selected aspect ratio is invalid".into());
@@ -5356,7 +5451,7 @@ fn launch_replay(
     if !matches!(video_backend.as_str(), "D3D" | "D3D12" | "Vulkan" | "OGL") {
         return Err("The selected video backend is invalid".into());
     }
-    if !(1..=12).contains(&internal_resolution) {
+    if internal_resolution > MAX_INTERNAL_RESOLUTION {
         return Err("The selected internal resolution is invalid".into());
     }
     let launch = resolve_launch_game(
@@ -5405,7 +5500,8 @@ fn launch_replay(
     let _ = fs::remove_file(&status_path);
     let replay_path = replay.to_string_lossy().into_owned();
     let status_path_text = status_path.to_string_lossy().into_owned();
-    let ticket = prepare_replay_launch_ticket(
+    let control = create_dolphin_control(&ticket_dir, &launch_id, &launch_id);
+    let mut ticket = prepare_replay_launch_ticket(
         ReplayTicketRequest {
             native_replay: is_bin,
             launch_id: launch_id.clone(),
@@ -5425,6 +5521,7 @@ fn launch_replay(
         gamecube_memory_card_path,
         wii_nand_path,
     )?;
+    ticket.control_path = control.path.to_string_lossy().into_owned();
     publish_launch_ticket(&ticket_path, &ticket)?;
 
     spawn_ticketed_dolphin(
@@ -5435,6 +5532,7 @@ fn launch_replay(
         launch_id,
         ticket_path,
         status_path,
+        control,
     )
 }
 
@@ -5448,6 +5546,7 @@ fn spawn_ticketed_dolphin(
     launch_id: String,
     ticket_path: PathBuf,
     status_path: PathBuf,
+    control: Arc<DolphinControl>,
 ) -> Result<(), String> {
     let lifecycle_log = executable
         .parent()
@@ -5478,12 +5577,26 @@ fn spawn_ticketed_dolphin(
         id: launch_id.clone(),
         stop_request: Arc::clone(&stop_request),
         lifecycle_log_path: lifecycle_log.clone(),
+        control: Arc::clone(&control),
     });
     drop(active);
+    let _ = app.emit("dolphin-game-running", true);
 
     let kind = kind.to_string();
     thread::spawn(move || {
+        let mut last_status_sequence = 0;
+        let mut last_settings = None;
         let exit = loop {
+            if let Some(status) = fs::read(&status_path)
+                .ok()
+                .and_then(|encoded| serde_json::from_slice::<DolphinStatus>(&encoded).ok())
+                .filter(|status| {
+                    status.match_id == launch_id && status.sequence > last_status_sequence
+                })
+            {
+                last_status_sequence = status.sequence;
+                forward_dolphin_settings(&app, &status, &control, &mut last_settings);
+            }
             if stop_request.load(Ordering::Acquire) != STOP_NONE {
                 append_dolphin_lifecycle_log(
                     &lifecycle_log,
@@ -5510,12 +5623,14 @@ fn spawn_ticketed_dolphin(
         );
         let _ = fs::remove_file(ticket_path);
         let _ = fs::remove_file(status_path);
+        let _ = fs::remove_file(&control.path);
         if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
             if active
                 .as_ref()
                 .is_some_and(|process| process.id == launch_id)
             {
                 active.take();
+                let _ = app.emit("dolphin-game-running", false);
             }
         }
         let _ = app.emit(
@@ -5540,7 +5655,13 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(DolphinProcessState::default())
+        .manage(DolphinConfigureState::default())
+        .manage(dolphin_settings::configure::DolphinConfigureControl::default())
         .manage(ClientUpdateState::default())
+        .setup(|app| {
+            dolphin_settings::commands::watch_dolphin_settings(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             load_client_state,
             test_server_override,
@@ -5548,7 +5669,23 @@ pub fn run() {
             save_client_state,
             validate_setup_file,
             validate_save_path,
-            configure_dolphin,
+            dolphin_settings::configure::configure_dolphin,
+            dolphin_settings::commands::read_dolphin_graphics_settings,
+            dolphin_settings::commands::set_dolphin_internal_resolution,
+            dolphin_settings::commands::set_dolphin_aspect_ratio,
+            dolphin_settings::commands::set_dolphin_shader_compilation_mode,
+            dolphin_settings::commands::set_dolphin_anti_aliasing,
+            dolphin_settings::commands::set_dolphin_texture_filtering,
+            dolphin_settings::commands::set_dolphin_post_processing_shader,
+            dolphin_settings::commands::list_dolphin_post_processing_shaders,
+            dolphin_settings::commands::set_dolphin_on_screen_display,
+            dolphin_settings::commands::set_dolphin_volume,
+            dolphin_settings::commands::set_dolphin_audio_backend,
+            dolphin_settings::commands::read_dolphin_startup_settings,
+            dolphin_settings::commands::set_dolphin_start_fullscreen,
+            dolphin_settings::commands::set_dolphin_video_backend,
+            dolphin_settings::commands::set_dolphin_wait_for_shaders,
+            dolphin_settings::commands::set_dolphin_load_custom_textures,
             refresh_dolphin_game_list,
             resolve_match_session_config,
             resolve_game_hash,

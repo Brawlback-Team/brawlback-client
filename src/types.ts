@@ -25,6 +25,21 @@ export type LatencyMode = "safe" | "normal" | "aggressive";
 export type FrameBoundary = 0 | 1 | 2 | 3 | 4 | 5;
 export type AspectRatio = 0 | 1 | 2 | 3 | 4 | 5;
 export type VideoBackend = "D3D" | "D3D12" | "Vulkan" | "OGL";
+/** The audio backends a Windows build of Dolphin offers. */
+export type AudioBackend = "Cubeb" | "WASAPI (Exclusive Mode)" | "No Audio Output";
+export type ShaderCompilationMode = 0 | 1 | 2 | 3;
+
+/** Dolphin's MSAA and SSAA settings. One sample is no anti-aliasing. */
+export interface AntiAliasing {
+  samples: number;
+  supersampling: boolean;
+}
+
+/** Dolphin's ForceTextureFiltering (default, nearest, linear) and MaxAnisotropy (-1 default, 0-4 for 1x-16x). */
+export interface TextureFiltering {
+  mode: number;
+  anisotropy: number;
+}
 export type ControllerType = "gamecube" | "wiimote";
 export type BrawlControllerAction = 0 | 1 | 2 | 3 | 4 | 5 | 10 | 11 | 12 | 14;
 
@@ -205,6 +220,20 @@ export interface ClientSettings {
   aspectRatio: AspectRatio;
   videoBackend: VideoBackend;
   internalResolution: number;
+  shaderCompilationMode: ShaderCompilationMode;
+  waitForShadersBeforeStarting: boolean;
+  loadCustomTextures: boolean;
+  antiAliasing: AntiAliasing;
+  textureFiltering: TextureFiltering;
+  /** A shader's file name without .glsl, or empty for none. */
+  postProcessingShader: string;
+  showFps: boolean;
+  showFrameTimes: boolean;
+  showNetplayPing: boolean;
+  showNetplayChat: boolean;
+  audioBackend: AudioBackend;
+  /** Dolphin's volume, 0 to 100 percent. */
+  volume: number;
   controllerType: ControllerType;
   controllerTagProfile: BrawlControllerTagProfile;
   latencyMode: LatencyMode;
@@ -217,4 +246,8 @@ export interface ClientSettings {
   otherGamesPath: string;
   extraGameFiles: string[];
   setupComplete: boolean;
+  dolphinGraphicsSynced: boolean;
 }
+
+/** Dolphin's on-screen display toggles that the client offers, named as in ClientSettings. */
+export type OnScreenDisplayToggle = "showFps" | "showFrameTimes" | "showNetplayPing" | "showNetplayChat";
