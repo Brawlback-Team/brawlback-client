@@ -35,7 +35,7 @@ export interface SettingsDialogProps {
   gameConfigs: GameConfigSettingsProps;
 }
 
-type ToggleSetting = "saveReplays" | "disableProjectPlusMusic" | "enableDeepLogging" | "startFullscreen" | "enableNetplayReplays" | "enableRandomInputs" | "remoteRamMatch";
+type ToggleSetting = "saveReplays" | "enableInGameChat" | "disableProjectPlusMusic" | "enableDeepLogging" | "startFullscreen" | "enableNetplayReplays" | "enableRandomInputs" | "remoteRamMatch";
 
 const settingsMenu: ReadonlyArray<readonly [SettingsSection, string, IconName]> = [
   ["netplay", "Netplay", "gamepad"],
@@ -166,6 +166,7 @@ export function SettingsDialog({
                 <Icon name="chevron-right" className="settings-action-arrow" />
               </button>
               {toggle("Save replays", "saveReplays")}
+              {toggle("Enable in-game chat", "enableInGameChat")}
               {toggle("Disable Music (Brawl/P+)", "disableProjectPlusMusic")}
               {toggle("Enable Deep Logging", "enableDeepLogging")}
             </>

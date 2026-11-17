@@ -48,7 +48,7 @@ await writeFile(testProjectPlusSd, Buffer.alloc(32));
 
 const settings = {
   serverUrl: serverUrl.toString().replace(/\/$/, ""), settingsDefaultsVersion: 3,
-  saveReplays: true, disableProjectPlusMusic: false, enableDeepLogging: false,
+  saveReplays: true, enableInGameChat: true, disableProjectPlusMusic: false, enableDeepLogging: false,
   enableNetplayReplays: true, enableRandomInputs: false, remoteRamMatch: false,
   startFullscreen: false, aspectRatio: 5, videoBackend: "D3D", internalResolution: 1,
   controllerType: "gamecube", controllerTagProfile: {}, latencyMode: "safe",

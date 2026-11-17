@@ -101,6 +101,7 @@ assert.deepEqual(matchmaking.buildQueueJoinRequest("project-plus", { gameHash: "
 
 const settings = {
   saveReplays: true,
+  enableInGameChat: true,
   disableProjectPlusMusic: false,
   enableDeepLogging: false,
   enableNetplayReplays: true,

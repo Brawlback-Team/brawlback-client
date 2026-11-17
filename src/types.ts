@@ -196,6 +196,7 @@ export interface ClientSettings {
   serverUrl: string;
   settingsDefaultsVersion: number;
   saveReplays: boolean;
+  enableInGameChat: boolean;
   disableProjectPlusMusic: boolean;
   enableDeepLogging: boolean;
   enableNetplayReplays: boolean;

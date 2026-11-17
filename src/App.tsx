@@ -323,6 +323,7 @@ function App() {
             : state.settings.serverUrl.trim()),
           settingsDefaultsVersion: state.settings?.settingsDefaultsVersion ?? defaultSettings.settingsDefaultsVersion,
           saveReplays: state.settings?.saveReplays ?? defaultSettings.saveReplays,
+          enableInGameChat: state.settings?.enableInGameChat ?? defaultSettings.enableInGameChat,
           disableProjectPlusMusic: state.settings?.disableProjectPlusMusic ?? defaultSettings.disableProjectPlusMusic,
           enableDeepLogging: state.settings?.enableDeepLogging ?? defaultSettings.enableDeepLogging,
           enableNetplayReplays: state.settings?.enableNetplayReplays ?? defaultSettings.enableNetplayReplays,

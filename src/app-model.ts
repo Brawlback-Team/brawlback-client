@@ -242,6 +242,7 @@ export const defaultSettings: ClientSettings = {
   serverUrl: import.meta.env?.VITE_BRAWLBACK_SERVER_URL?.trim() || "wss://15.204.91.26",
   settingsDefaultsVersion: 3,
   saveReplays: true,
+  enableInGameChat: true,
   disableProjectPlusMusic: false,
   enableDeepLogging: false,
   enableNetplayReplays: true,

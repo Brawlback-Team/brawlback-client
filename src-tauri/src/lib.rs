@@ -1230,6 +1230,8 @@ struct ClientSettings {
     settings_defaults_version: u8,
     #[serde(default = "default_save_replays")]
     save_replays: bool,
+    #[serde(default = "default_enable_in_game_chat")]
+    enable_in_game_chat: bool,
     #[serde(default)]
     disable_project_plus_music: bool,
     #[serde(default = "default_enable_deep_logging")]
@@ -1276,6 +1278,10 @@ struct ClientSettings {
 }
 
 fn default_save_replays() -> bool {
+    true
+}
+
+fn default_enable_in_game_chat() -> bool {
     true
 }
 
@@ -1385,6 +1391,7 @@ impl Default for ClientSettings {
             server_url: String::new(),
             settings_defaults_version: CLIENT_SETTINGS_DEFAULTS_VERSION,
             save_replays: default_save_replays(),
+            enable_in_game_chat: default_enable_in_game_chat(),
             disable_project_plus_music: false,
             enable_deep_logging: default_enable_deep_logging(),
             enable_netplay_replays: default_enable_netplay_replays(),
@@ -1956,6 +1963,27 @@ mod managed_contract_tests {
     fn native_settings_do_not_embed_a_server_endpoint() {
         assert!(ClientSettings::default().server_url.is_empty());
         assert_eq!(ClientSettings::default().video_backend, "Vulkan");
+        assert!(ClientSettings::default().enable_in_game_chat);
+    }
+
+    #[test]
+    fn older_settings_default_to_ingame_chat_enabled() {
+        let settings: ClientSettings =
+            serde_json::from_value(serde_json::json!({ "serverUrl": "" }))
+                .expect("deserialize older client settings");
+        assert!(settings.enable_in_game_chat);
+    }
+
+    #[test]
+    fn dolphin_chat_preference_updates_only_its_ini_key() {
+        let original = "[Core]\r\nCPUThread = True\r\n\r\n[NetPlay]\r\nNickname = Nyx\r\n";
+        let disabled = set_ini_value(original, "NetPlay", "EnableInGameChat", "False");
+        assert!(disabled.contains("Nickname = Nyx\r\nEnableInGameChat = False\r\n"));
+        assert!(disabled.contains("[Core]\r\nCPUThread = True"));
+
+        let enabled = set_ini_value(&disabled, "NetPlay", "EnableInGameChat", "True");
+        assert!(enabled.contains("EnableInGameChat = True"));
+        assert_eq!(enabled.matches("EnableInGameChat").count(), 1);
     }
 
     #[test]
@@ -4480,6 +4508,75 @@ fn client_directory() -> Result<PathBuf, String> {
         .ok_or_else(|| "Could not determine the client executable directory".to_string())
 }
 
+fn set_ini_value(contents: &str, section: &str, key: &str, value: &str) -> String {
+    let newline = if contents.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut lines: Vec<String> = contents.lines().map(str::to_owned).collect();
+    let section_header = format!("[{section}]");
+    let section_index = lines
+        .iter()
+        .position(|line| line.trim().eq_ignore_ascii_case(&section_header));
+
+    if let Some(section_index) = section_index {
+        let section_end = lines[section_index + 1..]
+            .iter()
+            .position(|line| {
+                let line = line.trim();
+                line.starts_with('[') && line.ends_with(']')
+            })
+            .map_or(lines.len(), |offset| section_index + 1 + offset);
+        if let Some(key_index) = (section_index + 1..section_end).find(|index| {
+            lines[*index]
+                .split_once('=')
+                .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+        }) {
+            lines[key_index] = format!("{key} = {value}");
+        } else {
+            lines.insert(section_end, format!("{key} = {value}"));
+        }
+    } else {
+        if lines.last().is_some_and(|line| !line.trim().is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push(section_header);
+        lines.push(format!("{key} = {value}"));
+    }
+
+    format!("{}{newline}", lines.join(newline))
+}
+
+fn persist_dolphin_settings(settings: &ClientSettings) -> Result<(), String> {
+    let dolphin = bundled_dolphin_path()?;
+    let config_directory = dolphin
+        .parent()
+        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
+        .join("User")
+        .join("Config");
+    fs::create_dir_all(&config_directory)
+        .map_err(|error| format!("Could not create Dolphin's settings folder: {error}"))?;
+    let path = config_directory.join("Dolphin.ini");
+    let contents = if path.exists() {
+        fs::read_to_string(&path)
+            .map_err(|error| format!("Could not read Dolphin's settings: {error}"))?
+    } else {
+        String::new()
+    };
+    let updated = set_ini_value(
+        &contents,
+        "NetPlay",
+        "EnableInGameChat",
+        if settings.enable_in_game_chat {
+            "True"
+        } else {
+            "False"
+        },
+    );
+    fs::write(&path, updated).map_err(|error| format!("Could not save Dolphin's settings: {error}"))
+}
+
 fn replay_root() -> Result<PathBuf, String> {
     Ok(client_directory()?.join("Replays"))
 }
@@ -4666,7 +4763,8 @@ fn save_client_state(mut state: ClientState) -> Result<(), String> {
             .map_err(|error| format!("Could not replace client settings: {error}"))?;
     }
     fs::rename(&temporary_path, &path)
-        .map_err(|error| format!("Could not save client settings: {error}"))
+        .map_err(|error| format!("Could not save client settings: {error}"))?;
+    persist_dolphin_settings(&state.settings)
 }
 
 #[tauri::command]
