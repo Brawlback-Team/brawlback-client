@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import BrawlbackFullLogo from "../assets/brawlback-full-logo.svg?react";
 import {
   gameName,
@@ -20,6 +20,8 @@ import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverr
 const clientVersion = __APP_VERSION__;
 
 export interface MainViewProps {
+  dolphinVersion?: string | null;
+  updatesButton?: ReactNode;
   user: User;
   connected: boolean;
   activeView: ActiveView;
@@ -231,17 +233,23 @@ function Sidebar(props: MainViewProps) {
           <strong><CountryFlag code={props.user.country_code} />{props.user.display_name}</strong>
           <small>You</small>
         </div>
-        <button className="profile-settings" onClick={props.onOpenSettings} aria-label="Settings" title="Settings">
-          <Icon name="settings" />
-        </button>
+        <div className="profile-tools">
+          {props.updatesButton}
+          <button className="profile-settings" onClick={props.onOpenSettings} aria-label="Settings" title="Settings">
+            <Icon name="settings" />
+          </button>
+        </div>
       </div>
       <div className="profile-undercontainer">
         <div className="profile-actions">
           <button className="profile-exit" onClick={props.onSignOut}>Sign out</button>
         </div>
-        <div className="client-version">
-          <small>v{clientVersion}</small>
-        </div>
+        <dl className="profile-versions" aria-label="Installed versions">
+          <dt>Client version</dt>
+          <dd title={clientVersion}>v{clientVersion}</dd>
+          <dt>Dolphin Version</dt>
+          <dd className={props.dolphinVersion ? undefined : "version-unknown"} title={props.dolphinVersion || "Dolphin’s version couldn’t be detected. See Launcher settings for details."}>{props.dolphinVersion || "Unknown"}</dd>
+        </dl>
       </div>
     </div>
   </aside>;

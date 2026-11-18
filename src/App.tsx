@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AuthenticationRequiredError, checkForClientUpdate, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
+import { AuthenticationRequiredError, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
 import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, MatchProbe, ModerationCapabilities, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, ServerEvent, User } from "./types";
 import {
   buildGameDefinitions,
@@ -22,9 +22,7 @@ import {
   type AuthMode,
   type ChatLine,
   type ClientState,
-  type ClientUpdate,
-  type ClientUpdatePhase,
-  type ClientUpdateProgress,
+  type LauncherUpdateStatus,
   type GameConfigExportProgress,
   type CreateLobbySubmission,
   type DolphinGame,
@@ -42,7 +40,6 @@ import {
   authenticateWithWorkOS,
   type ConnectionType,
   configureDolphin,
-  clientRuntimeInfo,
   detectConnectionType,
   deleteGameConfig,
   cancelGameConfigExport,
@@ -51,7 +48,9 @@ import {
   preventWindowClose,
   subscribeGameConfigExportProgress,
   importGameConfig,
-  downloadClientUpdate,
+  checkClientUpdate,
+  updatePolicy,
+  previousUpdateResult,
   installClientUpdate,
   launchDolphinMatch,
   launchOfflineGame,
@@ -60,6 +59,7 @@ import {
   listReplays,
   loadClientState,
   openExternalUrl,
+  openDolphinUserFolder,
   readGameConfig,
   refreshDolphinGameList,
   requestChallengeAttention,
@@ -76,7 +76,7 @@ import {
   startPeerPing,
   stopDolphinMatch,
   subscribeDolphinExit,
-  subscribeClientUpdateProgress,
+  subscribeLauncherUpdate,
   subscribePeerPingResult,
   subscribeDolphinStatus,
   subscribeFileDragDrop,
@@ -88,9 +88,13 @@ import {
 } from "./services/native";
 import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
+import { UpdatesButton, UpdatesPanel } from "./ui/UpdatesPanel";
+import { DolphinCard } from "./ui/DolphinCard";
+import { DolphinSetup } from "./ui/DolphinSetup";
+import { useDolphinSetup } from "./use-dolphin-setup";
 import { MainView, challengeBlockReason } from "./ui/MainView";
 import { CreateLobbyDialog, PasswordLobbyDialog } from "./ui/dialogs/LobbyDialogs";
-import { ExportLock, UpdateDialog } from "./ui/dialogs/Overlays";
+import { ExportLock } from "./ui/dialogs/Overlays";
 import { SettingsDialog, type SettingsSection } from "./ui/dialogs/SettingsDialog";
 import { GameSetup, type SetupCallbacks } from "./ui/dialogs/SetupWizard";
 import type { GameConfigCallbacks } from "./ui/GameConfigSettings";
@@ -109,6 +113,7 @@ function formatErrorMessage(message: string): string {
 
 
 function App() {
+  const dolphinSetup = useDolphinSetup();
   const testServerOverrideRef = useRef<string | null>(null);
   const [settings, setSettings] = useState(defaultSettings);
   const [dolphinGames, setDolphinGames] = useState<DolphinGame[]>([]);
@@ -123,6 +128,7 @@ function App() {
     .join("\n");
   const [stateLoaded, setStateLoaded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showUpdates, setShowUpdates] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("netplay");
   const [showSetup, setShowSetup] = useState(false);
   const [exporting, setExporting] = useState<{ name: string; withFiles: boolean; progress?: GameConfigExportProgress; cancelling?: boolean } | null>(null);
@@ -164,11 +170,8 @@ function App() {
   const [replayFolder, setReplayFolder] = useState("");
   const [replayFilter, setReplayFilter] = useState("");
   const [replayLoading, setReplayLoading] = useState(false);
-  const [availableUpdate, setAvailableUpdate] = useState<ClientUpdate | null>(null);
-  const [runningClientVersion, setRunningClientVersion] = useState("");
-  const [updatePhase, setUpdatePhase] = useState<ClientUpdatePhase>("prompt");
-  const [updateProgress, setUpdateProgress] = useState<ClientUpdateProgress>({ downloaded: 0, total: 1 });
-  const [updateError, setUpdateError] = useState("");
+  const [previousClientUpdate, setPreviousClientUpdate] = useState<string | null>(null);
+  const [launcherUpdate, setLauncherUpdate] = useState<LauncherUpdateStatus>({ phase: "idle", version: "", downloaded: 0, total: 0, message: null });
   const socketRef = useRef<WebSocket | null>(null);
   const settingsRef = useRef(settings);
   const playerFilterRef = useRef(playerFilter);
@@ -371,23 +374,7 @@ function App() {
         setToken(loadedToken);
         setUser(loadedUser);
         localStorage.removeItem("brawlback.settings");
-        const updateTimeout = new AbortController();
-        const timeout = window.setTimeout(() => updateTimeout.abort(), 3000);
-        try {
-          const runtime = await clientRuntimeInfo();
-          const update = await checkForClientUpdate(loadedSettings.serverUrl, runtime.version, updateTimeout.signal);
-          if (!disposed) {
-            setRunningClientVersion(runtime.version);
-            setAvailableUpdate(update);
-            if (update && runtime.previousUpdateError) {
-              setUpdateError(`Previous update failed: ${runtime.previousUpdateError}`);
-            }
-          }
-        } catch (reason) {
-          if (!updateTimeout.signal.aborted) console.warn("Could not check for Brawlback updates", reason);
-        } finally {
-          window.clearTimeout(timeout);
-        }
+
       })
       .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
     void Promise.all([stateLoad, minimumBootDisplay]).then(() => {
@@ -397,7 +384,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!stateLoaded || !gameConfigsLoaded) return;
+    if (!stateLoaded || !dolphinSetup.ready || !gameConfigsLoaded) return;
     let disposed = false;
     void refreshDolphinGameList(settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles)
       .then((result) => {
@@ -408,11 +395,11 @@ function App() {
       .catch((reason) => { if (!disposed) setError(`Could not refresh Dolphin game list: ${String(reason)}`); })
       .finally(() => { if (!disposed) setDolphinGamesLoaded(true); });
     return () => { disposed = true; };
-  }, [stateLoaded, gameConfigsLoaded, configLauncherFiles, settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles.join("\n")]);
+  }, [stateLoaded, dolphinSetup.ready, gameConfigsLoaded, configLauncherFiles, settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles.join("\n")]);
 
   useEffect(() => {
-    if (stateLoaded) void reloadGameConfigs();
-  }, [stateLoaded]);
+    if (stateLoaded && dolphinSetup.ready) void reloadGameConfigs();
+  }, [stateLoaded, dolphinSetup.ready]);
 
   useEffect(() => {
     if (!stateLoaded) return;
@@ -426,11 +413,11 @@ function App() {
         .catch((reason) => setError(`Could not save local client settings: ${String(reason)}`));
     }, 100);
     return () => window.clearTimeout(saveTimer);
-  }, [settings, token, user, stateLoaded]);
+  }, [settings, token, user, stateLoaded, dolphinSetup.ready]);
 
   useEffect(() => {
-    if (stateLoaded && user && !settings.setupComplete) setShowSetup(true);
-  }, [stateLoaded, user, settings.setupComplete]);
+    if (stateLoaded && dolphinSetup.ready && user && !settings.setupComplete) setShowSetup(true);
+  }, [stateLoaded, dolphinSetup.ready, user, settings.setupComplete]);
 
   useEffect(() => {
     if (loginTransition === "idle") return;
@@ -444,7 +431,7 @@ function App() {
 
 
   useEffect(() => {
-    if (!stateLoaded || !token) return;
+    if (!stateLoaded || !dolphinSetup.ready || !token) return;
     let disposed = false;
     void getProfile(settings, token)
       .then((profile) => { if (!disposed) setUser(profile); })
@@ -457,10 +444,10 @@ function App() {
         }
       });
     return () => { disposed = true; };
-  }, [token, settings.serverUrl, stateLoaded]);
+  }, [token, settings.serverUrl, stateLoaded, dolphinSetup.ready]);
 
   useEffect(() => {
-    if (!stateLoaded || !token) return;
+    if (!stateLoaded || !dolphinSetup.ready || !token) return;
     let disposed = false;
     let retryTimer: number | undefined;
 
@@ -528,7 +515,7 @@ function App() {
       setConnected(false);
       setModeration(null);
     };
-  }, [token, settings.serverUrl, stateLoaded]);
+  }, [token, settings.serverUrl, stateLoaded, dolphinSetup.ready]);
 
   useEffect(() => {
     if (!connected) return;
@@ -1203,25 +1190,6 @@ function App() {
     }
   }
 
-  async function downloadUpdate() {
-    if (!availableUpdate || updatePhase !== "prompt") return;
-    setUpdateError("");
-    setUpdateProgress({ downloaded: 0, total: availableUpdate.size });
-    setUpdatePhase("downloading");
-    let stopProgress: (() => void) | undefined;
-    try {
-      stopProgress = await subscribeClientUpdateProgress(setUpdateProgress);
-      await downloadClientUpdate(availableUpdate.downloadUrl, availableUpdate.sha256, availableUpdate.size);
-      setUpdatePhase("installing");
-      await installClientUpdate();
-    } catch (reason) {
-      setUpdateError(`Could not install the update: ${String(reason)}`);
-      setUpdatePhase("prompt");
-    } finally {
-      stopProgress?.();
-    }
-  }
-
   useEffect(() => {
     if (activeView === "replays") void refreshReplays();
   }, [activeView]);
@@ -1325,10 +1293,44 @@ function App() {
 
   const displayedError = formatErrorMessage(error);
 
+  const updateBusy = Boolean(!dolphinSetup.ready || dolphinSetup.selecting || exporting || match || gameLobby || offlineLaunchState !== "idle" || queueState !== "idle" || incomingChallenge || outgoingChallenge || incomingLobbyInvite || outgoingLobbyInvite || (launchState !== "idle" && launchState !== "failed"));
+  useEffect(() => {
+    if (stateLoaded) void updatePolicy(updateBusy).catch((reason) => setError(String(reason)));
+  }, [stateLoaded, updateBusy]);
+  useEffect(() => {
+    if (!stateLoaded) return;
+    let disposed = false;
+    let unsubscribe: (() => void) | undefined;
+    void (async () => {
+      const stop = await subscribeLauncherUpdate((status) => { if (!disposed) setLauncherUpdate(status); });
+      if (disposed) { stop(); return; }
+      unsubscribe = stop;
+      const previous = await previousUpdateResult();
+      if (disposed) return;
+      setPreviousClientUpdate(previous);
+      if (!import.meta.env.DEV && !testServerOverrideRef.current) await checkClientUpdate();
+    })().catch((reason) => { if (!disposed) setLauncherUpdate({ phase: "error", version: "", downloaded: 0, total: 0, message: String(reason) }); });
+    return () => { disposed = true; unsubscribe?.(); };
+  }, [stateLoaded]);
+  async function checkUpdates() {
+    if (updateBusy) return;
+    await Promise.allSettled([dolphinSetup.checkUpdate(), checkClientUpdate()]);
+  }
+  async function installUpdate() {
+    if (updateBusy) return;
+    setLauncherUpdate((status) => ({ ...status, phase: "installing", message: null }));
+    try { await installClientUpdate(); }
+    catch (reason) { setLauncherUpdate((status) => ({ ...status, phase: "ready", message: String(reason) })); }
+  }
+  const dolphinCard = <DolphinCard installation={dolphinSetup.installation} busy={updateBusy} onChangeVersion={() => void dolphinSetup.chooseArchive()} onUseLatest={() => void dolphinSetup.useLatest()} onDownload={() => void dolphinSetup.download()} />;
+  const updatesButton = <UpdatesButton available={launcherUpdate.phase === "ready"} onOpen={() => setShowUpdates(true)} />;
+  const updatePanel = showUpdates && <UpdatesPanel previousResult={previousClientUpdate} status={launcherUpdate} dolphinWarning={dolphinSetup.warning} busy={updateBusy} onCheck={() => void checkUpdates()} onInstall={() => void installUpdate()} onClose={() => setShowUpdates(false)} />;
+
   const overlays = <>
+    {updatePanel}
     {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} displayName={user?.display_name ?? "Player"} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
-    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
+    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} dolphin={dolphinSetup.installation} dolphinBusy={updateBusy} onOpenDolphinUserFolder={openDolphinUserFolder} onChangeDolphinVersion={() => void dolphinSetup.chooseArchive()} onUseLatestDolphin={() => void dolphinSetup.useLatest()} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
     {exporting && <ExportLock name={exporting.name} withFiles={exporting.withFiles} progress={exporting.progress} cancelling={Boolean(exporting.cancelling)} onCancel={exporting.withFiles ? () => {
       exportCancelled.current = true;
@@ -1337,17 +1339,25 @@ function App() {
     } : undefined} />}
   </>;
 
-  if (!stateLoaded) return <LoadingView />;
+  if (!stateLoaded || dolphinSetup.phase === "checking") return <LoadingView />;
+  if (launcherUpdate.phase === "installing") return <LoadingView />;
 
-  if (availableUpdate) {
-    return <>
-      <LoadingView />
-      <UpdateDialog update={availableUpdate} currentVersion={runningClientVersion} phase={updatePhase} progress={updateProgress} error={updateError} onDownload={() => void downloadUpdate()} />
-    </>;
-  }
+  if (!dolphinSetup.ready) return <><DolphinSetup
+    phase={dolphinSetup.phase}
+    progress={dolphinSetup.progress}
+    error={dolphinSetup.error}
+    installation={dolphinSetup.installation}
+    updatesButton={updatesButton}
+    updating={dolphinSetup.updating}
+    selecting={dolphinSetup.selecting}
+    onChooseArchive={() => void dolphinSetup.chooseArchive()}
+    onDownload={() => void dolphinSetup.download()}
+  />{updatePanel}</>;
 
   if (!user) {
     return <AuthView
+      dolphinCard={dolphinCard}
+      updatesButton={updatesButton}
       mode={authMode}
       error={displayedError}
       onModeChange={(mode) => { setError(""); setAuthMode(mode); }}
@@ -1357,6 +1367,8 @@ function App() {
 
   return <>
     <MainView
+      dolphinVersion={dolphinSetup.installation?.version}
+      updatesButton={updatesButton}
       user={user}
       connected={connected}
       activeView={activeView}

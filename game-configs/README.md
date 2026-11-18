@@ -3,15 +3,14 @@
 Every game Brawlback can play, other than a plain disc from Dolphin's game list, is described by a
 game config. Each config is a folder containing `game.json` and its Gecko codes.
 
-Configs are loaded from two folders beside the client executable:
+Installed clients read the bundled configs from the application resources. Each client update
+includes the manifests, Gecko codes, and saves from this repository's `game-configs/` folder.
+Configs created or imported in **Settings → Configs** live in `Client/UserGameConfigs` under
+the player's Brawlback application data. A locally installed vBrawl SD image can stay in
+`Client/GameConfigs/vbrawl/vBrawl_V4.raw`.
 
-- `GameConfigs`: ships with the client. This folder is packaged from `game-configs/` in this repository.
-  Updates replace it, so the client shows these configs read-only.
-- `UserGameConfigs`: configs created or imported in **Settings → Configs**. Updates never touch this
-  folder.
-
-Debug builds read `GameConfigs` from this repository's `game-configs/` folder instead, so `tauri dev`
-always matches the source.
+Portable test clients use `GameConfigs` and `UserGameConfigs` beside the executable.
+Debug builds read the bundled configs directly from this checkout.
 
 ### Player files
 
@@ -86,6 +85,7 @@ queue under. Brawl and Project+ are launcher Brawl mods:
   "game_id": "ID-Project+ Netplay Launcher",
   "revision": 0,
   "launcher": { "bundled": "Project+ Netplay Launcher.dol" },
+  "offline_launcher": { "bundled": "Project+ Offline Launcher.dol" },
   "base_disc": ["RSBE01"],
   "frame_boundary": "vi_begin_field",
   "sd_card": { "user_file": "project_plus_sd" },

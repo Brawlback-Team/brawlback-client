@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import type { ClientUpdate, ClientUpdatePhase, ClientUpdateProgress, GameConfigExportProgress } from "../../app-model";
+import type { GameConfigExportProgress } from "../../app-model";
 import { Modal } from "./ModalBase";
 import { useModalDialog } from "./useModalDialog"; // Focus Trap
 import { AnimatedDots } from "../shared";
@@ -124,84 +124,5 @@ export function ExportLock({
       </section>
     </dialog>,
     document.body,
-  );
-}
-
-export interface UpdateDialogProps {
-  update: ClientUpdate;
-  currentVersion: string;
-  phase: ClientUpdatePhase;
-  progress: ClientUpdateProgress;
-  error?: string;
-  onDownload: () => void;
-}
-
-export function UpdateDialog({
-  update,
-  currentVersion,
-  phase,
-  progress,
-  error,
-  onDownload,
-}: UpdateDialogProps) {
-  const percent =
-    progress.total > 0
-      ? Math.min(100, Math.round((progress.downloaded * 100) / progress.total))
-      : 0;
-
-  return (
-    <Modal
-      className="update-dialog"
-      backdropClassName="update-dialog-backdrop"
-      labelledBy="update-dialog-title"
-      trapFocus
-    >
-      <header>
-        <div>
-          <span className="update-dialog-kicker">
-            VERSION {currentVersion || "?"} → {update.version}
-          </span>
-          <h2 id="update-dialog-title">New version available</h2>
-        </div>
-      </header>
-      <p>Update Brawlback to continue using matchmaking.</p>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {phase === "downloading" && (
-        <div className="update-download" aria-live="polite">
-          <div>
-            <span>Downloading update</span>
-            <strong>{percent}%</strong>
-          </div>
-          <progress
-            value={progress.downloaded}
-            max={Math.max(progress.total, 1)}
-            aria-label={`Downloading update: ${percent}%`}
-          />
-        </div>
-      )}
-      {phase === "installing" && (
-        <div className="update-installing" aria-live="polite">
-          Installing update
-          <AnimatedDots />
-        </div>
-      )}
-      {phase === "prompt" && (
-        <footer>
-          <button
-            type="button"
-            className="primary"
-            onClick={onDownload}
-            autoFocus
-            data-autofocus
-          >
-            {error ? "Try again" : "Download update"}
-          </button>
-        </footer>
-      )}
-    </Modal>
   );
 }
