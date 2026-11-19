@@ -336,9 +336,14 @@ export type GameConfigSource = "bundled" | "user";
 export type GameConfigType = "game" | "brawl_mod";
 
 export const gameConfigTypeLabels: Record<GameConfigType, string> = {
-  brawl_mod: "Brawl mod",
+  brawl_mod: "Brawl Mod",
   game: "Game",
 };
+
+/** A config's type label; the vanilla Brawl config is a brawl_mod by type but isn't a mod. */
+export function gameConfigTypeLabel(category: GameConfigType, key?: string | null): string {
+  return key === "brawl" ? "Brawl" : gameConfigTypeLabels[category];
+}
 
 /** The `game.json` document, with the snake_case keys it has on disk. */
 export interface GameConfigManifest {
