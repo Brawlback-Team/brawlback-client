@@ -1765,6 +1765,10 @@ select:focus,
   padding-inline: var(--space-lg);
 }
 
+.replay-list > .empty {
+  margin-top: var(--space-2xs);
+}
+
 .replay-row {
   min-width: 0;
   min-height: 76px;
