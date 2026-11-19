@@ -209,7 +209,13 @@ function Sidebar(props: MainViewProps) {
     </section>}
     <div className="profile">
       <div className="profile-status">
-        <label className={`profile-availability ${props.connected ? props.ownStatus.availability : "offline"}`} title={props.connected ? "Do not disturb blocks incoming challenges" : undefined}>
+        <label className={`profile-availability ${props.connected ? props.ownStatus.availability : "offline"}`} title={
+          props.connected
+            ? props.ownStatus.availability === "online"
+              ? "Available for matches"
+              : "Do not disturb blocks incoming challenges"
+            : undefined
+        }>
           <span className="sr-only">Availability</span>
           <select value={props.connected ? props.ownStatus.availability : "offline"} disabled={!props.connected} onChange={(event) => props.onAvailabilityChange(event.target.value as Availability)}>
             {!props.connected && <option value="offline">Offline</option>}
