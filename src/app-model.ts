@@ -30,6 +30,7 @@ export interface GameOption {
   id: GameId;
   name: string;
   bannerDataUrl?: string;
+  offlineBannerDataUrl?: string;
   category?: GameConfigType;
 }
 
@@ -441,6 +442,7 @@ export interface GameDefinition {
   category: GameConfigType;
   kind: "launcher" | "disc";
   bannerDataUrl?: string;
+  offlineBannerDataUrl?: string;
   disc?: DolphinGame;
   baseDisc: string[];
   requiresProjectPlusSd: boolean;
@@ -502,6 +504,12 @@ export function launcherGameId(fileName: string): string {
   return `ID-${dot === -1 ? fileName : fileName.slice(0, dot)}`;
 }
 
+function offlineLauncherGameId(manifest: GameConfigManifest): string | undefined {
+  const offline = manifest.offline_launcher;
+  const fileName = offline && ("bundled" in offline ? offline.bundled : offline.path.split(/[\\/]/).pop());
+  return fileName ? launcherGameId(fileName) : undefined;
+}
+
 function comparablePath(path: string): string {
   return path.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLocaleLowerCase();
 }
@@ -527,9 +535,8 @@ export function buildGameDefinitions(catalog: GameConfigCatalog, dolphinGames: R
   // unless a config describes that disc directly (vanilla Brawl as a Brawl mod, for example).
   const launcherIds = new Set(launcherConfigs.map((config) => config.manifest!.game_id));
   for (const config of launcherConfigs) {
-    const offline = config.manifest!.offline_launcher;
-    const fileName = offline && ("bundled" in offline ? offline.bundled : offline.path.split(/[\\/]/).pop());
-    if (fileName) launcherIds.add(launcherGameId(fileName));
+    const offlineId = offlineLauncherGameId(config.manifest!);
+    if (offlineId) launcherIds.add(offlineId);
   }
   const baseDiscIds = new Set(configs.flatMap((config) => config.manifest?.base_disc ?? []));
   const launcherDirectory = catalog.bundledLauncherDirectory ? comparablePath(catalog.bundledLauncherDirectory) : undefined;
@@ -544,6 +551,7 @@ export function buildGameDefinitions(catalog: GameConfigCatalog, dolphinGames: R
       kind: "launcher",
       bannerDataUrl: dolphinGames.find((game) => game.gameId === manifest.game_id)?.bannerDataUrl ??
         dolphinGames.find((game) => baseDisc.includes(game.gameId))?.bannerDataUrl,
+      offlineBannerDataUrl: dolphinGames.find((game) => game.gameId === offlineLauncherGameId(manifest))?.bannerDataUrl || undefined,
       baseDisc,
       requiresProjectPlusSd: usesProjectPlusSd(manifest),
       controllerTags: Boolean(manifest.controller_tags),

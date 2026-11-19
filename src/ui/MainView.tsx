@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import BrawlbackFullLogo from "../assets/brawlback-full-logo.svg?react";
 import {
   gameName,
@@ -335,6 +335,11 @@ function MatchPanel(props: MainViewProps) {
   const [tab, setTab] = useState<"netplay" | "offline">("netplay");
   // A match or joined lobby needs the player's attention, so it keeps Netplay showing.
   const showNetplay = tab === "netplay" || Boolean(props.match) || Boolean(props.gameLobby);
+  // The Offline tab shows each config's offline launcher banner, falling back to its netplay one.
+  const offlineGameOptions = useMemo(
+    () => props.gameOptions.map((option) => option.offlineBannerDataUrl ? { ...option, bannerDataUrl: option.offlineBannerDataUrl } : option),
+    [props.gameOptions],
+  );
   return <aside className="match-panel">
     <div className="main-nav match-panel-tabs" role="tablist" aria-label="Play mode">
       <button type="button" role="tab" aria-selected={showNetplay} className={showNetplay ? "active" : ""} onClick={() => setTab("netplay")}><Icon name="globe" />Netplay</button>
@@ -401,7 +406,7 @@ function MatchPanel(props: MainViewProps) {
       </section>
     </> : <section className="matchmaking-section" role="tabpanel" aria-label="Offline">
       <h2>Play offline</h2>
-      <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={queueActive || unavailableDuringGame} isAvailable={props.isGameAvailable} options={props.gameOptions} /></label>
+      <label>Game<GameSelector value={props.queueGame} onChange={props.onQueueGameChange} disabled={queueActive || unavailableDuringGame} isAvailable={props.isGameAvailable} options={offlineGameOptions} /></label>
       <button
         className="primary large"
         disabled={queueActive || unavailableDuringGame}
