@@ -3,7 +3,7 @@ import {
   addKnownGoodHashes,
   BRAWL_DISC_IDS,
   BRAWL_KNOWN_GOOD_HASHES,
-  gameConfigTypeLabels,
+  gameConfigTypeLabel,
   gameIdFromQuery,
   isBrawlDiscId,
   launcherGameId,
@@ -298,7 +298,7 @@ function configTitle(config: GameConfigSummary): string {
 function configDetail(config: GameConfigSummary): string {
   if (!config.manifest) return config.folder;
   const { game_id: gameId, revision, launcher } = config.manifest;
-  const category = config.category ? `${gameConfigTypeLabels[config.category]} · ` : "";
+  const category = config.category ? `${gameConfigTypeLabel(config.category, config.key)} · ` : "";
   return `${category}${launcher ? `Launcher · ${config.key}` : `${gameId} · Rev ${revision}`}`;
 }
 
@@ -628,7 +628,7 @@ function GameConfigEditor({ initial, catalog, dolphinGames, settings, callbacks,
       <div className="config-type-options" role="radiogroup" aria-label="Config type">
         {(["brawl_mod", "game"] as const).map((category) => <label className={`config-type-option${draft.category === category ? " selected" : ""}`} key={category}>
           <input type="radio" name="config-type" value={category} checked={draft.category === category} onChange={() => update({ category })} />
-          <strong>{gameConfigTypeLabels[category]}</strong>
+          <strong>{gameConfigTypeLabel(category, initial.key)}</strong>
           <small>{configTypeDescriptions[category]}</small>
         </label>)}
       </div>

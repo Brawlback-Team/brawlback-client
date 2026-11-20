@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useModalDialog } from "./dialogs/useModalDialog";
-import { gameConfigTypeLabels, gameName, type GameConfigType, type GameId, type GameOption } from "../app-model";
+import { gameConfigTypeLabel, gameName, type GameConfigType, type GameId, type GameOption } from "../app-model";
 import type { User } from "../types";
 import WifiIcon from "../assets/wifi-icon.svg?react";
 import EthernetIcon from "../assets/ethernet-icon.svg?react";
@@ -129,7 +129,7 @@ export function LatencyOverrideControls({ enabled, delay, rollback, disabled = f
   </div>;
 }
 
-const gameCategoryTabs: ReadonlyArray<readonly [GameConfigType, string]> = [["brawl_mod", "Brawl mods"], ["game", "Games"]];
+const gameCategoryTabs: ReadonlyArray<readonly [GameConfigType, string]> = [["brawl_mod", "Brawl + Mods"], ["game", "Games"]];
 
 export function GameSelector({ value, onChange, disabled = false, isAvailable = () => true, options = [] }: { value: GameId; onChange: (game: GameId) => void; disabled?: boolean; isAvailable?: (game: GameId) => boolean; options?: ReadonlyArray<GameOption> }) {
   const [open, setOpen] = useState(false);
@@ -218,7 +218,7 @@ export function GameSelector({ value, onChange, disabled = false, isAvailable = 
             {categorized && matchCount(otherCategory[0]) > 0 && <button type="button" className="text-button" onClick={() => setCategory(otherCategory[0])}>Show {matchCount(otherCategory[0])} in {otherCategory[1]}</button>}
           </p>}
           {filteredOptions.map((game) => <button type="button" role="option" aria-selected={game.id === value} disabled={!isAvailable(game.id)} key={game.id} onClick={() => choose(game.id)}>
-            <span className="game-picker-entry">{game.bannerDataUrl ? <img src={game.bannerDataUrl} alt="" /> : <span className="game-banner-placeholder" aria-hidden="true" />}<span><strong>{gameName(game.id, options)}</strong><small>{game.category ? `${gameConfigTypeLabels[game.category]} · ${game.id}` : game.id}</small></span></span>
+            <span className="game-picker-entry">{game.bannerDataUrl ? <img src={game.bannerDataUrl} alt="" /> : <span className="game-banner-placeholder" aria-hidden="true" />}<span><strong>{gameName(game.id, options)}</strong><small>{game.category ? `${gameConfigTypeLabel(game.category, game.id)} · ${game.id}` : game.id}</small></span></span>
             {!isAvailable(game.id) ? <span className="game-selector-lock">Setup required</span> : game.id === value && <Icon name="check" className="game-selector-check" />}
           </button>)}
         </div>

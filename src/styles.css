@@ -204,6 +204,11 @@ select {
   padding: 0 var(--space-xs);
 }
 
+select option {
+  background-color: var(--color-paper-2);
+  color: var(--color-ink);
+}
+
 input::placeholder {
   color: var(--color-neutral);
 }
@@ -1758,6 +1763,10 @@ select:focus,
   display: grid;
   align-content: start;
   padding-inline: var(--space-lg);
+}
+
+.replay-list > .empty {
+  margin-top: var(--space-2xs);
 }
 
 .replay-row {

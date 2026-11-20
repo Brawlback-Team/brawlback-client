@@ -1229,7 +1229,7 @@ function App() {
   const gameDefinitions = useMemo(() => buildGameDefinitions(gameConfigCatalog, dolphinGames), [gameConfigCatalog, dolphinGames]);
   const gameDefinitionMap = useMemo(() => new Map(gameDefinitions.map((definition) => [definition.id, definition])), [gameDefinitions]);
   const gameOptions = useMemo<ReadonlyArray<GameOption>>(
-    () => gameDefinitions.map(({ id, name, bannerDataUrl, category }) => ({ id, name, bannerDataUrl, category })),
+    () => gameDefinitions.map(({ id, name, bannerDataUrl, offlineBannerDataUrl, category }) => ({ id, name, bannerDataUrl, offlineBannerDataUrl, category })),
     [gameDefinitions],
   );
   useEffect(() => {
