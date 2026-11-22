@@ -8,7 +8,7 @@ if (process.platform !== "win32") {
 
 const script = fileURLToPath(new URL("./test-vbrawl-gameconfig-sync.ps1", import.meta.url));
 const result = spawnSync(
-  "powershell.exe",
+  "pwsh",
   ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
   { stdio: "inherit" },
 );

@@ -559,14 +559,6 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
         })
 }
 
-pub fn resolve_manifest(
-    directory: &Path,
-    manifest: &GameConfigManifest,
-    launcher_directory: Option<&Path>,
-) -> Result<ResolvedGameConfig, String> {
-    resolve_manifest_files(directory, manifest, launcher_directory, false)
-}
-
 fn resolve_launcher(
     directory: &Path,
     launcher: &GameConfigLauncher,
@@ -598,6 +590,7 @@ fn resolve_manifest_files(
     directory: &Path,
     manifest: &GameConfigManifest,
     launcher_directory: Option<&Path>,
+    local_sd_directory: Option<&Path>,
     allow_unset: bool,
 ) -> Result<ResolvedGameConfig, String> {
     manifest.validate()?;
@@ -620,7 +613,8 @@ fn resolve_manifest_files(
 
     let sd_card = match &manifest.sd_card {
         Some(GameConfigSdCard::Path(path)) => {
-            match resolve_player_file(directory, path, "SD card image", false, allow_unset)? {
+            let sd_directory = local_sd_directory.unwrap_or(directory);
+            match resolve_player_file(sd_directory, path, "SD card image", false, allow_unset)? {
                 Some(path) if !has_extension(&path, &["raw", "img"]) => {
                     return Err("A game-config SD card must be a .raw or .img file".into());
                 }
@@ -726,6 +720,25 @@ impl GameConfigRoots {
             GameConfigSource::User => &self.user,
         }
     }
+
+    fn local_sd_directory(&self, folder: &str, manifest: &GameConfigManifest) -> Option<PathBuf> {
+        let Some(GameConfigSdCard::Path(path)) = &manifest.sd_card else {
+            return None;
+        };
+        if !is_relative_inside(path) || self.bundled.join(folder).join(path).exists() {
+            return None;
+        }
+        let local = self.user.with_file_name(BUNDLED_ROOT_NAME);
+        let previous_folders: &[&str] = if folder == "vbrawl" {
+            &["vbrawl-netplay-launcher", "vbrawl-offline-launcher"]
+        } else {
+            &[]
+        };
+        std::iter::once(folder)
+            .chain(previous_folders.iter().copied())
+            .map(|folder| local.join(folder))
+            .find(|directory| directory.join(path).is_file())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -817,8 +830,19 @@ impl GameConfigCatalog {
             for (folder, directory) in config_directories(roots.root(source))? {
                 let (manifest, resolved) = match read_manifest(&directory) {
                     Ok(manifest) => {
-                        let resolved =
-                            resolve_manifest(&directory, &manifest, roots.launchers.as_deref());
+                        let local_sd = match source {
+                            GameConfigSource::Bundled => {
+                                roots.local_sd_directory(&folder, &manifest)
+                            }
+                            GameConfigSource::User => None,
+                        };
+                        let resolved = resolve_manifest_files(
+                            &directory,
+                            &manifest,
+                            roots.launchers.as_deref(),
+                            local_sd.as_deref(),
+                            false,
+                        );
                         (Some(manifest), resolved)
                     }
                     Err(error) => (None, Err(error)),
@@ -1381,7 +1405,13 @@ pub fn save_user_config(
         .map_err(|error| format!("Could not create {}: {error}", staged.staging.display()))?;
     let result = (|| {
         let manifest = stage_manifest(request, &staged)?;
-        resolve_manifest_files(&staged.staging, &manifest, roots.launchers.as_deref(), true)?;
+        resolve_manifest_files(
+            &staged.staging,
+            &manifest,
+            roots.launchers.as_deref(),
+            None,
+            true,
+        )?;
 
         let claim = manifest.claim();
         let catalog = GameConfigCatalog::load(roots)?;
@@ -1908,7 +1938,7 @@ pub fn import_user_config(roots: &GameConfigRoots, source: &Path) -> Result<Stri
             place_tree(&config_directory, &staging, false)?;
             staging
         };
-        resolve_manifest_files(&staging, &manifest, roots.launchers.as_deref(), true)?;
+        resolve_manifest_files(&staging, &manifest, roots.launchers.as_deref(), None, true)?;
 
         let base = folder_slug(manifest.name.as_deref().unwrap_or(&fallback_name));
         let folder = (1..)
@@ -2158,15 +2188,39 @@ mod tests {
         for name in [
             "vBrawl Netplay Launcher.dol",
             "Project+ Netplay Launcher.dol",
+            "Project+ Offline Launcher.dol",
         ] {
             fs::write(launchers.join(name), b"dol").expect("write launcher");
         }
+        let bundled = Path::new(env!("OUT_DIR"))
+            .ancestors()
+            .find(|dir| dir.ends_with("build"))
+            .and_then(Path::parent)
+            .expect("Tauri stages resources in the profile directory above build/")
+            .join("_up_/game-configs");
+        assert!(!bundled.join("vbrawl/vBrawl_V4.raw").exists());
+        let old_configs = root.join(BUNDLED_ROOT_NAME);
+        let old_sd = old_configs.join("vbrawl-netplay-launcher/vBrawl_V4.raw");
+        fs::create_dir_all(old_sd.parent().unwrap()).unwrap();
+        fs::write(&old_sd, b"local SD").unwrap();
+        let project_plus = old_configs.join("project-plus");
+        fs::create_dir_all(&project_plus).unwrap();
+        let packaged_manifest = fs::read(bundled.join("project-plus/game.json")).unwrap();
+        let mut old_manifest: serde_json::Value = serde_json::from_slice(&packaged_manifest).unwrap();
+        old_manifest.as_object_mut().unwrap().remove("offline_launcher");
+        fs::write(project_plus.join(MANIFEST_FILE), old_manifest.to_string()).unwrap();
+        let user_config = root.join(USER_ROOT_NAME).join("my-game");
+        fs::create_dir_all(&user_config).unwrap();
+        fs::write(user_config.join(MANIFEST_FILE), MELEE_CONFIG).unwrap();
+        fs::write(user_config.join("codes.ini"), CODES).unwrap();
         let roots = GameConfigRoots {
-            bundled: Path::new(env!("CARGO_MANIFEST_DIR")).join("../game-configs"),
+            bundled,
             user: root.join(USER_ROOT_NAME),
             launchers: Some(launchers),
         };
         let catalog = GameConfigCatalog::load(&roots).expect("load repository configs");
+        assert!(catalog.by_identity("GALE01", 2).unwrap().is_some());
+        assert!(catalog.by_identity("RNEPDA", 0).unwrap().is_some());
         for entry in &catalog.entries {
             assert!(
                 entry.resolved.is_ok(),
@@ -2177,18 +2231,24 @@ mod tests {
         }
         let brawl = catalog.by_key("brawl").unwrap().expect("Brawl config");
         assert_eq!(brawl.replay_folder.as_deref(), Some("Brawl"));
-        // The offline launchers aren't in this folder, which only stops offline play.
         assert!(matches!(
             &brawl.offline_launcher_path,
             Some(Err(error)) if error.contains("vBrawl Offline Launcher.dol")
         ));
-        assert!(matches!(brawl.sd_card, Some(ResolvedSdCard::File(_))));
+        assert_eq!(
+            brawl.sd_card,
+            Some(ResolvedSdCard::File(old_sd.canonicalize().unwrap()))
+        );
         let project_plus = catalog
             .by_key("project-plus")
             .unwrap()
             .expect("Project+ config");
         // Project+ only boots the NTSC-U Brawl disc.
         assert_eq!(project_plus.base_disc, ["RSBE01"]);
+        assert_eq!(
+            project_plus.offline_launcher_path,
+            Some(Ok(root.join("Launcher/Project+ Offline Launcher.dol")))
+        );
         assert_eq!(
             project_plus.sd_card,
             Some(ResolvedSdCard::UserFile(GameConfigUserFile::ProjectPlusSd))

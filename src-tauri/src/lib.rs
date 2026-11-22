@@ -19,6 +19,8 @@ use tauri::{Emitter, Manager, State};
 
 mod game_config;
 mod game_titles;
+mod dolphin_setup;
+mod updater;
 
 use game_config::{
     validate_game_config_identity, GameConfigCatalog, GameConfigCatalogView, GameConfigDocument,
@@ -26,6 +28,13 @@ use game_config::{
     SaveGameConfigRequest, DEFAULT_FRAME_BOUNDARY,
 };
 use game_titles::GameTitlePage;
+
+struct ClientPaths {
+    data: PathBuf,
+    bundled_configs: PathBuf,
+}
+
+static CLIENT_PATHS: OnceLock<ClientPaths> = OnceLock::new();
 
 static CLIENT_LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -469,33 +478,6 @@ struct ActiveDolphinProcess {
 #[derive(Default)]
 struct DolphinProcessState(Mutex<Option<ActiveDolphinProcess>>);
 
-#[derive(Clone)]
-struct PreparedClientUpdate {
-    archive_path: PathBuf,
-    work_directory: PathBuf,
-}
-
-#[derive(Default)]
-struct ClientUpdateState(Mutex<Option<PreparedClientUpdate>>);
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ClientUpdateProgress {
-    downloaded: u64,
-    total: u64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ClientUpdaterConfig {
-    parent_pid: u32,
-    install_directory: String,
-    archive_path: String,
-    work_directory: String,
-    executable_name: String,
-    transaction_id: String,
-}
-
 const STOP_NONE: u8 = 0;
 const STOP_LEAVE: u8 = 1;
 const STOP_RETRY: u8 = 2;
@@ -692,491 +674,6 @@ async fn authenticate_with_workos(mode: String) -> Result<WorkOSAuthResult, Stri
     tauri::async_runtime::spawn_blocking(move || authenticate_with_workos_blocking(&mode))
         .await
         .map_err(|error| format!("Authentication task failed: {error}"))?
-}
-
-#[tauri::command]
-async fn download_client_update(
-    app: tauri::AppHandle,
-    update_state: State<'_, ClientUpdateState>,
-    download_url: String,
-    sha256: String,
-    size: u64,
-) -> Result<(), String> {
-    const MAX_UPDATE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
-    if size == 0 || size > MAX_UPDATE_SIZE {
-        return Err("The update has an invalid size".into());
-    }
-
-    let expected_hash = sha256.trim().to_ascii_lowercase();
-    if expected_hash.len() != 64 || !expected_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("The update has an invalid SHA-256 value".into());
-    }
-
-    let parsed_url = reqwest::Url::parse(download_url.trim())
-        .map_err(|error| format!("The update URL is invalid: {error}"))?;
-    if !matches!(parsed_url.scheme(), "http" | "https") {
-        return Err("The update URL must use HTTP or HTTPS".into());
-    }
-
-    if let Some(previous) = update_state
-        .0
-        .lock()
-        .map_err(|_| "The update state is unavailable".to_string())?
-        .take()
-    {
-        let _ = fs::remove_dir_all(previous.work_directory);
-    }
-
-    let transaction_id = format!(
-        "{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_millis())
-    );
-    let work_directory = std::env::temp_dir().join(format!("brawlback-update-{transaction_id}"));
-    let archive_path = work_directory.join("update.zip");
-    let partial_path = work_directory.join("update.zip.part");
-    fs::create_dir_all(&work_directory)
-        .map_err(|error| format!("Could not prepare the update directory: {error}"))?;
-
-    let app_for_download = app.clone();
-    let work_for_download = work_directory.clone();
-    let archive_for_download = archive_path.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        let download_result = (|| {
-            let client = reqwest::blocking::Client::builder()
-                .connect_timeout(Duration::from_secs(15))
-                .timeout(Duration::from_secs(15 * 60))
-                .build()
-                .map_err(|error| format!("Could not initialize the update download: {error}"))?;
-            let mut response = client
-                .get(parsed_url)
-                .send()
-                .and_then(reqwest::blocking::Response::error_for_status)
-                .map_err(|error| format!("Could not download the update: {error}"))?;
-            if let Some(content_length) = response.content_length() {
-                if content_length != size {
-                    return Err(format!(
-                        "The update server returned {content_length} bytes, but the manifest expects {size}"
-                    ));
-                }
-            }
-
-            let mut output = File::create(&partial_path)
-                .map_err(|error| format!("Could not create the update file: {error}"))?;
-            let mut hasher = Sha256::new();
-            let mut downloaded = 0u64;
-            let mut buffer = [0u8; 64 * 1024];
-            let mut last_progress = Instant::now() - Duration::from_secs(1);
-            loop {
-                let read = response
-                    .read(&mut buffer)
-                    .map_err(|error| format!("The update download was interrupted: {error}"))?;
-                if read == 0 {
-                    break;
-                }
-                downloaded = downloaded.saturating_add(read as u64);
-                if downloaded > size {
-                    return Err("The downloaded update is larger than the manifest declares".into());
-                }
-                output
-                    .write_all(&buffer[..read])
-                    .map_err(|error| format!("Could not save the update: {error}"))?;
-                hasher.update(&buffer[..read]);
-                if last_progress.elapsed() >= Duration::from_millis(50) || downloaded == size {
-                    let _ = app_for_download.emit(
-                        "client-update-progress",
-                        ClientUpdateProgress {
-                            downloaded,
-                            total: size,
-                        },
-                    );
-                    last_progress = Instant::now();
-                }
-            }
-            output
-                .sync_all()
-                .map_err(|error| format!("Could not finish saving the update: {error}"))?;
-            if downloaded != size {
-                return Err(format!(
-                    "The update download is incomplete ({downloaded} of {size} bytes)"
-                ));
-            }
-            let actual_hash = format!("{:x}", hasher.finalize());
-            if actual_hash != expected_hash {
-                return Err("The update failed its SHA-256 verification".into());
-            }
-            fs::rename(&partial_path, &archive_for_download)
-                .map_err(|error| format!("Could not finalize the update download: {error}"))?;
-            Ok(())
-        })();
-        if download_result.is_err() {
-            let _ = fs::remove_dir_all(&work_for_download);
-        }
-        download_result
-    })
-    .await
-    .map_err(|error| format!("The update download task failed: {error}"))?;
-    result?;
-
-    *update_state
-        .0
-        .lock()
-        .map_err(|_| "The update state is unavailable".to_string())? = Some(PreparedClientUpdate {
-        archive_path,
-        work_directory,
-    });
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-const WINDOWS_CLIENT_UPDATER: &str = r#"
-param([switch]$Elevated, [switch]$TestMode)
-$ErrorActionPreference = 'Stop'
-$configPath = Join-Path $PSScriptRoot 'update.json'
-$config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
-$install = [System.IO.Path]::GetFullPath([string]$config.installDirectory)
-$work = [System.IO.Path]::GetFullPath([string]$config.workDirectory)
-$archive = [System.IO.Path]::GetFullPath([string]$config.archivePath)
-$executableName = [string]$config.executableName
-$transaction = [string]$config.transactionId
-$targetExecutable = Join-Path $install $executableName
-$backup = Join-Path $install ('.brawlback-update-backup-' + $transaction)
-$preservedUser = Join-Path $install ('.brawlback-update-user-' + $transaction)
-$expanded = Join-Path $work 'expanded'
-$errorFile = Join-Path $install '.brawlback-update-error.txt'
-$handedOff = $false
-
-function Test-InstallWriteAccess {
-  $probe = Join-Path $install ('.brawlback-update-probe-' + $PID)
-  try {
-    [System.IO.File]::WriteAllText($probe, 'probe')
-    Remove-Item -LiteralPath $probe -Force
-    return $true
-  } catch {
-    return $false
-  }
-}
-
-function Start-InstalledClient {
-  if ($TestMode) {
-    return
-  }
-  if (Test-Path -LiteralPath $targetExecutable -PathType Leaf) {
-    Start-Process -FilePath $targetExecutable -WorkingDirectory $install
-  }
-}
-
-function Remove-UpdateFiles {
-  Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $expanded -Recurse -Force -ErrorAction SilentlyContinue
-}
-
-function Move-DirectoryWithRetry {
-  param([string]$Source, [string]$Destination)
-
-  for ($attempt = 1; $attempt -le 20; $attempt++) {
-    try {
-      Move-Item -LiteralPath $Source -Destination $Destination
-      return
-    } catch {
-      if ($attempt -eq 20) {
-        throw
-      }
-      Start-Sleep -Milliseconds 250
-    }
-  }
-}
-
-function Get-Sha256Hash {
-  param([string]$Path)
-
-  # Get-FileHash is unavailable when Windows PowerShell inherits PowerShell 7's PSModulePath.
-  $stream = [System.IO.File]::OpenRead($Path)
-  $sha256 = [System.Security.Cryptography.SHA256]::Create()
-  try {
-    return [System.BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
-  } finally {
-    $sha256.Dispose()
-    $stream.Dispose()
-  }
-}
-
-function Copy-MissingTree {
-  param([string]$Source, [string]$Destination)
-
-  $sourceRoot = [System.IO.Path]::GetFullPath($Source).TrimEnd(
-    [System.IO.Path]::DirectorySeparatorChar,
-    [System.IO.Path]::AltDirectorySeparatorChar
-  ) + [System.IO.Path]::DirectorySeparatorChar
-  Get-ChildItem -LiteralPath $Source -Force -Recurse | ForEach-Object {
-    $fullPath = [System.IO.Path]::GetFullPath($_.FullName)
-    if (-not $fullPath.StartsWith($sourceRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-      throw "GameConfigs entry is outside the source directory: $fullPath"
-    }
-    $relative = $fullPath.Substring($sourceRoot.Length)
-    $target = Join-Path $Destination $relative
-    if ($_.PSIsContainer) {
-      New-Item -ItemType Directory -Path $target -Force | Out-Null
-    } elseif (-not (Test-Path -LiteralPath $target)) {
-      $parent = Split-Path -Parent $target
-      New-Item -ItemType Directory -Path $parent -Force | Out-Null
-      Copy-Item -LiteralPath $_.FullName -Destination $target
-    }
-  }
-}
-
-try {
-  if (-not $TestMode -and -not $Elevated -and -not (Test-InstallWriteAccess)) {
-    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Elevated'
-    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $arguments
-    $handedOff = $true
-    exit 0
-  }
-
-  if (-not $TestMode) {
-    Wait-Process -Id ([int]$config.parentPid) -Timeout 30 -ErrorAction SilentlyContinue
-
-    $remainingParent = Get-Process -Id ([int]$config.parentPid) -ErrorAction SilentlyContinue
-    if ($remainingParent) {
-      Stop-Process -Id $remainingParent.Id -Force -ErrorAction SilentlyContinue
-      Wait-Process -Id $remainingParent.Id -Timeout 5 -ErrorAction SilentlyContinue
-    }
-
-    $clientProcessName = [System.IO.Path]::GetFileNameWithoutExtension($executableName)
-    Get-Process -Name $clientProcessName -ErrorAction SilentlyContinue |
-      Where-Object {
-        try {
-          $_.Path -and
-          [System.IO.Path]::GetFullPath($_.Path).Equals($targetExecutable, [System.StringComparison]::OrdinalIgnoreCase)
-        } catch {
-          $false
-        }
-      } |
-      ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
-
-    $dolphinProcesses = @(Get-Process -Name 'Dolphin' -ErrorAction SilentlyContinue |
-      Where-Object {
-        try {
-          $_.Path -and
-          [System.IO.Path]::GetFullPath($_.Path).StartsWith($install + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)
-        } catch {
-          $false
-        }
-      })
-    $dolphinProcesses | ForEach-Object {
-      Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
-    }
-    $dolphinProcesses | ForEach-Object {
-      Wait-Process -Id $_.Id -Timeout 10 -ErrorAction SilentlyContinue
-    }
-  }
-
-  if ((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath $preservedUser)) {
-    throw 'A previous update transaction is still present in the installation directory'
-  }
-
-  Expand-Archive -LiteralPath $archive -DestinationPath $expanded -Force
-  $payload = Join-Path $expanded 'Brawlback Client'
-  if (-not (Test-Path -LiteralPath $payload -PathType Container)) {
-    $payload = $expanded
-  }
-  $payloadExecutable = Join-Path $payload 'Brawlback Client.exe'
-  if (-not (Test-Path -LiteralPath $payloadExecutable -PathType Leaf) -or
-      -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\Dolphin.exe') -PathType Leaf) -or
-      -not (Test-Path -LiteralPath (Join-Path $payload 'GameConfigs') -PathType Container)) {
-    throw 'The downloaded archive does not contain a complete Brawlback release'
-  }
-
-  New-Item -ItemType Directory -Path $backup | Out-Null
-  $currentDolphin = Join-Path $install 'Dolphin'
-  $currentGameConfigs = Join-Path $install 'GameConfigs'
-  $currentUser = Join-Path $currentDolphin 'user'
-  try {
-    if (Test-Path -LiteralPath $currentUser -PathType Container) {
-      Move-DirectoryWithRetry -Source $currentUser -Destination $preservedUser
-    }
-    if (Test-Path -LiteralPath $targetExecutable -PathType Leaf) {
-      Move-Item -LiteralPath $targetExecutable -Destination (Join-Path $backup $executableName)
-    }
-    if (Test-Path -LiteralPath $currentDolphin) {
-      Move-Item -LiteralPath $currentDolphin -Destination (Join-Path $backup 'Dolphin')
-    }
-    if (Test-Path -LiteralPath $currentGameConfigs) {
-      Move-Item -LiteralPath $currentGameConfigs -Destination (Join-Path $backup 'GameConfigs')
-    }
-
-    Move-Item -LiteralPath (Join-Path $payload 'Dolphin') -Destination $currentDolphin
-    Move-Item -LiteralPath (Join-Path $payload 'GameConfigs') -Destination $currentGameConfigs
-    $previousGameConfigs = Join-Path $backup 'GameConfigs'
-    if (Test-Path -LiteralPath $previousGameConfigs -PathType Container) {
-      Copy-MissingTree -Source $previousGameConfigs -Destination $currentGameConfigs
-    }
-    # Delete the old vbrawl separate files if they exist in the configs
-    foreach ($retiredConfig in @('vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
-      $retiredPath = Join-Path $currentGameConfigs $retiredConfig
-      if (Test-Path -LiteralPath $retiredPath) {
-        Remove-Item -LiteralPath $retiredPath -Recurse -Force
-      }
-    }
-    $payloadHash = Get-Sha256Hash $payloadExecutable
-    Move-Item -LiteralPath $payloadExecutable -Destination $targetExecutable
-    $archiveExecutable = Join-Path $payload 'Brawlback Client.exe'
-    if (Test-Path -LiteralPath $archiveExecutable -PathType Leaf) {
-      throw 'The update executable was not moved into the installation directory'
-    }
-    if (-not (Test-Path -LiteralPath $targetExecutable -PathType Leaf) -or
-        (Get-Item -LiteralPath $targetExecutable).Length -le 0) {
-      throw 'The installed update executable is missing or empty'
-    }
-    $installedHash = Get-Sha256Hash $targetExecutable
-    if ($installedHash -ne $payloadHash) {
-      throw 'The installed update executable failed verification'
-    }
-    if (Test-Path -LiteralPath $preservedUser -PathType Container) {
-      $packagedUser = Join-Path $currentDolphin 'user'
-      Remove-Item -LiteralPath $packagedUser -Recurse -Force -ErrorAction SilentlyContinue
-      Move-Item -LiteralPath $preservedUser -Destination $packagedUser
-    }
-  } catch {
-    if (Test-Path -LiteralPath (Join-Path $backup 'Dolphin')) {
-      Remove-Item -LiteralPath $currentDolphin -Recurse -Force -ErrorAction SilentlyContinue
-      Move-Item -LiteralPath (Join-Path $backup 'Dolphin') -Destination $currentDolphin
-    }
-    if (Test-Path -LiteralPath $preservedUser -PathType Container) {
-      New-Item -ItemType Directory -Path $currentDolphin -Force | Out-Null
-      Remove-Item -LiteralPath (Join-Path $currentDolphin 'user') -Recurse -Force -ErrorAction SilentlyContinue
-      Move-Item -LiteralPath $preservedUser -Destination (Join-Path $currentDolphin 'user')
-    }
-    if (Test-Path -LiteralPath (Join-Path $backup 'GameConfigs')) {
-      Remove-Item -LiteralPath $currentGameConfigs -Recurse -Force -ErrorAction SilentlyContinue
-      Move-Item -LiteralPath (Join-Path $backup 'GameConfigs') -Destination $currentGameConfigs
-    }
-    if (Test-Path -LiteralPath (Join-Path $backup $executableName)) {
-      Remove-Item -LiteralPath $targetExecutable -Force -ErrorAction SilentlyContinue
-      Move-Item -LiteralPath (Join-Path $backup $executableName) -Destination $targetExecutable
-    }
-    throw
-  }
-
-  Remove-Item -LiteralPath $backup -Recurse -Force
-  Remove-Item -LiteralPath $errorFile -Force -ErrorAction SilentlyContinue
-  Remove-UpdateFiles
-  Start-InstalledClient
-} catch {
-  try { [System.IO.File]::WriteAllText($errorFile, $_.Exception.ToString()) } catch {}
-  Remove-UpdateFiles
-  Start-InstalledClient
-} finally {
-  if (-not $handedOff) {
-    Remove-Item -LiteralPath $configPath -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-  }
-}
-"#;
-
-#[tauri::command]
-fn install_client_update(
-    app: tauri::AppHandle,
-    update_state: State<'_, ClientUpdateState>,
-    process_state: State<'_, DolphinProcessState>,
-) -> Result<(), String> {
-    let prepared = update_state
-        .0
-        .lock()
-        .map_err(|_| "The update state is unavailable".to_string())?
-        .take()
-        .ok_or_else(|| "The update has not been downloaded".to_string())?;
-
-    if let Some(active) = process_state
-        .0
-        .lock()
-        .map_err(|_| "Dolphin process state is unavailable".to_string())?
-        .as_ref()
-        .cloned()
-    {
-        active.stop_request.store(STOP_LEAVE, Ordering::Release);
-        for _ in 0..160 {
-            let stopped = process_state
-                .0
-                .lock()
-                .map_err(|_| "Dolphin process state is unavailable".to_string())?
-                .is_none();
-            if stopped {
-                break;
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = fs::remove_dir_all(prepared.work_directory);
-        return Err("Automatic ZIP updates are currently available only on Windows".into());
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let executable = std::env::current_exe()
-            .map_err(|error| format!("Could not locate the running client: {error}"))?;
-        let install_directory = executable
-            .parent()
-            .ok_or_else(|| "Could not locate the client installation directory".to_string())?;
-        let executable_name = executable
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| "The client executable name is invalid".to_string())?;
-        let transaction_id = prepared
-            .work_directory
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("brawlback-update")
-            .trim_start_matches("brawlback-update-")
-            .to_string();
-        let updater_path = prepared.work_directory.join("install-update.ps1");
-        let config_path = prepared.work_directory.join("update.json");
-        fs::write(&updater_path, WINDOWS_CLIENT_UPDATER)
-            .map_err(|error| format!("Could not create the update helper: {error}"))?;
-        let config = ClientUpdaterConfig {
-            parent_pid: std::process::id(),
-            install_directory: install_directory.to_string_lossy().into_owned(),
-            archive_path: prepared.archive_path.to_string_lossy().into_owned(),
-            work_directory: prepared.work_directory.to_string_lossy().into_owned(),
-            executable_name: executable_name.to_string(),
-            transaction_id,
-        };
-        fs::write(
-            &config_path,
-            serde_json::to_vec(&config)
-                .map_err(|error| format!("Could not serialize the update instructions: {error}"))?,
-        )
-        .map_err(|error| format!("Could not save the update instructions: {error}"))?;
-
-        Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                updater_path
-                    .to_str()
-                    .ok_or_else(|| "The update helper path is invalid".to_string())?,
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|error| format!("Could not start the update helper: {error}"))?;
-
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(200));
-            app.exit(0);
-        });
-        Ok(())
-    }
 }
 
 #[derive(Clone, Serialize)]
@@ -1984,6 +1481,28 @@ mod managed_contract_tests {
         let enabled = set_ini_value(&disabled, "NetPlay", "EnableInGameChat", "True");
         assert!(enabled.contains("EnableInGameChat = True"));
         assert_eq!(enabled.matches("EnableInGameChat").count(), 1);
+    }
+
+    #[test]
+    fn dolphin_chat_preference_waits_for_setup_and_uses_the_shared_profile() {
+        let root = tempfile::tempdir().unwrap();
+        let user = root.path().join("User");
+        let settings = ClientSettings { enable_in_game_chat: false, ..ClientSettings::default() };
+        persist_dolphin_settings_at(&user, &settings, false).unwrap();
+        assert!(!user.exists(), "first-run saves must leave package defaults importable");
+
+        let packaged = root.path().join("install/User/Config/Dolphin.ini");
+        let active = user.join("Config/Dolphin.ini");
+        fs::create_dir_all(packaged.parent().unwrap()).unwrap();
+        fs::create_dir_all(active.parent().unwrap()).unwrap();
+        fs::write(&packaged, "package defaults").unwrap();
+        fs::write(&active, "[Core]\nCPUThread = True\n[NetPlay]\nNickname = Player\n").unwrap();
+        persist_dolphin_settings_at(&user, &settings, true).unwrap();
+        let contents = fs::read_to_string(&active).unwrap();
+        assert!(contents.contains("CPUThread = True"));
+        assert!(contents.contains("Nickname = Player"));
+        assert!(contents.contains("EnableInGameChat = False"));
+        assert_eq!(fs::read_to_string(packaged).unwrap(), "package defaults");
     }
 
     #[test]
@@ -2867,17 +2386,15 @@ fn game_data_nand_path(game_id: &str, revision: u16) -> Result<PathBuf, String> 
 }
 
 fn bundled_launcher_directory() -> Result<PathBuf, String> {
-    Ok(bundled_dolphin_path()?
-        .parent()
-        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
-        .join("User")
-        .join("Launcher"))
+    dolphin_setup::launcher_directory()
 }
 
 fn game_config_roots() -> Result<GameConfigRoots, String> {
-    #[allow(unused_mut)]
     let mut roots =
         GameConfigRoots::in_directory(&client_directory()?, bundled_launcher_directory().ok());
+    if let Some(client) = CLIENT_PATHS.get() {
+        roots.bundled = client.bundled_configs.clone();
+    }
     // `tauri dev` runs from target/debug, where a hand-copied GameConfigs falls behind the
     // repository. Debug builds read the repository's configs so they always match the source.
     #[cfg(debug_assertions)]
@@ -3378,7 +2895,7 @@ fn dolphin_disc_md5(disc_path: &Path) -> Result<String, String> {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_nanos())
     ));
-    let status = Command::new(bundled_dolphin_path()?)
+    let status = dolphin_setup::command(&bundled_dolphin_path()?)?
         .arg("--brawlback-disc-hash")
         .arg(disc_path)
         .arg("--brawlback-disc-hash-output")
@@ -4473,34 +3990,33 @@ fn validate_save_path(kind: String, path: String) -> Result<String, String> {
     Ok(selected.to_string_lossy().into_owned())
 }
 
+fn migrate_client_data(legacy: &Path, data: &Path) -> Result<(), String> {
+    fs::create_dir_all(data).map_err(|e| e.to_string())?;
+    let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data.join("client-import.lock")).map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    if data.join("portable-client-imported").exists() { return Ok(()); }
+    let settings = data.join("brawlback-client.json");
+    if !settings.exists() && legacy.join("brawlback-client.json").is_file() {
+        let temporary = data.join("brawlback-client.importing");
+        fs::copy(legacy.join("brawlback-client.json"), &temporary).map_err(|e| e.to_string())?;
+        fs::rename(temporary, settings).map_err(|e| e.to_string())?;
+    }
+    for directory in ["GameConfigs", "UserGameConfigs", "Replays", "ReplayData", "GameData"] {
+        dolphin_setup::copy_missing(&legacy.join(directory), &data.join(directory))?;
+    }
+    fs::write(data.join("portable-client-imported"), b"1").map_err(|e| e.to_string())
+}
+
 fn client_state_path() -> Result<PathBuf, String> {
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let directory = executable
-        .parent()
-        .ok_or_else(|| "Could not determine the client executable directory".to_string())?;
-    Ok(directory.join("brawlback-client.json"))
+    Ok(client_directory()?.join("brawlback-client.json"))
 }
 
 fn bundled_dolphin_path() -> Result<PathBuf, String> {
-    let client = std::env::current_exe().map_err(|error| error.to_string())?;
-    let directory = client
-        .parent()
-        .ok_or_else(|| "Could not determine the client executable directory".to_string())?;
-    #[cfg(target_os = "windows")]
-    let dolphin = directory.join("Dolphin").join("Dolphin.exe");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let dolphin = directory.join("Dolphin").join("Dolphin.AppImage");
-
-    if !dolphin.is_file() {
-        return Err(format!(
-            "Bundled Dolphin is missing from {}",
-            directory.join("Dolphin").display()
-        ));
-    }
-    Ok(dolphin)
+    dolphin_setup::executable()
 }
 
 fn client_directory() -> Result<PathBuf, String> {
+    if let Some(client) = CLIENT_PATHS.get() { return Ok(client.data.clone()); }
     std::env::current_exe()
         .map_err(|error| error.to_string())?
         .parent()
@@ -4549,12 +4065,24 @@ fn set_ini_value(contents: &str, section: &str, key: &str, value: &str) -> Strin
 }
 
 fn persist_dolphin_settings(settings: &ClientSettings) -> Result<(), String> {
-    let dolphin = bundled_dolphin_path()?;
-    let config_directory = dolphin
-        .parent()
-        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
-        .join("User")
-        .join("Config");
+    persist_dolphin_settings_at(
+        &dolphin_setup::user_directory()?,
+        settings,
+        bundled_dolphin_path().is_ok(),
+    )
+}
+
+fn persist_dolphin_settings_at(
+    user_directory: &Path,
+    settings: &ClientSettings,
+    dolphin_available: bool,
+) -> Result<(), String> {
+    // First-run settings saves must not create a partial INI before setup imports its defaults.
+    // The frontend saves again when Dolphin becomes ready.
+    if !dolphin_available {
+        return Ok(());
+    }
+    let config_directory = user_directory.join("Config");
     fs::create_dir_all(&config_directory)
         .map_err(|error| format!("Could not create Dolphin's settings folder: {error}"))?;
     let path = config_directory.join("Dolphin.ini");
@@ -4768,11 +4296,25 @@ fn save_client_state(mut state: ClientState) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn configure_dolphin() -> Result<(), String> {
-    let executable = bundled_dolphin_path()?;
-    Command::new(executable)
-        .spawn()
-        .map_err(|error| format!("Could not open Dolphin: {error}"))?;
+fn configure_dolphin(app: tauri::AppHandle, state: State<'_, DolphinProcessState>) -> Result<(), String> {
+    let mut active = state.0.lock().map_err(|e| e.to_string())?;
+    if active.is_some() { return Err("Dolphin is already running".into()); }
+    let mut child = dolphin_setup::command(&bundled_dolphin_path()?)?.spawn().map_err(|e| e.to_string())?;
+    let stop = Arc::new(AtomicU8::new(STOP_NONE));
+    *active = Some(ActiveDolphinProcess { id: "configure".into(), stop_request: stop.clone(),
+        lifecycle_log_path: dolphin_setup::user_directory()?.join("Logs/brawlback-process-lifecycle.log") });
+    thread::spawn(move || {
+        loop {
+            if stop.load(Ordering::Acquire) != STOP_NONE { let _ = child.kill(); let _ = child.wait(); break; }
+            match child.try_wait() {
+                Ok(None) => thread::sleep(Duration::from_millis(100)),
+                _ => { let _ = child.wait(); break; }
+            }
+        }
+        if let Ok(mut active) = app.state::<DolphinProcessState>().0.lock() {
+            if active.as_ref().is_some_and(|p| p.id == "configure") { active.take(); }
+        }
+    });
     Ok(())
 }
 
@@ -4799,7 +4341,7 @@ async fn refresh_dolphin_game_list(
         let output_path = output_dir.join(format!("game-list-{}.json", std::process::id()));
         let _ = fs::remove_file(&output_path);
 
-        let mut command = Command::new(executable);
+        let mut command = dolphin_setup::command(&executable)?;
         command.arg("--brawlback-game-list").arg(&output_path);
         if !other_games_path.is_empty() {
             command.arg("--brawlback-game-path").arg(&other_games_path);
@@ -5077,11 +4619,7 @@ fn launch_dolphin(
     publish_launch_ticket(&ticket_path, &ticket)?;
     let executable = bundled_dolphin_path()?;
 
-    let dolphin_log_dir = executable
-        .parent()
-        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
-        .join("User")
-        .join("Logs");
+    let dolphin_log_dir = dolphin_setup::user_directory()?.join("Logs");
     let dolphin_log = dolphin_log_dir.join("dolphin.log");
     let lifecycle_log = dolphin_log_dir.join("brawlback-process-lifecycle.log");
     if let Err(error) = fs::remove_file(&dolphin_log) {
@@ -5108,7 +4646,7 @@ fn launch_dolphin(
         ),
     );
 
-    let mut command = Command::new(executable);
+    let mut command = dolphin_setup::command(&executable)?;
     command.arg("--batch");
     let mut child = command
         .arg("--brawlback-ticket")
@@ -5547,17 +5085,13 @@ fn spawn_ticketed_dolphin(
     ticket_path: PathBuf,
     status_path: PathBuf,
 ) -> Result<(), String> {
-    let lifecycle_log = executable
-        .parent()
-        .ok_or_else(|| "Could not determine the bundled Dolphin directory".to_string())?
-        .join("User")
-        .join("Logs")
+    let lifecycle_log = dolphin_setup::user_directory()?.join("Logs")
         .join("brawlback-process-lifecycle.log");
     append_dolphin_lifecycle_log(
         &lifecycle_log,
         &format!("{kind} launch requested id={launch_id}"),
     );
-    let mut command = Command::new(executable);
+    let mut command = dolphin_setup::command(&executable)?;
     command.arg("--batch");
     let mut child = command
         .arg("--brawlback-ticket")
@@ -5637,9 +5171,35 @@ fn spawn_ticketed_dolphin(
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            dolphin_setup::initialize(app)?;
+            if test_player_number_from_args(std::env::args()).is_none() {
+                let legacy = client_directory()?;
+                let data = app.path().app_local_data_dir()?.join("Client");
+                migrate_client_data(&legacy, &data)?;
+                let bundled_configs = app.path()
+                    .resolve("../game-configs", tauri::path::BaseDirectory::Resource)
+                    .ok()
+                    .filter(|path| path.is_dir())
+                    .unwrap_or_else(|| legacy.join(game_config::BUNDLED_ROOT_NAME));
+                let _ = CLIENT_PATHS.set(ClientPaths { data, bundled_configs });
+            }
+            Ok(())
+        })
         .manage(DolphinProcessState::default())
-        .manage(ClientUpdateState::default())
+        .manage(updater::UpdateState::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if updater::install_on_close(window.app_handle()) { api.prevent_close(); }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            dolphin_setup::dolphin_setup_status,
+            dolphin_setup::open_dolphin_user_directory,
+            dolphin_setup::dolphin_picker_options,
+            dolphin_setup::install_dolphin_archive,
+            dolphin_setup::install_dolphin,
+            dolphin_setup::update_dolphin,
             load_client_state,
             test_server_override,
             test_player_number,
@@ -5666,8 +5226,10 @@ pub fn run() {
             launch_replay,
             open_external_url,
             authenticate_with_workos,
-            download_client_update,
-            install_client_update,
+            updater::check_client_update,
+            updater::install_client_update,
+            updater::update_policy,
+            updater::previous_update_result,
             start_peer_ping,
             client_runtime_info,
             write_client_log,
@@ -5676,10 +5238,39 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Brawlback client");
     app.run(|app, event| {
-        if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
-            stop_active_dolphin_for_client_exit(app);
+        if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
+            if code.is_none() && updater::install_on_close(app) { api.prevent_exit(); }
+            else { stop_active_dolphin_for_client_exit(app); }
         }
     });
 }
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rand::RngCore;
+
+#[cfg(test)]
+mod data_migration_tests {
+    use super::*;
+    #[test]
+    fn migration_preserves_existing_data_and_is_repeatable() {
+        let root = std::env::temp_dir().join(format!("brawlback-client-migration-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let legacy = root.join("legacy");
+        let managed = root.join("managed");
+        fs::create_dir_all(legacy.join("UserGameConfigs/custom")).unwrap();
+        fs::create_dir_all(managed.join("UserGameConfigs/custom")).unwrap();
+        fs::write(legacy.join("brawlback-client.json"), "portable settings").unwrap();
+        fs::write(managed.join("brawlback-client.json"), "managed settings").unwrap();
+        fs::write(legacy.join("UserGameConfigs/custom/game.json"), "original config").unwrap();
+        fs::write(managed.join("UserGameConfigs/custom/game.json"), "edited config").unwrap();
+        fs::create_dir_all(legacy.join("Replays")).unwrap();
+        fs::write(legacy.join("Replays/game.npr"), "replay").unwrap();
+        migrate_client_data(&legacy, &managed).unwrap();
+        assert_eq!(fs::read_to_string(managed.join("brawlback-client.json")).unwrap(), "managed settings");
+        assert_eq!(fs::read_to_string(managed.join("UserGameConfigs/custom/game.json")).unwrap(), "edited config");
+        assert_eq!(fs::read_to_string(managed.join("Replays/game.npr")).unwrap(), "replay");
+        fs::remove_file(managed.join("Replays/game.npr")).unwrap();
+        migrate_client_data(&legacy, &managed).unwrap();
+        assert!(!managed.join("Replays/game.npr").exists());
+        assert!(legacy.join("Replays/game.npr").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+}

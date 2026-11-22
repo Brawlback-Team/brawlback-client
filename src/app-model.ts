@@ -4,18 +4,29 @@ export type GameId = string;
 export type AuthMode = "login" | "register";
 export type ActiveView = "lobby" | "replays";
 
-export interface ClientUpdate {
+export interface LauncherUpdateStatus {
+  phase: "idle" | "checking" | "downloading" | "ready" | "installing" | "current" | "error";
   version: string;
-  downloadUrl: string;
-  sha256: string;
-  size: number;
-  publishedAt: string;
+  downloaded: number;
+  total: number;
+  message: string | null;
 }
-export interface ClientUpdateProgress {
+
+export interface DolphinSetupProgress {
+  phase: "resolving" | "downloading" | "installing";
   downloaded: number;
   total: number;
 }
-export type ClientUpdatePhase = "prompt" | "downloading" | "installing";
+export type DolphinSetupPhase = DolphinSetupProgress["phase"] | "checking" | "prompt" | "ready" | "error";
+
+export interface DolphinSetupStatus {
+  ready: boolean;
+  version: string | null;
+  problem: string | null;
+  updateMode: "latest" | "manual" | "portable";
+  applicationPath: string;
+  userDirectory: string;
+}
 
 /** Bytes a zipped config export has written so far, out of its total. */
 export interface GameConfigExportProgress {
