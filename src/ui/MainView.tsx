@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import BrawlbackFullLogo from "../assets/brawlback-full-logo.svg?react";
 import {
   gameName,
@@ -16,12 +16,7 @@ import type { Availability, GameLobbyState, GameLobbySummary, IncomingChallenge,
 import { Modal, ModalHeader } from "./dialogs/ModalBase";
 import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
 
-
-const clientVersion = __APP_VERSION__;
-
 export interface MainViewProps {
-  dolphinVersion?: string | null;
-  updatesButton?: ReactNode;
   user: User;
   connected: boolean;
   activeView: ActiveView;
@@ -76,7 +71,6 @@ export interface MainViewProps {
   onLatencyOverrideChange: (override: { enabled: boolean; delay: number; rollback: number }) => void;
   onMaximumMatchPingChange: (pingMs: number) => void;
   onToggleQueue: () => void;
-  onOpenSetup: () => void;
   onRetryLaunch: () => void;
   onLeaveMatch: () => void;
   onPlayOffline: () => void;
@@ -233,23 +227,14 @@ function Sidebar(props: MainViewProps) {
           <strong><CountryFlag code={props.user.country_code} />{props.user.display_name}</strong>
           <small>You</small>
         </div>
-        <div className="profile-tools">
-          {props.updatesButton}
-          <button className="profile-settings" onClick={props.onOpenSettings} aria-label="Settings" title="Settings">
-            <Icon name="settings" />
-          </button>
-        </div>
+        <button className="profile-settings" onClick={props.onOpenSettings} aria-label="Settings" title="Settings">
+          <Icon name="settings" />
+        </button>
       </div>
       <div className="profile-undercontainer">
         <div className="profile-actions">
           <button className="profile-exit" onClick={props.onSignOut}>Sign out</button>
         </div>
-        <dl className="profile-versions" aria-label="Installed versions">
-          <dt>Client version</dt>
-          <dd title={clientVersion}>v{clientVersion}</dd>
-          <dt>Dolphin Version</dt>
-          <dd className={props.dolphinVersion ? undefined : "version-unknown"} title={props.dolphinVersion || "Dolphin’s version couldn’t be detected. See Launcher settings for details."}>{props.dolphinVersion || "Unknown"}</dd>
-        </dl>
       </div>
     </div>
   </aside>;
@@ -367,8 +352,8 @@ function MatchPanel(props: MainViewProps) {
           <button
             className={queueActive ? "danger large" : "primary large"}
             disabled={Boolean(props.gameLobby) || offlineActive}
-            onClick={!queueActive && !props.isGameAvailable(props.queueGame) ? props.onOpenSetup : props.onToggleQueue}
-          >{queueActive ? "Cancel search" : props.isGameAvailable(props.queueGame) ? "Find match" : "Set Game Path"}</button>
+            onClick={props.onToggleQueue}
+          >{queueActive ? "Cancel search" : props.isGameAvailable(props.queueGame) ? "Find match" : "Game files missing"}</button>
         </> : <>
           <div className="roster">{props.match.players.map((player) => <div key={player.player_id}><span>P{player.seat}</span><strong>{player.display_name}</strong></div>)}</div>
           {props.launchState === "launching" && <p className="hint">Opening the game<AnimatedDots /></p>}
@@ -418,8 +403,8 @@ function MatchPanel(props: MainViewProps) {
       <button
         className="primary large"
         disabled={queueActive || unavailableDuringGame}
-        onClick={props.isGameAvailable(props.queueGame) ? props.onPlayOffline : props.onOpenSetup}
-      >{props.offlineLaunchState === "launching" ? <>Starting offline game<AnimatedDots /></> : props.offlineLaunchState === "running" ? "Offline game running" : props.isGameAvailable(props.queueGame) ? "Play offline" : "Set Game Path"}</button>
+        onClick={props.onPlayOffline}
+      >{props.offlineLaunchState === "launching" ? <>Starting offline game<AnimatedDots /></> : props.offlineLaunchState === "running" ? "Offline game running" : props.isGameAvailable(props.queueGame) ? "Play offline" : "Game files missing"}</button>
     </section>}
   </aside>;
 }

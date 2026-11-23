@@ -44,14 +44,14 @@ fn fixture(root: &Path, platform: Platform) {
 
 fn release() -> Release {
     Release {
-        tag_name: "stable".into(),
+        tag_name: "v1.2.3".into(),
         prerelease: false,
         draft: false,
-        assets: ["Windows", "Linux", "macOS"]
+        assets: ["windows", "linux", "macos"]
             .into_iter()
             .map(|platform| Asset {
                 id: 42,
-                name: format!("Brawlback-Dolphin-{platform}-x86_64.zip"),
+                name: format!("Brawlback-1.2.3-{platform}-x86_64-complete.zip"),
                 size: 100,
                 digest: Some(format!("sha256:{}", "a".repeat(64))),
             })
@@ -66,7 +66,7 @@ fn selects_matching_stable_release_and_rejects_incompatible_packages() {
         assert!(select_asset(&release, platform, "x86_64")
             .unwrap()
             .name
-            .contains(platform.label()));
+            .contains(platform.release_name()));
     }
     assert!(select_asset(&release, Platform::Mac, "aarch64").is_ok());
     assert!(select_asset(&release, Platform::Linux, "aarch64").is_err());
@@ -830,4 +830,69 @@ fn a_briefly_retained_write_handle_does_not_fail_the_startup_check() {
     let version = probe_executable(&executable, &temp.0, Platform::Linux).unwrap();
     release.join().unwrap();
     assert_eq!(version.as_deref(), Some("60cf1c7"));
+}
+
+#[test]
+fn bundled_portable_dolphin_is_detected_with_lowercase_user_folder() {
+    let temp = Temp::new();
+    let client_dir = temp.0.join("client");
+    assert!(!has_bundled_dolphin_at(&client_dir, Platform::Windows));
+
+    write(&client_dir.join("Dolphin/Dolphin.exe"), b"exe");
+    write(&client_dir.join("Dolphin/Sys/placeholder"), b"sys");
+    write(
+        &client_dir.join("Dolphin/user/Launcher/Project+ Netplay Launcher.dol"),
+        b"dol",
+    );
+    assert!(has_bundled_dolphin_at(&client_dir, Platform::Windows));
+}
+
+#[test]
+fn extracts_dolphin_from_windows_vps_release_zip_with_backslash_entries() {
+    let temp = Temp::new();
+    let zip_path = temp.0.join("brawlback-latest-windows-x64.zip");
+    archive(
+        &zip_path,
+        &[
+            ("Brawlback Client\\Brawlback Client.exe", b"client"),
+            ("Brawlback Client\\GameConfigs\\README.md", b"readme"),
+            ("Brawlback Client\\Dolphin\\Dolphin.exe", b"dolphin"),
+            ("Brawlback Client\\Dolphin\\Sys\\placeholder", b"sys"),
+            (
+                "Brawlback Client\\Dolphin\\user\\Launcher\\Project+ Netplay Launcher.dol",
+                b"dol",
+            ),
+        ],
+    );
+    let unpacked = temp.0.join("unpacked");
+    extract_vps_dolphin_zip(&zip_path, &unpacked).unwrap();
+    validate_package(&unpacked.join("Dolphin"), Platform::Windows).unwrap();
+    assert!(!unpacked.join("Brawlback Client.exe").exists());
+    assert!(!unpacked.join("GameConfigs").exists());
+}
+
+#[test]
+fn extracts_dolphin_from_complete_client_release_without_installing_other_payloads() {
+    let temp = Temp::new();
+    let zip_path = temp.0.join("Brawlback-1.2.3-windows-x86_64-complete.zip");
+    archive(
+        &zip_path,
+        &[
+            ("Brawlback Client/Brawlback Client.exe", b"client"),
+            ("Brawlback Client/GameConfigs/README.md", b"readme"),
+            ("Brawlback Client/Dolphin/Dolphin.exe", b"dolphin"),
+            ("Brawlback Client/Dolphin/Sys/placeholder", b"sys"),
+            (
+                "Brawlback Client/Dolphin/User/Launcher/Project+ Netplay Launcher.dol",
+                b"dol",
+            ),
+        ],
+    );
+    let unpacked = temp.0.join("unpacked");
+    extract_package(&zip_path, &unpacked, "Brawlback Client").unwrap();
+    validate_package(
+        &unpacked.join("Brawlback Client/Dolphin"),
+        Platform::Windows,
+    )
+    .unwrap();
 }

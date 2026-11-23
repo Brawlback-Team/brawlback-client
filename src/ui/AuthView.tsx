@@ -21,10 +21,9 @@ export interface AuthViewProps {
   onSubmit: (mode: AuthMode, displayName?: string) => Promise<void>;
   children?: React.ReactNode;
   dolphinCard?: React.ReactNode;
-  updatesButton?: React.ReactNode;
 }
 
-export function AuthView({ mode, error, onModeChange, onSubmit, children, dolphinCard, updatesButton }: AuthViewProps) {
+export function AuthView({ mode, error, onModeChange, onSubmit, children, dolphinCard }: AuthViewProps) {
   const [submitting, setSubmitting] = useState(false);
   const [displayName, setDisplayName] = useState("");
 
@@ -42,7 +41,6 @@ export function AuthView({ mode, error, onModeChange, onSubmit, children, dolphi
       <h1 className="brand-full-logo"><BrawlbackFullLogo role="img" aria-label="Brawlback" /></h1>
       <p className="brand-deck">Rollback play for Wii and GameCube.</p>
       {dolphinCard}
-      {updatesButton}
     </section>
     <section className="auth-panel">
       <div key={mode} className={`auth-card auth-card-${mode}`}>

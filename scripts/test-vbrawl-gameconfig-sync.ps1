@@ -67,15 +67,9 @@ try {
 
     New-Item -ItemType Directory -Path $emptyTargetWithoutSd -Force | Out-Null
     Write-TestFile (Join-Path $emptyTargetWithoutSd 'game.json') '{"schema_version":2,"key":"brawl","game_id":"ID-vBrawl Netplay Launcher"}'
-    $missingSdRejected = $false
-    try {
-        & $syncScript -ArchivePath $archiveWithoutSd -TargetDirectory $emptyTargetWithoutSd -SevenZipPath $sevenZip
-    }
-    catch {
-        $missingSdRejected = $_.Exception.Message -like '*no existing SD image is available*'
-    }
-    if (-not $missingSdRejected) {
-        throw 'A release archive without an SD image was accepted without an existing local image.'
+    & $syncScript -ArchivePath $archiveWithoutSd -TargetDirectory $emptyTargetWithoutSd -SevenZipPath $sevenZip
+    if (Test-Path -LiteralPath (Join-Path $emptyTargetWithoutSd 'vBrawl_V4.raw')) {
+        throw 'Synchronization invented an SD image that was absent from both the release and target.'
     }
 
     Write-Host 'vBrawl Netplay GameConfig synchronization test passed.'

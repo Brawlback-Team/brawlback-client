@@ -6,7 +6,7 @@ import { AuthView } from "./AuthView";
 import { DolphinSetup } from "./DolphinSetup";
 import { MainView, type MainViewProps } from "./MainView";
 import { CreateLobbyDialog, PasswordLobbyDialog } from "./dialogs/LobbyDialogs";
-import { UpdatesButton, UpdatesPanel } from "./UpdatesPanel";
+import { UpdatesPanel } from "./UpdatesPanel";
 import { SettingsDialog, type GameConfigSettingsProps } from "./dialogs/SettingsDialog";
 import { GameSetup, type SetupCallbacks } from "./dialogs/SetupWizard";
 
@@ -182,8 +182,6 @@ export function DesignGallery() {
   }
 
   const mainProps: MainViewProps = {
-    dolphinVersion: "60cf1c7",
-    updatesButton: <UpdatesButton onOpen={() => choose("update")} />,
     user: self,
     connected: true,
     activeView,
@@ -246,7 +244,6 @@ export function DesignGallery() {
     onMaximumMatchPingChange: (maximumMatchPingMs) => setSettings((current) => ({ ...current, maximumMatchPingMs })),
     onToggleQueue: () => undefined,
     onPlayOffline: () => undefined,
-    onOpenSetup: () => choose("setup-iso"),
     onRetryLaunch: () => undefined,
     onLeaveMatch: () => undefined,
     onGameLobbyFilterChange: () => undefined,
@@ -278,7 +275,7 @@ export function DesignGallery() {
     {scenario === "setup-games" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" displayName={self.display_name} settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
     {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
-    {scenario === "update" && <UpdatesPanel status={{ phase: "downloading", version: "0.2.0", downloaded: 62, total: 100, message: null }} dolphinWarning="" busy={false} onCheck={() => undefined} onInstall={() => undefined} onClose={() => choose("play")} />}
+    {scenario === "update" && <UpdatesPanel status={{ phase: "downloading", version: "0.2.0", downloaded: 62, total: 100, message: null }} dolphinWarning="" busy={false} onInstall={() => undefined} onClose={() => choose("play")} />}
   </>;
 
   const picker =

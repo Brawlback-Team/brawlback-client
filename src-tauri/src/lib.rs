@@ -21,6 +21,7 @@ mod game_config;
 mod game_titles;
 mod dolphin_setup;
 mod updater;
+mod vps_release;
 
 use game_config::{
     validate_game_config_identity, GameConfigCatalog, GameConfigCatalogView, GameConfigDocument,
@@ -4015,13 +4016,25 @@ fn bundled_dolphin_path() -> Result<PathBuf, String> {
     dolphin_setup::executable()
 }
 
-fn client_directory() -> Result<PathBuf, String> {
-    if let Some(client) = CLIENT_PATHS.get() { return Ok(client.data.clone()); }
+pub(crate) fn executable_directory() -> Result<PathBuf, String> {
     std::env::current_exe()
         .map_err(|error| error.to_string())?
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| "Could not determine the client executable directory".to_string())
+}
+
+pub(crate) fn configured_server_url() -> Option<String> {
+    let path = client_state_path().ok()?;
+    let encoded = fs::read(path).ok()?;
+    let state: ClientState = serde_json::from_slice(&encoded).ok()?;
+    let trimmed = state.settings.server_url.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn client_directory() -> Result<PathBuf, String> {
+    if let Some(client) = CLIENT_PATHS.get() { return Ok(client.data.clone()); }
+    executable_directory()
 }
 
 fn set_ini_value(contents: &str, section: &str, key: &str, value: &str) -> String {
@@ -5195,6 +5208,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             dolphin_setup::dolphin_setup_status,
+            dolphin_setup::dolphin_download_available,
             dolphin_setup::open_dolphin_user_directory,
             dolphin_setup::dolphin_picker_options,
             dolphin_setup::install_dolphin_archive,

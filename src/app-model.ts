@@ -5,7 +5,7 @@ export type AuthMode = "login" | "register";
 export type ActiveView = "lobby" | "replays";
 
 export interface LauncherUpdateStatus {
-  phase: "idle" | "checking" | "downloading" | "ready" | "installing" | "current" | "error";
+  phase: "idle" | "checking" | "downloading" | "ready" | "installing" | "current" | "unavailable" | "error";
   version: string;
   downloaded: number;
   total: number;

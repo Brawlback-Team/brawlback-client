@@ -3,13 +3,14 @@ import type { DolphinGame, DolphinSetupStatus, GameConfigCatalog, SetupKind } fr
 import { internalResolutionLabel, normalizeBrawlTag } from "../../app-model";
 import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, User, VideoBackend } from "../../types";
 import { countries } from "../../countries";
-import { DolphinCard } from "../DolphinCard";
 import { GameConfigSettings, type GameConfigCallbacks } from "../GameConfigSettings";
 import { Modal, ModalHeader, useClosingTransition } from "./ModalBase";
 import type { SetupCallbacks } from "./SetupWizard";
 import { AnimatedDots, Icon, SettingsToggle, ThemeToggle, UserAvatar, type IconName } from "../shared";
 
-export type SettingsSection = "profile" | "launcher" | "netplay" | "controllers" | "graphics" | "game-files" | "configs" | "debug";
+const clientVersion = __APP_VERSION__;
+
+export type SettingsSection = "profile" | "netplay" | "controllers" | "graphics" | "game-files" | "configs" | "debug";
 
 export interface GameConfigSettingsProps {
   catalog: GameConfigCatalog;
@@ -27,9 +28,6 @@ export interface SettingsDialogProps {
   initialSection?: SettingsSection;
   settings: ClientSettings;
   dolphin: DolphinSetupStatus | null;
-  dolphinBusy?: boolean;
-  onChangeDolphinVersion?: () => void;
-  onUseLatestDolphin?: () => void;
   onOpenDolphinUserFolder: () => Promise<void>;
   onChange: (settings: ClientSettings) => void;
   onUpdateProfile: (changes: ProfileChanges) => Promise<void>;
@@ -44,7 +42,6 @@ export interface SettingsDialogProps {
 type ToggleSetting = "saveReplays" | "enableInGameChat" | "disableProjectPlusMusic" | "enableDeepLogging" | "startFullscreen" | "enableNetplayReplays" | "enableRandomInputs" | "remoteRamMatch";
 
 const settingsMenu: ReadonlyArray<readonly [SettingsSection, string, IconName]> = [
-  ["launcher", "Launcher", "settings"],
   ["netplay", "Netplay", "gamepad"],
   ["controllers", "Controllers", "gamepad"],
   ["graphics", "Graphics", "display"],
@@ -58,9 +55,6 @@ export function SettingsDialog({
   initialSection = "netplay",
   settings,
   dolphin,
-  dolphinBusy,
-  onChangeDolphinVersion,
-  onUseLatestDolphin,
   onOpenDolphinUserFolder,
   onChange,
   onUpdateProfile,
@@ -178,18 +172,6 @@ export function SettingsDialog({
         <section className="settings-page" key={section}>
           {section === "profile" ? (
             <ProfileSettings user={user} onUpdate={onUpdateProfile} onOpenGravatar={onOpenGravatar} onError={setActionError} />
-          ) : section === "launcher" ? (
-            <>
-              <div><h3>Launcher</h3></div>
-              <DolphinCard installation={dolphin} busy={dolphinBusy} onChangeVersion={onChangeDolphinVersion} onUseLatest={onUseLatestDolphin} />
-              <div className="settings-file-row">
-                <label htmlFor={`${titleId}-dolphin-user-folder`}>Dolphin user folder</label>
-                <div className="settings-file-value">
-                  <input id={`${titleId}-dolphin-user-folder`} readOnly value={dolphin?.userDirectory ?? ""} placeholder="Not set up" title={dolphin?.userDirectory} />
-                  <button type="button" disabled={!dolphin?.userDirectory || openingUserFolder} onClick={() => void openUserFolder()}>{openingUserFolder ? <>Opening<AnimatedDots /></> : "Open User Folder"}</button>
-                </div>
-              </div>
-            </>
           ) : section === "netplay" ? (
             <>
               <div><h3>Netplay</h3></div>
@@ -310,6 +292,10 @@ export function SettingsDialog({
               {toggle("Enable Netplay Replays", "enableNetplayReplays")}
               {toggle("Enable Random Inputs", "enableRandomInputs")}
               {toggle("Remote RAM Match", "remoteRamMatch")}
+              <div className="settings-debug-meta">
+                <button type="button" className="text-button" disabled={!dolphin?.userDirectory || openingUserFolder} onClick={() => void openUserFolder()}>{openingUserFolder ? <>Opening<AnimatedDots /></> : "Open Dolphin user folder"}</button>
+                <small>Client v{clientVersion}</small>
+              </div>
             </>
           )}
           {actionError && <p className="error">{actionError}</p>}

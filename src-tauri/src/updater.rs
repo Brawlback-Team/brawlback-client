@@ -1,4 +1,6 @@
-//! Launcher updates from the latest stable GitHub release. Downloading never replaces the running installation.
+//! Launcher updates from the latest stable GitHub release, with a Windows-only VPS fallback
+//! when GitHub CI/CD releases are unavailable. Downloading never replaces the running installation.
+use semver::Version;
 use serde::Serialize;
 use std::{
     fs,
@@ -10,7 +12,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, State};
 mod package;
-use package::Prepared;
+use package::{PackageKind, PlatformRelease, Prepared};
 
 #[derive(Default)]
 pub struct UpdateState {
@@ -87,7 +89,10 @@ fn verification_message(expected: &str, actual: &str) -> String {
 }
 
 #[tauri::command]
-pub async fn check_client_update(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn check_client_update(
+    app: tauri::AppHandle,
+    server_url: Option<String>,
+) -> Result<(), String> {
     let state = app.state::<UpdateState>();
     if state.checking.swap(true, Ordering::SeqCst) {
         return Ok(());
@@ -104,62 +109,216 @@ pub async fn check_client_update(app: tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     }
     emit(&app, "checking", "", 0, 0, None);
-    let result = check_and_download(&app).await;
+    let result = check_and_download(&app, server_url).await;
     if let Err(error) = &result {
         emit(&app, "error", "", 0, 0, Some(error.clone()));
     }
     result
 }
 
-async fn check_and_download(app: &tauri::AppHandle) -> Result<(), String> {
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Read;
-        let repository = option_env!("BRAWLBACK_CLIENT_REPOSITORY").unwrap_or("Brawlback-Team/brawlback-client");
-        if repository.split('/').count() != 2 || repository.split('/').any(|part| part.is_empty())
-            || !repository.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b)) {
-            return Err("Invalid launcher release repository".into());
+enum ResolvedUpdate {
+    Current,
+    Unavailable,
+    Download {
+        version: String,
+        filename: String,
+        size: u64,
+        sha256: String,
+        kind: PackageKind,
+        request: reqwest::blocking::RequestBuilder,
+    },
+}
+
+fn try_github_update(
+    repository: &str,
+    current_version: &str,
+    os: &str,
+    arch: &str,
+) -> Option<ResolvedUpdate> {
+    use std::io::Read;
+    if repository.split('/').count() != 2
+        || repository.split('/').any(|part| part.is_empty())
+        || !repository
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b))
+    {
+        return None;
+    }
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(concat!("Brawlback/", env!("CARGO_PKG_VERSION")))
+        .https_only(true)
+        .timeout(Duration::from_secs(30))
+        .build()
+        .ok()?;
+    let token = std::env::var("BRAWLBACK_CLIENT_GITHUB_TOKEN")
+        .ok()
+        .filter(|t| !t.trim().is_empty());
+    let mut request = client.get(format!(
+        "https://api.github.com/repos/{repository}/releases/latest"
+    ));
+    if let Some(token) = &token {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let release: package::Release = response.json().ok()?;
+    match package::select_for_platform(&release, current_version, os, arch) {
+        PlatformRelease::Current => Some(ResolvedUpdate::Current),
+        PlatformRelease::Unavailable => None,
+        PlatformRelease::Available {
+            version,
+            asset,
+            checksums,
+        } => {
+            let mut text = String::new();
+            package::asset_request(&client, repository, checksums, token.as_deref())
+                .ok()?
+                .send()
+                .ok()?
+                .error_for_status()
+                .ok()?
+                .take(64 * 1024 + 1)
+                .read_to_string(&mut text)
+                .ok()?;
+            if text.len() > 64 * 1024 {
+                return None;
+            }
+            let sha256 = package::checksum(&text, &asset.name).ok()?;
+            let download_request =
+                package::asset_request(&client, repository, asset, token.as_deref()).ok()?;
+            Some(ResolvedUpdate::Download {
+                version,
+                filename: asset.name.clone(),
+                size: asset.size,
+                sha256,
+                kind: PackageKind::Standard,
+                request: download_request,
+            })
         }
-        let client = reqwest::blocking::Client::builder()
-            .user_agent(concat!("Brawlback/", env!("CARGO_PKG_VERSION")))
-            .https_only(true).timeout(Duration::from_secs(30)).build().map_err(|e| e.to_string())?;
-        let token = std::env::var("BRAWLBACK_CLIENT_GITHUB_TOKEN").ok().filter(|t| !t.trim().is_empty());
-        let mut request = client.get(format!("https://api.github.com/repos/{repository}/releases/latest"));
-        if let Some(token) = &token { request = request.bearer_auth(token); }
-        let release: package::Release = request.send().map_err(|e| e.to_string())?
-            .error_for_status().map_err(|_| "No accessible stable launcher release. Check repository access and release publication.".to_string())?
-            .json().map_err(|e| e.to_string())?;
-        let Some((version, asset, checksums)) = package::select(&release, env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)? else {
-            emit(&app, "current", "", 0, 0, None); return Ok(());
+    }
+}
+
+fn try_vps_windows_update(
+    server_url: Option<&str>,
+    current_version: &str,
+    os: &str,
+    arch: &str,
+) -> Option<ResolvedUpdate> {
+    if os != "windows" || arch != "x86_64" {
+        return None;
+    }
+    let url = server_url.map(str::trim).filter(|value| !value.is_empty())?;
+    let vps = crate::vps_release::fetch_latest_windows(url).ok()??;
+    let candidate = Version::parse(&vps.version).ok()?;
+    let current = Version::parse(current_version).ok()?;
+    if candidate <= current {
+        return Some(ResolvedUpdate::Current);
+    }
+    let parsed_url = reqwest::Url::parse(&vps.download_url).ok()?;
+    let client = crate::vps_release::client_for_url(&parsed_url, Duration::from_secs(600)).ok()?;
+    Some(ResolvedUpdate::Download {
+        version: vps.version,
+        filename: vps.filename,
+        size: vps.size,
+        sha256: vps.sha256,
+        kind: PackageKind::WindowsPortableZip,
+        request: client.get(parsed_url),
+    })
+}
+
+async fn check_and_download(
+    app: &tauri::AppHandle,
+    server_url: Option<String>,
+) -> Result<(), String> {
+    let app = app.clone();
+    let effective_server = server_url
+        .filter(|value| !value.trim().is_empty())
+        .or_else(super::configured_server_url);
+    tauri::async_runtime::spawn_blocking(move || {
+        let repository =
+            option_env!("BRAWLBACK_CLIENT_REPOSITORY").unwrap_or("Brawlback-Team/brawlback-client");
+        let current_version = env!("CARGO_PKG_VERSION");
+        let os = std::env::consts::OS;
+        let arch = std::env::consts::ARCH;
+
+        let resolved = try_github_update(repository, current_version, os, arch)
+            .or_else(|| {
+                try_vps_windows_update(effective_server.as_deref(), current_version, os, arch)
+            })
+            .unwrap_or(ResolvedUpdate::Unavailable);
+
+        let (version, filename, size, sha256, kind, download_request) = match resolved {
+            ResolvedUpdate::Current => {
+                emit(&app, "current", "", 0, 0, None);
+                return Ok(());
+            }
+            ResolvedUpdate::Unavailable => {
+                emit(&app, "unavailable", "", 0, 0, None);
+                return Ok(());
+            }
+            ResolvedUpdate::Download {
+                version,
+                filename,
+                size,
+                sha256,
+                kind,
+                request,
+            } => (version, filename, size, sha256, kind, request),
         };
-        let mut text = String::new();
-        package::asset_request(&client, repository, checksums, token.as_deref())?.send().map_err(|e| e.to_string())?
-            .error_for_status().map_err(|e| e.to_string())?.take(64 * 1024 + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
-        if text.len() > 64 * 1024 { return Err("Release checksum file is too large".into()); }
-        let sha256 = package::checksum(&text, &asset.name)?;
-        let cache = app.path().app_data_dir().map_err(|e| e.to_string())?.join("updates");
+
+        let cache = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| e.to_string())?
+            .join("updates");
         fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
         let directory = cache.join(format!("{version}-{sha256}"));
         fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-        let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(directory.join("download.lock")).map_err(|e| e.to_string())?;
-        lock.try_lock().map_err(|_| "Another client is downloading this update; try again shortly")?;
-        let prepared = Prepared { version: version.clone(), path: directory.join(&asset.name), size: asset.size, sha256 };
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(directory.join("download.lock"))
+            .map_err(|e| e.to_string())?;
+        lock.try_lock()
+            .map_err(|_| "Another client is downloading this update; try again shortly")?;
+        let prepared = Prepared {
+            version: version.clone(),
+            path: directory.join(&filename),
+            size,
+            sha256,
+            kind,
+        };
         // Reuse a complete download across restarts, including when install-on-quit is disabled.
         if package::verify(&prepared).is_err() {
-            let work = tempfile::Builder::new().prefix("download-").tempdir_in(&directory).map_err(|e| e.to_string())?;
-            let temporary = work.path().join(&asset.name);
-            package::download(package::asset_request(&client, repository, asset, token.as_deref())?, &temporary, asset.size, &prepared.sha256, |downloaded| {
-                emit(&app, "downloading", &version, downloaded, asset.size, None);
+            emit(&app, "downloading", &version, 0, size, None);
+            let work = tempfile::Builder::new()
+                .prefix("download-")
+                .tempdir_in(&directory)
+                .map_err(|e| e.to_string())?;
+            let temporary = work.path().join(&filename);
+            package::download(download_request, &temporary, size, &prepared.sha256, |downloaded| {
+                emit(&app, "downloading", &version, downloaded, size, None);
             })?;
             // Windows cannot rename over a corrupt cached file. Only remove it after a new
             // download has been fully verified.
-            if prepared.path.exists() { fs::remove_file(&prepared.path).map_err(|e| e.to_string())?; }
+            if prepared.path.exists() {
+                fs::remove_file(&prepared.path).map_err(|e| e.to_string())?;
+            }
             fs::rename(temporary, &prepared.path).map_err(|e| e.to_string())?;
         }
-        *app.state::<UpdateState>().prepared.lock().map_err(|e| e.to_string())? = Some(prepared);
+        *app.state::<UpdateState>()
+            .prepared
+            .lock()
+            .map_err(|e| e.to_string())? = Some(prepared);
         emit(&app, "ready", &version, 0, 0, None);
         Ok(())
-    }).await.map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -285,5 +444,53 @@ mod tests {
             "Updated Brawlback to 1.2.0."
         );
         assert!(verification_message("1.2.0", "1.1.0").contains("did not finish"));
+    }
+    #[test]
+    fn vps_fallback_applies_only_to_windows_x64_and_compares_versions() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            thread,
+        };
+        let hash = "c".repeat(64);
+        let body = format!(
+            r#"{{"version":"0.2.0","filename":"brawlback-latest-windows-x64.zip","sha256":"{hash}","size":4096,"downloadUrl":"/downloads/brawlback-latest-windows-x64.zip"}}"#
+        );
+        let serve = |count: usize, body: String| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let handle = thread::spawn(move || {
+                for _ in 0..count {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut req = [0u8; 4096];
+                    let _ = stream.read(&mut req);
+                    let _ = stream.write_all(response.as_bytes());
+                }
+            });
+            (format!("ws://{addr}"), handle)
+        };
+
+        let (server_url, handle) = serve(2, body);
+        assert!(try_vps_windows_update(Some(&server_url), "0.1.40", "linux", "x86_64").is_none());
+        assert!(try_vps_windows_update(Some(&server_url), "0.1.40", "macos", "x86_64").is_none());
+        assert!(
+            try_vps_windows_update(Some(&server_url), "0.1.40", "windows", "aarch64").is_none()
+        );
+        assert!(matches!(
+            try_vps_windows_update(Some(&server_url), "0.1.40", "windows", "x86_64"),
+            Some(ResolvedUpdate::Download {
+                kind: PackageKind::WindowsPortableZip,
+                ..
+            })
+        ));
+        assert!(matches!(
+            try_vps_windows_update(Some(&server_url), "0.2.0", "windows", "x86_64"),
+            Some(ResolvedUpdate::Current)
+        ));
+        handle.join().unwrap();
     }
 }

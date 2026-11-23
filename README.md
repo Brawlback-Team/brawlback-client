@@ -2,21 +2,27 @@
 
 Desktop matchmaking and Dolphin launcher for Brawlback, built with Tauri, React, and TypeScript.
 
-On first launch, choose **Download** to install Dolphin and its support files.
-The client and Dolphin are fetched separately from their latest stable GitHub releases:
+Stable client releases are complete distributions. Client CI builds the launcher, downloads the
+exact Dolphin release pinned by `release/dolphin-release.json`, verifies it, and publishes complete
+packages for Windows, Linux, and macOS alongside the native installers.
 
-- Dolphin: `Brawlback-Team/Brawlback-Dolphin`. At later startups, Brawlback checks the
-  release and package identity and downloads only when they have changed. A failed check
-  or download keeps the working installation. Updates wait while Dolphin is running.
-- Client: `Brawlback-Team/brawlback-client` (overridable at build time with
-  `BRAWLBACK_CLIENT_REPOSITORY`). Packaged clients check and download in the background.
+On first launch, choose **Download** to install Dolphin from the complete package attached to the
+latest stable `Brawlback-Team/brawlback-client` release. The configured VPS package remains a
+Windows fallback when GitHub or the platform package is unavailable. At later startups, Brawlback
+checks the release identity and downloads only when it has changed. A failed update keeps the
+working installation, and updates wait while Dolphin is running.
+
+The launcher also updates from `Brawlback-Team/brawlback-client` (overridable at build time with
+`BRAWLBACK_CLIENT_REPOSITORY`). Packaged clients check and download in the background.
   Verified updates install when you exit, or through **Updates → Restart to update**.
   Installation waits until games, matchmaking, and file operations have finished.
 
-Dolphin downloads are verified, extracted into staging, and checked for startup before
-activation. Its program and bundled launchers are replaced together; settings and saves
+Dolphin is extracted from the matching complete client package, verified, staged, and checked for
+startup before activation. Its program and bundled launchers are replaced together; settings and saves
 remain in the separate `User/` directory. Client updates use the Windows installer,
-Linux AppImage, or macOS app package and never include Dolphin or the vBrawl SD image.
+Linux AppImage, or macOS app package. Complete release ZIPs also carry Dolphin, GameConfigs,
+and the small GameConfig support files. SD images are intentionally excluded; a game whose
+required SD is missing remains unavailable for matchmaking and offline play.
 The **Updates** icon beside Settings opens update status and controls, including checking both
 sources again after a network failure. A dot marks a client update ready to install. The panel
 opens only when requested; update checks continue in the background.
@@ -63,8 +69,9 @@ download client updates, but do not replace themselves or install updates on exi
 
 The build workflow tests and creates separate Windows, Linux, and macOS client installers.
 CI builds use `Brawlback-Team/brawlback-client` for client updates, including builds made in forks.
-It does not fetch or package Dolphin or vBrawl game data. The config tests use small
-fixtures so builds do not need the SD image.
+Non-PR builds also fetch the pinned Dolphin release and assemble complete packages. They synchronize
+the small vBrawl GameConfig files but exclude its SD image. Tests use small fixtures and never need
+the real SD image.
 
 Update the application version consistently in `package.json`, `package-lock.json`,
 `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json`. Push the

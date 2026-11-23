@@ -1,11 +1,12 @@
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
 const { readVersions, validateVersions } = require("./release.cjs");
-const { checksums, collect, packageName } = require("./updater-release.cjs");
+const { assemble, checksums, collect, completePackageName, packageName } = require("./updater-release.cjs");
 
 const version = validateVersions(readVersions());
 
@@ -20,6 +21,7 @@ function fixture(t) {
   for (const platform of ["windows", "linux", "macos"]) {
     const names = [packageName(version, platform)];
     if (platform === "macos") names.push(`Brawlback-${version}-macos-x86_64.dmg`);
+    names.push(completePackageName(version, platform));
     const assets = names.map((file) => {
       const data = `package for ${file}`;
       writeFileSync(join(directory, file), data);
@@ -33,11 +35,56 @@ function fixture(t) {
 test("complete release checksums are repeatable and cover all installers", (t) => {
   const directory = fixture(t);
   const sums = checksums(directory, `v${version}`);
-  assert.equal(sums.trim().split("\n").length, 4);
+  assert.equal(sums.trim().split("\n").length, 7);
   for (const platform of ["windows", "linux", "macos"]) {
     assert.ok(sums.includes(packageName(version, platform)));
+    assert.ok(sums.includes(completePackageName(version, platform)));
   }
   assert.equal(checksums(directory, `v${version}`), sums);
+});
+
+test("assembles the complete Windows client, Dolphin, and GameConfigs package", (t) => {
+  const directory = tempDirectory(t);
+  const output = join(directory, "assets");
+  const client = join(directory, "brawlback-client.exe");
+  const dolphin = join(directory, "Dolphin");
+  const configs = join(directory, "game-configs");
+  const metadata = join(directory, "dolphin-release.json");
+  writeFileSync(client, "client");
+  mkdirSync(join(dolphin, "User", "Launcher"), { recursive: true });
+  mkdirSync(join(dolphin, "Sys"), { recursive: true });
+  writeFileSync(join(dolphin, "Dolphin.exe"), "dolphin");
+  writeFileSync(join(dolphin, "User", "Launcher", "Project+ Netplay Launcher.dol"), "launcher");
+  mkdirSync(configs, { recursive: true });
+  writeFileSync(join(configs, "README.md"), "configs");
+  mkdirSync(join(configs, "vbrawl"), { recursive: true });
+  writeFileSync(join(configs, "vbrawl", "game.json"), JSON.stringify({ schema_version: 2, game_id: "ID-vBrawl Netplay Launcher", revision: 0, sd_card: "vBrawl_V4.raw" }));
+  writeFileSync(join(configs, "vbrawl", "codes.ini"), "codes");
+  writeFileSync(join(configs, "vbrawl", "vBrawl_V4.raw"), "large sd image fixture");
+  writeFileSync(metadata, JSON.stringify({ repository: "example/dolphin", tag: "v1", commit: "a".repeat(40), sha256: "b".repeat(64) }));
+  mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, packageName(version, "windows")), "installer");
+  const installerHash = createHash("sha256").update("installer").digest("hex");
+  writeFileSync(join(output, "windows.json"), JSON.stringify({
+    version,
+    platform: "windows",
+    assets: [{ file: packageName(version, "windows"), sha256: installerHash }],
+  }));
+  const archive = assemble(client, dolphin, configs, output, "windows", metadata);
+  const listing = execFileSync("cmake", ["-E", "tar", "tf", archive], { encoding: "utf8" }).replaceAll("\\", "/");
+  for (const entry of [
+    "Brawlback Client/Brawlback Client.exe",
+    "Brawlback Client/Dolphin/Dolphin.exe",
+    "Brawlback Client/Dolphin/User/Launcher/Project+ Netplay Launcher.dol",
+    "Brawlback Client/GameConfigs/README.md",
+    "Brawlback Client/GameConfigs/vbrawl/game.json",
+    "Brawlback Client/GameConfigs/vbrawl/codes.ini",
+    "Brawlback Client/.brawlback-release.json",
+  ]) assert.ok(listing.includes(entry), `missing ${entry}`);
+  assert.ok(!listing.includes("Brawlback Client/GameConfigs/vbrawl/vBrawl_V4.raw"), "complete package must not contain GameConfig SD images");
+  const manifest = JSON.parse(readFileSync(join(output, "windows.json"), "utf8"));
+  assert.equal(manifest.assets.length, 2);
+  assert.equal(manifest.assets[1].file, completePackageName(version, "windows"));
 });
 
 test("collects the unsigned Windows installer from the NSIS bundle", (t) => {

@@ -1,5 +1,6 @@
-//! First-run installation and independent stable Dolphin updates. Initial downloads require consent;
-//! later startups check for a newer package, retaining a working installation on failure.
+//! First-run Dolphin installation from the complete Brawlback client release. Initial downloads
+//! require consent; later startups follow the client release and retain a working installation on
+//! failure. The VPS package is a fallback, not a second release channel.
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -15,8 +16,8 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 
-const REPOSITORY: &str = "Brawlback-Team/Brawlback-Dolphin";
-const MAX_PACKAGE: u64 = 1024 * 1024 * 1024;
+const REPOSITORY: &str = "Brawlback-Team/brawlback-client";
+const MAX_PACKAGE: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 4 * MAX_PACKAGE;
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
 
@@ -41,6 +42,13 @@ impl Platform {
             Self::Windows => "Windows",
             Self::Linux => "Linux",
             Self::Mac => "macOS",
+        }
+    }
+    fn release_name(self) -> &'static str {
+        match self {
+            Self::Windows => "windows",
+            Self::Linux => "linux",
+            Self::Mac => "macos",
         }
     }
     fn executable(self) -> &'static str {
@@ -161,12 +169,24 @@ struct Paths {
     launchers: PathBuf,
 }
 
+fn package_user_dir(package: &Path) -> PathBuf {
+    let upper = package.join("User");
+    if upper.is_dir() {
+        return upper;
+    }
+    let lower = package.join("user");
+    if lower.is_dir() {
+        return lower;
+    }
+    upper
+}
+
 fn paths_at(root: &Path, platform: Platform) -> Result<Paths, String> {
     let package = root.join("install");
     Ok(Paths {
         executable: package.join(platform.executable()),
         user: root.join("User"),
-        launchers: package.join("User/Launcher"),
+        launchers: package_user_dir(&package).join("Launcher"),
     })
 }
 
@@ -175,11 +195,12 @@ fn paths() -> Result<Paths, String> {
     match ROOT.get() {
         Some(root) => paths_at(root, platform),
         None => {
-            let package = super::client_directory()?.join("Dolphin");
+            let package = super::executable_directory()?.join("Dolphin");
+            let user = package_user_dir(&package);
             Ok(Paths {
                 executable: package.join(platform.executable()),
-                user: package.join("User"),
-                launchers: package.join("User/Launcher"),
+                launchers: user.join("Launcher"),
+                user,
             })
         }
     }
@@ -229,9 +250,18 @@ fn status_at(root: &Path, platform: Platform) -> SetupStatus {
     status
 }
 
+fn has_bundled_dolphin_at(directory: &Path, platform: Platform) -> bool {
+    validate_package(&directory.join("Dolphin"), platform).is_ok()
+}
+
 pub fn initialize(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    // Each local multiplayer test client keeps its own portable Dolphin and user directory.
-    if super::test_player_number_from_args(std::env::args()).is_none() {
+    // Local multiplayer test clients and portable installs keep their own Dolphin beside the executable.
+    let is_test_player = super::test_player_number_from_args(std::env::args()).is_some();
+    let has_bundled = Platform::current()
+        .ok()
+        .zip(super::executable_directory().ok())
+        .is_some_and(|(platform, dir)| has_bundled_dolphin_at(&dir, platform));
+    if !is_test_player && !has_bundled {
         ROOT.set(app.path().app_local_data_dir()?.join("Dolphin"))
             .map_err(|_| "Dolphin setup was already initialized")?;
     }
@@ -402,7 +432,7 @@ fn setup_status() -> Result<SetupStatus, String> {
             }),
             problem: None,
             update_mode: "portable",
-            application_path: super::client_directory()?
+            application_path: super::executable_directory()?
                 .join("Dolphin")
                 .join(platform.application()),
             user_directory: user_directory()?,
@@ -431,17 +461,50 @@ pub async fn install_dolphin_archive(
 }
 
 #[tauri::command]
-pub async fn install_dolphin(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn dolphin_download_available(server_url: Option<String>) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let platform = Platform::current()?;
+        let effective_server = server_url
+            .filter(|value| !value.trim().is_empty())
+            .or_else(super::configured_server_url);
+        let client = Client::builder()
+            .user_agent("Brawlback-Dolphin-Setup")
+            .https_only(true)
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(resolve_remote_dolphin(
+            &client,
+            platform,
+            std::env::consts::ARCH,
+            effective_server.as_deref(),
+        )
+        .is_some())
+    })
+    .await
+    .map_err(|e| format!("Dolphin release check failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn install_dolphin(
+    app: tauri::AppHandle,
+    server_url: Option<String>,
+) -> Result<(), String> {
     let root = ROOT
         .get()
         .ok_or("Local test clients need a portable Dolphin installation")?
         .clone();
+    let effective_server = server_url
+        .filter(|value| !value.trim().is_empty())
+        .or_else(super::configured_server_url);
     tauri::async_runtime::spawn_blocking(move || {
-        install_mode(
+        install_mode_with_server(
             &root,
             Platform::current()?,
             std::env::consts::ARCH,
             Mode::LatestStable,
+            effective_server.as_deref(),
             &|progress| {
                 let _ = app.emit("dolphin-setup-progress", progress);
             },
@@ -455,16 +518,20 @@ pub async fn install_dolphin(app: tauri::AppHandle) -> Result<(), String> {
 pub async fn update_dolphin(
     app: tauri::AppHandle,
     use_latest: Option<bool>,
+    server_url: Option<String>,
 ) -> Result<Option<String>, String> {
     let Some(root) = ROOT.get().cloned() else {
         return Ok(None);
     };
+    let effective_server = server_url
+        .filter(|value| !value.trim().is_empty())
+        .or_else(super::configured_server_url);
     tauri::async_runtime::spawn_blocking(move || {
         let platform = Platform::current()?;
         if !installed(&root, platform) {
             return Err("Dolphin needs first-time setup".into());
         }
-        let result = install_mode(
+        let result = install_mode_with_server(
             &root,
             platform,
             std::env::consts::ARCH,
@@ -473,6 +540,7 @@ pub async fn update_dolphin(
             } else {
                 Mode::Update
             },
+            effective_server.as_deref(),
             &|progress| {
                 let _ = app.emit("dolphin-setup-progress", progress);
             },
@@ -491,12 +559,16 @@ fn update_result(result: Result<(), String>, usable: bool) -> Result<Option<Stri
     }
 }
 
-fn matches_release(root: &Path, release: &Release, asset: &Asset, digest: &str) -> bool {
+fn matches_release_identity(root: &Path, tag: &str, asset_id: u64, digest: &str) -> bool {
     read_record(root).is_some_and(|record| {
         record.sha256 == digest
-            && (record.from_local_archive
-                || (record.tag == release.tag_name && record.asset_id == asset.id))
+            && (record.from_local_archive || (record.tag == tag && record.asset_id == asset_id))
     })
+}
+
+#[cfg(test)]
+fn matches_release(root: &Path, release: &Release, asset: &Asset, digest: &str) -> bool {
+    matches_release_identity(root, &release.tag_name, asset.id, digest)
 }
 
 fn read_record(root: &Path) -> Option<Installed> {
@@ -533,27 +605,40 @@ fn select_asset<'a>(
     platform: Platform,
     arch: &str,
 ) -> Result<&'a Asset, String> {
-    if release.draft || release.prerelease || release.tag_name.is_empty() {
-        return Err("A published stable Dolphin release is required".into());
+    if release.draft || release.prerelease {
+        return Err("A published stable Brawlback release is required".into());
     }
-    let arch = if arch == "aarch64" { "arm64" } else { arch };
-    let name = format!("Brawlback-Dolphin-{}-{arch}.zip", platform.label());
-    let mut matches: Vec<_> = release
+    let version = semver::Version::parse(
+        release
+            .tag_name
+            .strip_prefix('v')
+            .unwrap_or(&release.tag_name),
+    )
+    .map_err(|_| "The Brawlback release tag is not a stable version")?;
+    if !version.pre.is_empty() || !version.build.is_empty() {
+        return Err("A published stable Brawlback release is required".into());
+    }
+    // Current macOS distributions are Intel builds and run on Apple Silicon through Rosetta.
+    let package_arch = if platform == Platform::Mac && arch == "aarch64" {
+        "x86_64"
+    } else {
+        arch
+    };
+    if package_arch != "x86_64" {
+        return Err(format!("No complete Brawlback package supports {arch}"));
+    }
+    let name = format!(
+        "Brawlback-{version}-{}-{package_arch}-complete.zip",
+        platform.release_name()
+    );
+    let matches: Vec<_> = release
         .assets
         .iter()
         .filter(|asset| asset.name == name)
         .collect();
-    // Existing macOS releases are Intel builds; Apple Silicon runs them using Rosetta.
-    if matches.is_empty() && platform == Platform::Mac && arch == "arm64" {
-        matches = release
-            .assets
-            .iter()
-            .filter(|a| a.name == "Brawlback-Dolphin-macOS-x86_64.zip")
-            .collect();
-    }
     if matches.len() != 1 {
         return Err(format!(
-            "The latest Dolphin release has no matching {} {arch} package",
+            "The latest Brawlback release has no complete {} {arch} package",
             platform.label()
         ));
     }
@@ -567,7 +652,7 @@ fn select_asset<'a>(
 fn request(client: &Client, path: &str) -> reqwest::blocking::RequestBuilder {
     // Construct API URLs here; never send the optional private-repository token to arbitrary URLs.
     let request = client.get(format!("https://api.github.com/repos/{REPOSITORY}/{path}"));
-    match std::env::var("BRAWLBACK_DOLPHIN_GITHUB_TOKEN")
+    match std::env::var("BRAWLBACK_CLIENT_GITHUB_TOKEN")
         .ok()
         .filter(|value| !value.trim().is_empty())
     {
@@ -583,12 +668,15 @@ fn checksum(client: &Client, release: &Release, asset: &Asset) -> Result<String,
             .ok_or("Unsupported Dolphin package checksum")?
             .to_string()
     } else {
-        let name = format!("{}.sha256", asset.name);
+        let name = "SHA256SUMS";
         let sidecar = release
             .assets
             .iter()
             .find(|a| a.name == name)
-            .ok_or("Dolphin checksum is missing")?;
+            .ok_or("Brawlback release checksums are missing")?;
+        if sidecar.size == 0 || sidecar.size > 64 * 1024 {
+            return Err("Invalid Brawlback checksum file".into());
+        }
         let response = request(client, &format!("releases/assets/{}", sidecar.id))
             .header("Accept", "application/octet-stream")
             .timeout(Duration::from_secs(30))
@@ -597,17 +685,23 @@ fn checksum(client: &Client, release: &Release, asset: &Asset) -> Result<String,
             .map_err(|e| e.to_string())?;
         let mut text = String::new();
         response
-            .take(4097)
+            .take(64 * 1024 + 1)
             .read_to_string(&mut text)
             .map_err(|e| e.to_string())?;
-        if text.len() > 4096 {
-            return Err("Invalid Dolphin checksum file".into());
+        if text.len() > 64 * 1024 {
+            return Err("Invalid Brawlback checksum file".into());
         }
-        let parts: Vec<_> = text.split_whitespace().collect();
-        if parts.len() != 2 || parts[1].trim_start_matches('*') != asset.name {
-            return Err("The checksum does not identify the Dolphin package".into());
+        let matches: Vec<_> = text
+            .lines()
+            .filter_map(|line| {
+                let (digest, file) = line.split_once(char::is_whitespace)?;
+                (file.trim().trim_start_matches('*') == asset.name).then_some(digest)
+            })
+            .collect();
+        if matches.len() != 1 {
+            return Err("The checksum does not identify the complete Brawlback package".into());
         }
-        parts[0].to_string()
+        matches[0].to_string()
     };
     if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid Dolphin SHA-256 checksum".into());
@@ -682,11 +776,82 @@ fn setup_lock(root: &Path) -> Result<LockFile, String> {
     Ok(lock)
 }
 
+enum RemoteDolphin {
+    GitHub {
+        tag: String,
+        asset_id: u64,
+        size: u64,
+        sha256: String,
+    },
+    Vps(crate::vps_release::VpsRelease),
+}
+
+fn resolve_github_dolphin(
+    client: &Client,
+    platform: Platform,
+    arch: &str,
+) -> Option<RemoteDolphin> {
+    let response = request(client, "releases/latest")
+        .timeout(Duration::from_secs(30))
+        .send()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let release: Release = response.json().ok()?;
+    let asset = select_asset(&release, platform, arch).ok()?;
+    let sha256 = checksum(client, &release, asset).ok()?;
+    let asset_id = asset.id;
+    let size = asset.size;
+    Some(RemoteDolphin::GitHub {
+        tag: release.tag_name,
+        asset_id,
+        size,
+        sha256,
+    })
+}
+
+fn resolve_remote_dolphin(
+    client: &Client,
+    platform: Platform,
+    arch: &str,
+    server_url: Option<&str>,
+) -> Option<RemoteDolphin> {
+    if let Some(github) = resolve_github_dolphin(client, platform, arch) {
+        return Some(github);
+    }
+    // Windows falls back to the VPS latest release when GitHub CI/CD is unavailable.
+    if platform == Platform::Windows && arch == "x86_64" {
+        if let Some(url) = server_url.map(str::trim).filter(|value| !value.is_empty()) {
+            if let Ok(Some(vps)) = crate::vps_release::fetch_latest_windows(url) {
+                return Some(RemoteDolphin::Vps(vps));
+            }
+        }
+    }
+    None
+}
+
+fn matches_vps_release(root: &Path, digest: &str) -> bool {
+    read_record(root).is_some_and(|record| record.sha256 == digest)
+}
+
+#[cfg(test)]
 fn install_mode(
     root: &Path,
     platform: Platform,
     arch: &str,
     mode: Mode,
+    progress: &impl Fn(Progress),
+) -> Result<(), String> {
+    install_mode_with_server(root, platform, arch, mode, None, progress)
+}
+
+fn install_mode_with_server(
+    root: &Path,
+    platform: Platform,
+    arch: &str,
+    mode: Mode,
+    server_url: Option<&str>,
     progress: &impl Fn(Progress),
 ) -> Result<(), String> {
     with_install_work(root, |work| {
@@ -696,7 +861,9 @@ fn install_mode(
         if mode == Mode::Update && read_record(root).is_some_and(|record| record.is_pinned()) {
             return Ok(());
         }
-        report(progress, "resolving");
+        if mode != Mode::Update {
+            report(progress, "resolving");
+        }
         let client = Client::builder()
             .user_agent("Brawlback-Dolphin-Setup")
             .https_only(true)
@@ -704,57 +871,96 @@ fn install_mode(
             .timeout(Duration::from_secs(1800))
             .build()
             .map_err(|e| e.to_string())?;
-        let response = request(&client, "releases/latest")
-            .timeout(Duration::from_secs(30))
-            .send()
-            .map_err(|e| format!("Could not check Dolphin releases: {e}"))?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Err(format!("No accessible stable Dolphin release was found in {REPOSITORY}. Check repository access and try again."));
-        }
-        let release: Release = response
-            .error_for_status()
-            .map_err(|e| e.to_string())?
-            .json()
-            .map_err(|e| format!("Invalid Dolphin release: {e}"))?;
-        let asset = select_asset(&release, platform, arch)?;
-        let digest = checksum(&client, &release, asset)?;
-        if installed(root, platform)
-            && matches_release(root, &release, asset, &digest)
-            && status_at(root, platform).ready
-        {
-            if mode == Mode::LatestStable {
-                resume_latest(root)?;
+        let Some(remote) = resolve_remote_dolphin(&client, platform, arch, server_url) else {
+            if mode == Mode::Update {
+                return Ok(());
             }
-            return Ok(());
+            return Err(format!(
+                "No Dolphin download is available for {} ({arch}) right now.",
+                platform.label()
+            ));
+        };
+        match remote {
+            RemoteDolphin::GitHub {
+                tag,
+                asset_id,
+                size,
+                sha256,
+            } => {
+                let already_current = matches_release_identity(root, &tag, asset_id, &sha256);
+                if installed(root, platform) && already_current && status_at(root, platform).ready {
+                    if mode == Mode::LatestStable {
+                        resume_latest(root)?;
+                    }
+                    return Ok(());
+                }
+                report(progress, "downloading");
+                let response = request(&client, &format!("releases/assets/{asset_id}"))
+                    .header("Accept", "application/octet-stream")
+                    .send()
+                    .and_then(reqwest::blocking::Response::error_for_status)
+                    .map_err(|e| format!("Could not download Dolphin: {e}"))?;
+                if response.content_length().is_some_and(|len| len != size) {
+                    return Err("Dolphin download has an unexpected size".into());
+                }
+                let archive = work.join("Dolphin.zip");
+                save_download(response, &archive, size, &sha256, progress)?;
+                install_complete_archive(
+                    root,
+                    work,
+                    &archive,
+                    platform,
+                    Installed {
+                        tag,
+                        asset_id,
+                        sha256,
+                        from_local_archive: false,
+                        pinned: Some(false),
+                    },
+                    progress,
+                )
+            }
+            RemoteDolphin::Vps(vps) => {
+                if installed(root, platform)
+                    && matches_vps_release(root, &vps.sha256)
+                    && status_at(root, platform).ready
+                {
+                    if mode == Mode::LatestStable {
+                        resume_latest(root)?;
+                    }
+                    return Ok(());
+                }
+                report(progress, "downloading");
+                let parsed_url = reqwest::Url::parse(&vps.download_url)
+                    .map_err(|e| format!("Invalid VPS download URL: {e}"))?;
+                let vps_client =
+                    crate::vps_release::client_for_url(&parsed_url, Duration::from_secs(1800))?;
+                let response = vps_client
+                    .get(parsed_url)
+                    .send()
+                    .and_then(reqwest::blocking::Response::error_for_status)
+                    .map_err(|e| format!("Could not download Dolphin from VPS: {e}"))?;
+                if response.content_length().is_some_and(|len| len != vps.size) {
+                    return Err("Dolphin download has an unexpected size".into());
+                }
+                let archive = work.join("Brawlback-VPS.zip");
+                save_download(response, &archive, vps.size, &vps.sha256, progress)?;
+                install_vps_archive(
+                    root,
+                    work,
+                    &archive,
+                    platform,
+                    Installed {
+                        tag: format!("vps-{}", vps.version),
+                        asset_id: 0,
+                        sha256: vps.sha256,
+                        from_local_archive: false,
+                        pinned: Some(false),
+                    },
+                    progress,
+                )
+            }
         }
-        report(progress, "downloading");
-        let response = request(&client, &format!("releases/assets/{}", asset.id))
-            .header("Accept", "application/octet-stream")
-            .send()
-            .and_then(reqwest::blocking::Response::error_for_status)
-            .map_err(|e| format!("Could not download Dolphin: {e}"))?;
-        if response
-            .content_length()
-            .is_some_and(|size| size != asset.size)
-        {
-            return Err("Dolphin download has an unexpected size".into());
-        }
-        let archive = work.join("Dolphin.zip");
-        save_download(response, &archive, asset.size, &digest, progress)?;
-        install_archive(
-            root,
-            work,
-            &archive,
-            platform,
-            Installed {
-                tag: release.tag_name.clone(),
-                asset_id: asset.id,
-                sha256: digest,
-                from_local_archive: false,
-                pinned: Some(false),
-            },
-            progress,
-        )
     })
 }
 
@@ -863,14 +1069,57 @@ fn install_archive(
     Ok(())
 }
 
+fn install_vps_archive(
+    root: &Path,
+    work: &Path,
+    archive: &Path,
+    platform: Platform,
+    record: Installed,
+    progress: &impl Fn(Progress),
+) -> Result<(), String> {
+    report(progress, "installing");
+    extract_vps_dolphin_zip(archive, &work.join("unpacked"))?;
+    let package = work.join("unpacked/Dolphin");
+    validate_package(&package, platform)?;
+    let version = probe(&package, platform)?;
+    let _idle = idle_at(root)?;
+    activate_record(root, &package, platform, record)?;
+    cache_version(&root.join("install").join(platform.executable()), version);
+    Ok(())
+}
+
+fn install_complete_archive(
+    root: &Path,
+    work: &Path,
+    archive: &Path,
+    platform: Platform,
+    record: Installed,
+    progress: &impl Fn(Progress),
+) -> Result<(), String> {
+    report(progress, "installing");
+    let unpacked = work.join("unpacked");
+    extract_package(archive, &unpacked, "Brawlback Client")?;
+    let package = unpacked.join("Brawlback Client/Dolphin");
+    validate_package(&package, platform)?;
+    let version = probe(&package, platform)?;
+    let _idle = idle_at(root)?;
+    activate_record(root, &package, platform, record)?;
+    cache_version(&root.join("install").join(platform.executable()), version);
+    Ok(())
+}
+
 fn validate_package(package: &Path, platform: Platform) -> Result<(), String> {
-    for file in [
-        platform.executable(),
-        "User/Launcher/Project+ Netplay Launcher.dol",
-    ] {
-        if !package.join(file).is_file() {
-            return Err(format!("The Dolphin package is missing {file}"));
-        }
+    if !package.join(platform.executable()).is_file() {
+        return Err(format!(
+            "The Dolphin package is missing {}",
+            platform.executable()
+        ));
+    }
+    let launcher = package_user_dir(package).join("Launcher/Project+ Netplay Launcher.dol");
+    if !launcher.is_file() {
+        return Err(
+            "The Dolphin package is missing User/Launcher/Project+ Netplay Launcher.dol".into(),
+        );
     }
     let sys = match platform {
         Platform::Windows => Some("Sys"),
@@ -905,7 +1154,7 @@ fn activate_record(
     record: Installed,
 ) -> Result<(), String> {
     validate_package(package, platform)?;
-    copy_missing(&package.join("User"), &root.join("User"))?;
+    copy_missing(&package_user_dir(package), &root.join("User"))?;
     fs::write(
         package.join(".brawlback-install.json"),
         serde_json::to_vec(&record).map_err(|e| e.to_string())?,
@@ -954,7 +1203,7 @@ fn probe(package: &Path, platform: Platform) -> Result<Option<String>, String> {
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
             .map_err(|e| e.to_string())?;
     }
-    probe_executable(&executable, &package.join("User"), platform)
+    probe_executable(&executable, &package_user_dir(package), platform)
 }
 
 fn probe_executable(
@@ -1088,6 +1337,71 @@ fn safe_relative(name: &str) -> Result<PathBuf, String> {
         return Err("The Dolphin archive contains an unsafe path".into());
     }
     Ok(path)
+}
+
+fn extract_vps_dolphin_zip(archive: &Path, destination: &Path) -> Result<(), String> {
+    let mut zip = zip::ZipArchive::new(File::open(archive).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    if zip.len() > 100_000 {
+        return Err("The Dolphin archive contains too many files".into());
+    }
+    fs::create_dir_all(destination).map_err(|e| e.to_string())?;
+    let mut expanded = 0u64;
+    let mut extracted_any = false;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
+        // PowerShell Compress-Archive on Windows writes backslash separators in ZIP headers.
+        let normalized = entry.name().map_err(|e| e.to_string())?.replace('\\', "/");
+        let trimmed = normalized.trim_end_matches('/');
+        if trimmed.is_empty() {
+            continue;
+        }
+        let dolphin_relative = if let Some(rest) = trimmed.strip_prefix("Brawlback Client/") {
+            if rest == "Dolphin" || rest.starts_with("Dolphin/") {
+                rest
+            } else {
+                continue;
+            }
+        } else if trimmed == "Dolphin" || trimmed.starts_with("Dolphin/") {
+            trimmed
+        } else {
+            continue;
+        };
+        let relative = safe_relative(dolphin_relative)?;
+        let path = destination.join(&relative);
+        expanded = expanded
+            .checked_add(entry.size())
+            .ok_or("Dolphin archive is too large")?;
+        if expanded > MAX_EXPANDED {
+            return Err("Dolphin archive is too large".into());
+        }
+        if entry.is_symlink() {
+            return Err("Unexpected symbolic link in Windows package".into());
+        }
+        if entry.is_dir() {
+            fs::create_dir_all(path).map_err(|e| e.to_string())?;
+            extracted_any = true;
+            continue;
+        }
+        fs::create_dir_all(path.parent().ok_or("Missing archive parent")?)
+            .map_err(|e| e.to_string())?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| e.to_string())?;
+        let expected = entry.size();
+        let copied = std::io::copy(&mut (&mut entry).take(expected + 1), &mut output)
+            .map_err(|e| e.to_string())?;
+        if copied != expected {
+            return Err("Dolphin archive entry is incomplete".into());
+        }
+        extracted_any = true;
+    }
+    if !extracted_any {
+        return Err("The fallback release archive does not contain a Dolphin directory".into());
+    }
+    Ok(())
 }
 
 fn extract_zip(archive: &Path, destination: &Path) -> Result<(), String> {

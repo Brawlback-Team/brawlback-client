@@ -132,7 +132,7 @@ try {
 
     $candidateSdCard = Join-Path $candidate ([string]$sourceManifest.sd_card)
     if (-not (Test-Path -LiteralPath $candidateSdCard -PathType Leaf)) {
-        throw "The vBrawl release is missing $($sourceManifest.sd_card), and no existing SD image is available."
+        Write-Host "No SD image is available. The GameConfig will remain installed but unavailable until the player supplies $($sourceManifest.sd_card)."
     }
 
     $currentDigest = Get-TreeDigest -Root $target

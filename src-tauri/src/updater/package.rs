@@ -25,12 +25,29 @@ pub(super) struct Asset {
     pub size: u64,
     pub browser_download_url: String,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PackageKind {
+    Standard,
+    WindowsPortableZip,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Prepared {
     pub version: String,
     pub path: PathBuf,
     pub size: u64,
     pub sha256: String,
+    pub kind: PackageKind,
+}
+
+pub(super) enum PlatformRelease<'a> {
+    Current,
+    Unavailable,
+    Available {
+        version: String,
+        asset: &'a Asset,
+        checksums: &'a Asset,
+    },
 }
 
 pub(super) fn package_name(version: &str, os: &str, arch: &str) -> Result<String, String> {
@@ -46,6 +63,7 @@ pub(super) fn package_name(version: &str, os: &str, arch: &str) -> Result<String
     Ok(format!("Brawlback-{version}-{os}-{arch}.{suffix}"))
 }
 
+#[cfg(test)]
 pub(super) fn select<'a>(
     release: &'a Release,
     current: &str,
@@ -79,6 +97,55 @@ pub(super) fn select<'a>(
         return Err("Invalid release asset size".into());
     }
     Ok(Some((version.to_string(), asset, checksums)))
+}
+
+pub(super) fn select_for_platform<'a>(
+    release: &'a Release,
+    current: &str,
+    os: &str,
+    arch: &str,
+) -> PlatformRelease<'a> {
+    if release.draft || release.prerelease {
+        return PlatformRelease::Unavailable;
+    }
+    let Ok(version) = Version::parse(
+        release
+            .tag_name
+            .strip_prefix('v')
+            .unwrap_or(&release.tag_name),
+    ) else {
+        return PlatformRelease::Unavailable;
+    };
+    if !version.pre.is_empty() || !version.build.is_empty() {
+        return PlatformRelease::Unavailable;
+    }
+    let Ok(current_version) = Version::parse(current) else {
+        return PlatformRelease::Unavailable;
+    };
+    let Ok(name) = package_name(&version.to_string(), os, arch) else {
+        return PlatformRelease::Unavailable;
+    };
+    let Ok(asset) = unique_asset(release, &name) else {
+        return PlatformRelease::Unavailable;
+    };
+    let Ok(checksums) = unique_asset(release, "SHA256SUMS") else {
+        return PlatformRelease::Unavailable;
+    };
+    if asset.size == 0
+        || asset.size > MAX_PACKAGE
+        || checksums.size == 0
+        || checksums.size > 64 * 1024
+    {
+        return PlatformRelease::Unavailable;
+    }
+    if version <= current_version {
+        return PlatformRelease::Current;
+    }
+    PlatformRelease::Available {
+        version: version.to_string(),
+        asset,
+        checksums,
+    }
 }
 fn unique_asset<'a>(release: &'a Release, name: &str) -> Result<&'a Asset, String> {
     let mut assets = release.assets.iter().filter(|a| a.name == name);
@@ -264,6 +331,326 @@ fn validate_appimage(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowsPortableUpdaterConfig {
+    parent_pid: u32,
+    install_directory: String,
+    archive_path: String,
+    work_directory: String,
+    executable_name: String,
+    transaction_id: String,
+    restart: bool,
+}
+
+#[cfg(target_os = "windows")]
+const WINDOWS_CLIENT_UPDATER: &str = r#"
+param([switch]$Elevated, [switch]$TestMode)
+$ErrorActionPreference = 'Stop'
+$configPath = Join-Path $PSScriptRoot 'update.json'
+$config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+$install = [System.IO.Path]::GetFullPath([string]$config.installDirectory)
+$work = [System.IO.Path]::GetFullPath([string]$config.workDirectory)
+$archive = [System.IO.Path]::GetFullPath([string]$config.archivePath)
+$executableName = [string]$config.executableName
+$transaction = [string]$config.transactionId
+$shouldRestart = [bool]$config.restart
+$targetExecutable = Join-Path $install $executableName
+$backup = Join-Path $install ('.brawlback-update-backup-' + $transaction)
+$preservedUser = Join-Path $install ('.brawlback-update-user-' + $transaction)
+$expanded = Join-Path $work 'expanded'
+$errorFile = Join-Path $install '.brawlback-update-error.txt'
+$handedOff = $false
+
+function Test-InstallWriteAccess {
+  $probe = Join-Path $install ('.brawlback-update-probe-' + $PID)
+  try {
+    [System.IO.File]::WriteAllText($probe, 'probe')
+    Remove-Item -LiteralPath $probe -Force
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Start-InstalledClient {
+  if ($TestMode -or -not $shouldRestart) {
+    return
+  }
+  if (Test-Path -LiteralPath $targetExecutable -PathType Leaf) {
+    Start-Process -FilePath $targetExecutable -WorkingDirectory $install
+  }
+}
+
+function Remove-UpdateFiles {
+  Remove-Item -LiteralPath $expanded -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Move-DirectoryWithRetry {
+  param([string]$Source, [string]$Destination)
+
+  for ($attempt = 1; $attempt -le 20; $attempt++) {
+    try {
+      Move-Item -LiteralPath $Source -Destination $Destination
+      return
+    } catch {
+      if ($attempt -eq 20) {
+        throw
+      }
+      Start-Sleep -Milliseconds 250
+    }
+  }
+}
+
+function Get-Sha256Hash {
+  param([string]$Path)
+
+  # Get-FileHash is unavailable when Windows PowerShell inherits PowerShell 7's PSModulePath.
+  $stream = [System.IO.File]::OpenRead($Path)
+  $sha256 = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    return [System.BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
+  } finally {
+    $sha256.Dispose()
+    $stream.Dispose()
+  }
+}
+
+function Copy-MissingTree {
+  param([string]$Source, [string]$Destination)
+
+  $sourceRoot = [System.IO.Path]::GetFullPath($Source).TrimEnd(
+    [System.IO.Path]::DirectorySeparatorChar,
+    [System.IO.Path]::AltDirectorySeparatorChar
+  ) + [System.IO.Path]::DirectorySeparatorChar
+  Get-ChildItem -LiteralPath $Source -Force -Recurse | ForEach-Object {
+    $fullPath = [System.IO.Path]::GetFullPath($_.FullName)
+    if (-not $fullPath.StartsWith($sourceRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+      throw "GameConfigs entry is outside the source directory: $fullPath"
+    }
+    $relative = $fullPath.Substring($sourceRoot.Length)
+    $target = Join-Path $Destination $relative
+    if ($_.PSIsContainer) {
+      New-Item -ItemType Directory -Path $target -Force | Out-Null
+    } elseif (-not (Test-Path -LiteralPath $target)) {
+      $parent = Split-Path -Parent $target
+      New-Item -ItemType Directory -Path $parent -Force | Out-Null
+      Copy-Item -LiteralPath $_.FullName -Destination $target
+    }
+  }
+}
+
+try {
+  if (-not $TestMode -and -not $Elevated -and -not (Test-InstallWriteAccess)) {
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Elevated'
+    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $arguments
+    $handedOff = $true
+    exit 0
+  }
+
+  if (-not $TestMode) {
+    Wait-Process -Id ([int]$config.parentPid) -Timeout 30 -ErrorAction SilentlyContinue
+
+    $remainingParent = Get-Process -Id ([int]$config.parentPid) -ErrorAction SilentlyContinue
+    if ($remainingParent) {
+      Stop-Process -Id $remainingParent.Id -Force -ErrorAction SilentlyContinue
+      Wait-Process -Id $remainingParent.Id -Timeout 5 -ErrorAction SilentlyContinue
+    }
+
+    $clientProcessName = [System.IO.Path]::GetFileNameWithoutExtension($executableName)
+    Get-Process -Name $clientProcessName -ErrorAction SilentlyContinue |
+      Where-Object {
+        try {
+          $_.Path -and
+          [System.IO.Path]::GetFullPath($_.Path).Equals($targetExecutable, [System.StringComparison]::OrdinalIgnoreCase)
+        } catch {
+          $false
+        }
+      } |
+      ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+
+    $dolphinProcesses = @(Get-Process -Name 'Dolphin' -ErrorAction SilentlyContinue |
+      Where-Object {
+        try {
+          $_.Path -and
+          [System.IO.Path]::GetFullPath($_.Path).StartsWith($install + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)
+        } catch {
+          $false
+        }
+      })
+    $dolphinProcesses | ForEach-Object {
+      Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+    }
+    $dolphinProcesses | ForEach-Object {
+      Wait-Process -Id $_.Id -Timeout 10 -ErrorAction SilentlyContinue
+    }
+  }
+
+  if ((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath $preservedUser)) {
+    throw 'A previous update transaction is still present in the installation directory'
+  }
+
+  Expand-Archive -LiteralPath $archive -DestinationPath $expanded -Force
+  $payload = Join-Path $expanded 'Brawlback Client'
+  if (-not (Test-Path -LiteralPath $payload -PathType Container)) {
+    $payload = $expanded
+  }
+  $payloadExecutable = Join-Path $payload 'Brawlback Client.exe'
+  if (-not (Test-Path -LiteralPath $payloadExecutable -PathType Leaf) -or
+      -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\Dolphin.exe') -PathType Leaf) -or
+      -not (Test-Path -LiteralPath (Join-Path $payload 'GameConfigs') -PathType Container)) {
+    throw 'The downloaded archive does not contain a complete Brawlback release'
+  }
+
+  New-Item -ItemType Directory -Path $backup | Out-Null
+  $currentDolphin = Join-Path $install 'Dolphin'
+  $currentGameConfigs = Join-Path $install 'GameConfigs'
+  $currentUser = Join-Path $currentDolphin 'user'
+  try {
+    if (Test-Path -LiteralPath $currentUser -PathType Container) {
+      Move-DirectoryWithRetry -Source $currentUser -Destination $preservedUser
+    }
+    if (Test-Path -LiteralPath $targetExecutable -PathType Leaf) {
+      Move-Item -LiteralPath $targetExecutable -Destination (Join-Path $backup $executableName)
+    }
+    if (Test-Path -LiteralPath $currentDolphin) {
+      Move-Item -LiteralPath $currentDolphin -Destination (Join-Path $backup 'Dolphin')
+    }
+    if (Test-Path -LiteralPath $currentGameConfigs) {
+      Move-Item -LiteralPath $currentGameConfigs -Destination (Join-Path $backup 'GameConfigs')
+    }
+
+    Move-Item -LiteralPath (Join-Path $payload 'Dolphin') -Destination $currentDolphin
+    Move-Item -LiteralPath (Join-Path $payload 'GameConfigs') -Destination $currentGameConfigs
+    $previousGameConfigs = Join-Path $backup 'GameConfigs'
+    if (Test-Path -LiteralPath $previousGameConfigs -PathType Container) {
+      Copy-MissingTree -Source $previousGameConfigs -Destination $currentGameConfigs
+    }
+    foreach ($retiredConfig in @('vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
+      $retiredPath = Join-Path $currentGameConfigs $retiredConfig
+      if (Test-Path -LiteralPath $retiredPath) {
+        Remove-Item -LiteralPath $retiredPath -Recurse -Force
+      }
+    }
+    $payloadHash = Get-Sha256Hash $payloadExecutable
+    Move-Item -LiteralPath $payloadExecutable -Destination $targetExecutable
+    $archiveExecutable = Join-Path $payload 'Brawlback Client.exe'
+    if (Test-Path -LiteralPath $archiveExecutable -PathType Leaf) {
+      throw 'The update executable was not moved into the installation directory'
+    }
+    if (-not (Test-Path -LiteralPath $targetExecutable -PathType Leaf) -or
+        (Get-Item -LiteralPath $targetExecutable).Length -le 0) {
+      throw 'The installed update executable is missing or empty'
+    }
+    $installedHash = Get-Sha256Hash $targetExecutable
+    if ($installedHash -ne $payloadHash) {
+      throw 'The installed update executable failed verification'
+    }
+    if (Test-Path -LiteralPath $preservedUser -PathType Container) {
+      $packagedUser = Join-Path $currentDolphin 'user'
+      Remove-Item -LiteralPath $packagedUser -Recurse -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath $preservedUser -Destination $packagedUser
+    }
+  } catch {
+    if (Test-Path -LiteralPath (Join-Path $backup 'Dolphin')) {
+      Remove-Item -LiteralPath $currentDolphin -Recurse -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath (Join-Path $backup 'Dolphin') -Destination $currentDolphin
+    }
+    if (Test-Path -LiteralPath $preservedUser -PathType Container) {
+      New-Item -ItemType Directory -Path $currentDolphin -Force | Out-Null
+      Remove-Item -LiteralPath (Join-Path $currentDolphin 'user') -Recurse -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath $preservedUser -Destination (Join-Path $currentDolphin 'user')
+    }
+    if (Test-Path -LiteralPath (Join-Path $backup 'GameConfigs')) {
+      Remove-Item -LiteralPath $currentGameConfigs -Recurse -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath (Join-Path $backup 'GameConfigs') -Destination $currentGameConfigs
+    }
+    if (Test-Path -LiteralPath (Join-Path $backup $executableName)) {
+      Remove-Item -LiteralPath $targetExecutable -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath (Join-Path $backup $executableName) -Destination $targetExecutable
+    }
+    throw
+  }
+
+  Remove-Item -LiteralPath $backup -Recurse -Force
+  Remove-Item -LiteralPath $errorFile -Force -ErrorAction SilentlyContinue
+  Remove-UpdateFiles
+  Start-InstalledClient
+} catch {
+  try { [System.IO.File]::WriteAllText($errorFile, $_.Exception.ToString()) } catch {}
+  Remove-UpdateFiles
+  Start-InstalledClient
+} finally {
+  if (-not $handedOff) {
+    Remove-Item -LiteralPath $configPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+"#;
+
+#[cfg(target_os = "windows")]
+fn install_windows_portable_zip(package: &Prepared, restart: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Could not locate the running client: {error}"))?;
+    let install_directory = executable
+        .parent()
+        .ok_or_else(|| "Could not locate the client installation directory".to_string())?;
+    let executable_name = executable
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "The client executable name is invalid".to_string())?;
+    let transaction_id = format!(
+        "{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis())
+    );
+    let work_directory = std::env::temp_dir().join(format!("brawlback-update-{transaction_id}"));
+    fs::create_dir_all(&work_directory)
+        .map_err(|error| format!("Could not prepare the update directory: {error}"))?;
+    let updater_path = work_directory.join("install-update.ps1");
+    let config_path = work_directory.join("update.json");
+    fs::write(&updater_path, WINDOWS_CLIENT_UPDATER)
+        .map_err(|error| format!("Could not create the update helper: {error}"))?;
+    let config = WindowsPortableUpdaterConfig {
+        parent_pid: std::process::id(),
+        install_directory: install_directory.to_string_lossy().into_owned(),
+        archive_path: package.path.to_string_lossy().into_owned(),
+        work_directory: work_directory.to_string_lossy().into_owned(),
+        executable_name: executable_name.to_string(),
+        transaction_id,
+        restart,
+    };
+    fs::write(
+        &config_path,
+        serde_json::to_vec(&config)
+            .map_err(|error| format!("Could not serialize the update instructions: {error}"))?,
+    )
+    .map_err(|error| format!("Could not save the update instructions: {error}"))?;
+
+    std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            updater_path
+                .to_str()
+                .ok_or_else(|| "The update helper path is invalid".to_string())?,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|error| format!("Could not start the update helper: {error}"))?;
+    Ok(())
+}
+
 pub(super) fn install(package: &Prepared, restart: bool) -> Result<(), String> {
     verify(package)?;
     #[cfg(target_os = "linux")]
@@ -276,6 +663,9 @@ pub(super) fn install(package: &Prepared, restart: bool) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
+        if package.kind == PackageKind::WindowsPortableZip {
+            return install_windows_portable_zip(package, restart);
+        }
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOW};
         let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
@@ -499,10 +889,41 @@ mod tests {
             path: path.clone(),
             size: data.len() as u64,
             sha256: digest,
+            kind: PackageKind::Standard,
         };
         verify(&p).unwrap();
         fs::write(path, b"corrupted bytes").unwrap();
         assert!(verify(&p).is_err());
+    }
+    #[test]
+    fn platform_selection_distinguishes_available_current_and_unavailable() {
+        let mut r = release("1.10.0");
+        assert!(matches!(
+            select_for_platform(&r, "1.9.0", "windows", "x86_64"),
+            PlatformRelease::Available { .. }
+        ));
+        assert!(matches!(
+            select_for_platform(&r, "1.10.0", "linux", "x86_64"),
+            PlatformRelease::Current
+        ));
+        assert!(matches!(
+            select_for_platform(&r, "1.9.0", "linux", "aarch64"),
+            PlatformRelease::Unavailable
+        ));
+        // A release missing the current OS's asset is unavailable for that platform.
+        r.assets.retain(|a| !a.name.contains("windows"));
+        assert!(matches!(
+            select_for_platform(&r, "1.9.0", "windows", "x86_64"),
+            PlatformRelease::Unavailable
+        ));
+        assert!(matches!(
+            select_for_platform(&r, "1.10.0", "windows", "x86_64"),
+            PlatformRelease::Unavailable
+        ));
+        assert!(matches!(
+            select_for_platform(&r, "1.9.0", "linux", "x86_64"),
+            PlatformRelease::Available { .. }
+        ));
     }
     #[cfg(unix)]
     #[test]

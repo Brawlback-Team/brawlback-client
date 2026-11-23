@@ -7,6 +7,8 @@ function Resolve-SevenZip {
     }
     $command = Get-Command 7z.exe -ErrorAction SilentlyContinue
     if ($null -ne $command) { return $command.Source }
+    $command = Get-Command 7z -ErrorAction SilentlyContinue
+    if ($null -ne $command) { return $command.Source }
     $candidates = @(
         'C:\Program Files\7-Zip\7z.exe',
         'C:\Program Files\PeaZip\res\bin\7z\7z.exe',
