@@ -89,7 +89,6 @@ import {
 import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
 import { UpdatesPanel } from "./ui/UpdatesPanel";
-import { DolphinCard } from "./ui/DolphinCard";
 import { DolphinSetup } from "./ui/DolphinSetup";
 import { useDolphinSetup } from "./use-dolphin-setup";
 import { MainView, challengeBlockReason } from "./ui/MainView";
@@ -1330,7 +1329,6 @@ function App() {
     try { await installClientUpdate(); }
     catch (reason) { setLauncherUpdate((status) => ({ ...status, phase: "ready", message: String(reason) })); }
   }
-  const dolphinCard = <DolphinCard installation={dolphinSetup.installation} busy={updateBusy} downloadAvailable={dolphinSetup.downloadAvailable} onChangeVersion={() => void dolphinSetup.chooseArchive()} onUseLatest={() => void dolphinSetup.useLatest()} onDownload={() => void dolphinSetup.download()} />;
   const updatePanel = showUpdates && <UpdatesPanel previousResult={previousClientUpdate} status={launcherUpdate} dolphinWarning={dolphinSetup.warning} busy={updateBusy} onInstall={() => void installUpdate()} onClose={() => setShowUpdates(false)} />;
 
   const overlays = <>
@@ -1363,7 +1361,6 @@ function App() {
 
   if (!user) {
     return <AuthView
-      dolphinCard={dolphinCard}
       mode={authMode}
       error={displayedError}
       onModeChange={(mode) => { setError(""); setAuthMode(mode); }}

@@ -62,7 +62,6 @@
 .dolphin-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .dolphin-card-actions button { padding: 6px 9px; border: 1px solid var(--color-rule); border-radius: var(--radius-input); font-size: 11px; }
 .dolphin-card-actions button:hover:not(:disabled) { background: var(--color-paper-3); }
-.brand-panel > .dolphin-card { width: min(100%, 340px); margin-top: 24px; }
 
 :where(*, *::before, *::after) {
   box-sizing: border-box;
