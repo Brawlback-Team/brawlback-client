@@ -1,8 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const REPOSITORY = "Brawlback-Team/Brawlback-Dolphin";
-const RELEASE_TAG = "stable";
+const DEFAULT_REPOSITORY = "Brawlback-Team/Brawlback-Dolphin";
+const DEFAULT_RELEASE_TAG = "stable";
 const PLATFORM_ASSETS = {
   windows: "Brawlback-Dolphin-Windows-x86_64.zip",
   linux: "Brawlback-Dolphin-Linux-x86_64.zip",
@@ -15,13 +15,30 @@ function assetName(platform) {
   return name;
 }
 
-function releaseUrl(platform) {
-  return `https://github.com/${REPOSITORY}/releases/download/${RELEASE_TAG}/${assetName(platform)}`;
+function releaseSource(overrides = {}) {
+  const repository = overrides.repository
+    || process.env.DOLPHIN_RELEASE_REPOSITORY
+    || DEFAULT_REPOSITORY;
+  const tag = overrides.tag
+    || process.env.DOLPHIN_RELEASE_TAG
+    || DEFAULT_RELEASE_TAG;
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+    throw new Error(`Invalid Dolphin release repository: ${repository}`);
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(tag)) {
+    throw new Error(`Invalid Dolphin release tag: ${tag}`);
+  }
+  return { repository, tag };
 }
 
-async function download(platform, output) {
+function releaseUrl(platform, overrides) {
+  const { repository, tag } = releaseSource(overrides);
+  return `https://github.com/${repository}/releases/download/${tag}/${assetName(platform)}`;
+}
+
+async function download(platform, output, overrides) {
   const filename = assetName(platform);
-  const url = releaseUrl(platform);
+  const url = releaseUrl(platform, overrides);
   const response = await fetch(url, {
     redirect: "follow",
     headers: { "User-Agent": "Brawlback-client-build" },
@@ -36,7 +53,15 @@ async function download(platform, output) {
   return { archive };
 }
 
-module.exports = { PLATFORM_ASSETS, REPOSITORY, RELEASE_TAG, assetName, download, releaseUrl };
+module.exports = {
+  DEFAULT_RELEASE_TAG,
+  DEFAULT_REPOSITORY,
+  PLATFORM_ASSETS,
+  assetName,
+  download,
+  releaseSource,
+  releaseUrl,
+};
 
 if (require.main === module) {
   const [platform, output] = process.argv.slice(2);

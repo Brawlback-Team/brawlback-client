@@ -43,3 +43,10 @@ CI uses the following release sequence:
 3. Run Rust and frontend tests.
 4. Build self-contained native installers and portable packages.
 5. Publish only artifacts produced by the exact tagged commit, with `SHA256SUMS` uploaded last.
+
+Forks use the same anonymous public-release download by default. A fork can select another public
+Dolphin channel through repository variables without editing the workflow:
+
+- `DOLPHIN_RELEASE_REPOSITORY`: GitHub `owner/repository` name; defaults to
+  `Brawlback-Team/Brawlback-Dolphin`.
+- `DOLPHIN_RELEASE_TAG`: release tag; defaults to `stable`.

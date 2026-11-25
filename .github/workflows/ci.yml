@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+env:
+  DOLPHIN_RELEASE_REPOSITORY: ${{ vars.DOLPHIN_RELEASE_REPOSITORY || 'Brawlback-Team/Brawlback-Dolphin' }}
+  DOLPHIN_RELEASE_TAG: ${{ vars.DOLPHIN_RELEASE_TAG || 'stable' }}
+
 concurrency:
   group: build-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
