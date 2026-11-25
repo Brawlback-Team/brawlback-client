@@ -84,6 +84,7 @@ export interface ModerationCapabilities {
   mute_users: boolean;
   ban_users: boolean;
   delete_messages: boolean;
+  manage_chat: boolean;
 }
 
 export interface IncomingChallenge {
@@ -163,8 +164,8 @@ export interface OutgoingLobbyInvite {
 }
 
 export type ServerEvent =
-  | { type: "hello"; user: User; status?: PresenceStatus; moderation?: ModerationCapabilities; lobby: string; rendezvous: string; users: User[]; online_count: number; history: ChatMessage[] }
-  | { type: "lobby_snapshot"; lobby: string; users: User[]; online_count: number; history: ChatMessage[] }
+  | { type: "hello"; user: User; status?: PresenceStatus; moderation?: ModerationCapabilities; lobby: string; rendezvous: string; users: User[]; online_count: number; history: ChatMessage[]; chat_enabled?: boolean }
+  | { type: "lobby_snapshot"; lobby: string; users: User[]; online_count: number; history: ChatMessage[]; chat_enabled?: boolean }
   | { type: "player_directory"; query: string; users: User[]; online_count: number }
   | { type: "presence_summary"; online_count: number; membership_changed?: boolean; status_updates?: Array<{ user_id: string } & PresenceStatus> }
   | { type: "presence_status"; status: PresenceStatus }
@@ -173,7 +174,8 @@ export type ServerEvent =
   | { type: "profile_updated"; user: User }
   | { type: "chat"; message_id: string; lobby: string; user: User; body: string; sent_at: string }
   | { type: "chat_deleted"; message_id: string; lobby: string }
-  | { type: "moderation_result"; command: "mute" | "unmute" | "ban" | "unban" | "delete_message"; target_user_id?: string; message_id?: string }
+  | { type: "chat_status"; enabled: boolean }
+  | { type: "moderation_result"; command: "mute" | "unmute" | "ban" | "unban" | "delete_message" | "set_chat_enabled"; target_user_id?: string; message_id?: string; enabled?: boolean }
   | { type: "moderation_notice"; command: "mute" | "ban"; reason: string; expires_at?: string }
   | { type: "queue"; state: "idle" | "searching" | "checking" }
   | MatchProbe

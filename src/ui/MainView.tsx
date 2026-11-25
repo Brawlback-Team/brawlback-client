@@ -14,7 +14,7 @@ import {
 } from "../app-model";
 import type { Availability, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, ModerationCapabilities, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, User } from "../types";
 import { Modal, ModalHeader } from "./dialogs/ModalBase";
-import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
+import { AnimatedDots, CountryFlag, ErrorToast, GameSelector, Icon, LatencyOverrideControls, SettingsToggle, stockIcon, UserAvatar, ConnectionIcon } from "./shared";
 
 export interface MainViewProps {
   user: User;
@@ -26,6 +26,7 @@ export interface MainViewProps {
   filteredUsers: User[];
   playerFilter: string;
   chat: ChatLine[];
+  chatEnabled: boolean;
   chatCoolingDown: boolean;
   moderation: ModerationCapabilities | null;
   queueState: QueueState;
@@ -64,6 +65,7 @@ export interface MainViewProps {
   onAvailabilityChange: (availability: Availability) => void;
   onDismissError: () => void;
   onSendChat: (body: string) => boolean;
+  onChatEnabledChange: (enabled: boolean) => boolean;
   onModeratePlayer: (player: User, command: ModerationCommand, durationSeconds: number, reason: string) => boolean;
   onDeleteChatMessage: (messageId: string) => boolean;
   onQueueGameChange: (game: GameId) => void;
@@ -243,6 +245,14 @@ function Sidebar(props: MainViewProps) {
 function PlayView(props: MainViewProps) {
   const chatFeedRef = useRef<HTMLDivElement>(null);
   const [messageMenu, setMessageMenu] = useState<{ messageId: string; x: number; y: number } | null>(null);
+  const [chatSettingsOpen, setChatSettingsOpen] = useState(false);
+  const [chatHidden, setChatHidden] = useState(() => {
+    try {
+      return window.localStorage.getItem("brawlback.global-chat-hidden") === "true";
+    } catch {
+      return false;
+    }
+  });
   const latestChatKey = props.chat[props.chat.length - 1]?.key;
 
   useEffect(() => {
@@ -261,13 +271,37 @@ function PlayView(props: MainViewProps) {
     };
   }, [messageMenu]);
 
+  useEffect(() => {
+    if (!props.chatEnabled || chatHidden) setMessageMenu(null);
+  }, [props.chatEnabled, chatHidden]);
+
+  function changeChatHidden(hidden: boolean) {
+    setChatHidden(hidden);
+    try {
+      window.localStorage.setItem("brawlback.global-chat-hidden", String(hidden));
+    } catch {
+      // The preference still applies for this session when storage is unavailable.
+    }
+  }
+
   return <>
     <section className="lobby">
-      <header><h2>Global lobby</h2><span className="status-line">{props.onlineCount} online</span></header>
+      <header>
+        <div className="lobby-title">
+          <h2>Global lobby</h2>
+          {!props.chatEnabled && <span className="chat-disabled-label" role="status">Chat disabled</span>}
+          <button type="button" className="icon-button chat-management-button" aria-label="Chat settings" title="Chat settings" aria-haspopup="dialog" onClick={() => setChatSettingsOpen(true)}><Icon name="settings" /></button>
+        </div>
+        <span className="status-line">{props.onlineCount} online</span>
+      </header>
       <ErrorToast message={props.error} onDismiss={props.onDismissError} />
       <div className="chat-feed" ref={chatFeedRef} onScroll={() => setMessageMenu(null)}>
-        {props.chat.length === 0 && <div className="empty"><strong>No messages yet</strong><span>Say hello while you wait for a match.</span></div>}
-        {props.chat.map((line) => {
+        {chatHidden
+          ? <div className="empty"><strong>Chat hidden</strong><span>Open chat settings to show messages.</span></div>
+          : !props.chatEnabled
+          ? <div className="empty chat-disabled-empty"><Icon name="lock" /><strong>Chat is disabled</strong><span>A moderator has disabled global chat.</span></div>
+          : props.chat.length === 0 && <div className="empty"><strong>No messages yet</strong><span>Say hello while you wait for a match.</span></div>}
+        {!chatHidden && props.chatEnabled && props.chat.map((line) => {
           const canDelete = Boolean(props.moderation?.delete_messages && line.messageId && line.authorId !== props.user.id);
           return <div
             className={`message ${line.system ? "system" : ""}`}
@@ -302,21 +336,37 @@ function PlayView(props: MainViewProps) {
           setMessageMenu(null);
         }}>Delete message</button>
       </div>}
-      <ChatComposer coolingDown={props.chatCoolingDown} onSend={props.onSendChat} />
+      {!chatHidden && <ChatComposer enabled={props.chatEnabled} coolingDown={props.chatCoolingDown} onSend={props.onSendChat} />}
+      {chatSettingsOpen && <GlobalChatDialog hidden={chatHidden} canManage={Boolean(props.moderation?.manage_chat)} enabled={props.chatEnabled} onClose={() => setChatSettingsOpen(false)} onHiddenChange={changeChatHidden} onEnabledChange={(enabled) => {
+        if (props.onChatEnabledChange(enabled)) setChatSettingsOpen(false);
+      }} />}
     </section>
     <MatchPanel {...props} />
   </>;
 }
 
-function ChatComposer({ coolingDown, onSend }: { coolingDown: boolean; onSend: (body: string) => boolean }) {
+function ChatComposer({ enabled, coolingDown, onSend }: { enabled: boolean; coolingDown: boolean; onSend: (body: string) => boolean }) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (coolingDown) return;
+    if (!enabled || coolingDown) return;
     const input = event.currentTarget.elements.namedItem("message") as HTMLInputElement;
     const body = input.value.trim();
     if (body && onSend(body)) input.value = "";
   }
-  return <form className="chat-compose" onSubmit={submit}><input name="message" placeholder="Message the lobby" maxLength={100} autoComplete="off" /><button type="submit" className="primary" disabled={coolingDown}>{coolingDown ? "Wait" : "Send"}</button></form>;
+  return <form className="chat-compose" onSubmit={submit}><input name="message" aria-label="Lobby message" placeholder={enabled ? "Message the lobby" : "Chat is currently disabled"} maxLength={100} autoComplete="off" disabled={!enabled} /><button type="submit" className="primary" disabled={!enabled || coolingDown}>{!enabled ? "Disabled" : coolingDown ? "Wait" : "Send"}</button></form>;
+}
+
+function GlobalChatDialog({ hidden, canManage, enabled, onClose, onHiddenChange, onEnabledChange }: { hidden: boolean; canManage: boolean; enabled: boolean; onClose: () => void; onHiddenChange: (hidden: boolean) => void; onEnabledChange: (enabled: boolean) => void }) {
+  const titleId = useId();
+  return <Modal className="global-chat-dialog" labelledBy={titleId} trapFocus onCancel={onClose}>
+    <ModalHeader title="Global chat" titleId={titleId} onClose={onClose} />
+    <SettingsToggle label="Hide Chat" checked={hidden} onChange={onHiddenChange} />
+    {canManage && <div className="global-chat-moderation">
+      <div className="global-chat-state"><span>Lobby chat</span><strong>{enabled ? "Enabled" : "Disabled"}</strong></div>
+      {enabled && <p>Disabling chat permanently clears its message history.</p>}
+      <button type="button" className={enabled ? "danger" : "primary"} onClick={() => onEnabledChange(!enabled)}>{enabled ? "Disable and clear chat" : "Enable chat"}</button>
+    </div>}
+  </Modal>;
 }
 
 function MatchPanel(props: MainViewProps) {

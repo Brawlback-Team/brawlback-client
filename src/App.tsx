@@ -140,6 +140,7 @@ function App() {
   const [queueGame, setQueueGame] = useState<GameId>("project-plus");
   const [challengeGame, setChallengeGame] = useState<GameId>("project-plus");
   const [chat, setChat] = useState<ChatLine[]>([]);
+  const [chatEnabled, setChatEnabled] = useState(true);
   const [chatCoolingDown, setChatCoolingDown] = useState(false);
   const [moderation, setModeration] = useState<ModerationCapabilities | null>(null);
   const [online, setOnline] = useState<Map<string, User>>(new Map());
@@ -637,6 +638,7 @@ function App() {
 
   function handleEvent(event: ServerEvent) {
     if (event.type === "hello") {
+      const chatIsEnabled = event.chat_enabled !== false;
       setConnected(true);
       // A hello starts a new server-side connection, which has no inherited custom-lobby state.
       setGameLobby(null);
@@ -647,13 +649,14 @@ function App() {
       setOnlineCount(event.online_count);
       setOwnStatus(event.status ?? { activity: "available", availability: "online" });
       setModeration(event.moderation ?? null);
-      setChat(event.history.map((message, index) => ({
+      setChatEnabled(chatIsEnabled);
+      setChat(chatIsEnabled ? event.history.map((message, index) => ({
         key: message.message_id || `history-${message.sent_at}-${index}`,
         messageId: message.message_id,
         authorId: message.user.id,
         author: message.user.display_name,
         body: message.body,
-      })));
+      })) : []);
       return;
     }
     if (event.type === "presence_status") {
@@ -661,15 +664,17 @@ function App() {
       return;
     }
     if (event.type === "lobby_snapshot") {
+      const chatIsEnabled = event.chat_enabled !== false;
       setOnline(new Map(event.users.map((presentUser) => [presentUser.id, presentUser])));
       setOnlineCount(event.online_count);
-      setChat(event.history.map((message, index) => ({
+      setChatEnabled(chatIsEnabled);
+      setChat(chatIsEnabled ? event.history.map((message, index) => ({
         key: message.message_id || `history-${message.sent_at}-${index}`,
         messageId: message.message_id,
         authorId: message.user.id,
         author: message.user.display_name,
         body: message.body,
-      })));
+      })) : []);
       return;
     }
     if (event.type === "player_directory") {
@@ -760,6 +765,11 @@ function App() {
     }
     if (event.type === "chat_deleted") {
       setChat((current) => current.filter((line) => line.messageId !== event.message_id));
+      return;
+    }
+    if (event.type === "chat_status") {
+      setChatEnabled(event.enabled);
+      if (!event.enabled) setChat([]);
       return;
     }
     if (event.type === "moderation_notice") {
@@ -862,7 +872,7 @@ function App() {
   }
 
   function submitChat(body: string): boolean {
-    if (chatCoolingDown || !body.trim()) return false;
+    if (!chatEnabled || chatCoolingDown || !body.trim()) return false;
     if (!send({ action: "chat_send", body: body.trim() })) return false;
     setChatCoolingDown(true);
     window.setTimeout(() => setChatCoolingDown(false), 2000);
@@ -883,6 +893,10 @@ function App() {
 
   function deleteChatMessage(messageId: string): boolean {
     return send({ action: "moderation_action", command: "delete_message", message_id: messageId, reason: "" });
+  }
+
+  function setGlobalChatEnabled(enabled: boolean): boolean {
+    return send({ action: "moderation_action", command: "set_chat_enabled", enabled });
   }
 
   async function submitAuth(mode: AuthMode, displayName?: string) {
@@ -1364,6 +1378,7 @@ function App() {
       filteredUsers={filteredUsers}
       playerFilter={playerFilter}
       chat={chat}
+      chatEnabled={chatEnabled}
       chatCoolingDown={chatCoolingDown}
       moderation={moderation}
       queueState={queueState}
@@ -1401,6 +1416,7 @@ function App() {
       onAvailabilityChange={(availability) => send({ action: "availability_update", availability })}
       onDismissError={() => setError("")}
       onSendChat={submitChat}
+      onChatEnabledChange={setGlobalChatEnabled}
       onModeratePlayer={submitModeration}
       onDeleteChatMessage={deleteChatMessage}
       onQueueGameChange={setQueueGame}
