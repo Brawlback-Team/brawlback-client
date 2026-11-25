@@ -38,11 +38,22 @@ function releaseUrl(platform, overrides) {
 
 async function download(platform, output, overrides) {
   const filename = assetName(platform);
-  const url = releaseUrl(platform, overrides);
-  const response = await fetch(url, {
-    redirect: "follow",
-    headers: { "User-Agent": "Brawlback-client-build" },
-  });
+  const headers = { "User-Agent": "Brawlback-client-build" };
+  let url = releaseUrl(platform, overrides);
+  const token = process.env.CI_PAT?.trim();
+  if (token) {
+    const { repository, tag } = releaseSource(overrides);
+    const releases = `https://api.github.com/repos/${repository}/releases`;
+    headers.Authorization = `Bearer ${token}`;
+    const release = await fetch(`${releases}/tags/${tag}`, { headers });
+    if (!release.ok) throw new Error(`Could not read ${repository} release ${tag}: HTTP ${release.status}`);
+    const { assets } = await release.json();
+    const asset = assets.find((entry) => entry.name === filename);
+    if (!asset) throw new Error(`Missing ${filename} in ${repository} release ${tag}`);
+    url = `${releases}/assets/${asset.id}`;
+    headers.Accept = "application/octet-stream";
+  }
+  const response = await fetch(url, { headers });
   if (!response.ok) throw new Error(`Could not download ${url}: HTTP ${response.status}`);
 
   const data = Buffer.from(await response.arrayBuffer());

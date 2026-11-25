@@ -9,10 +9,6 @@ on:
 permissions:
   contents: read
 
-env:
-  DOLPHIN_RELEASE_REPOSITORY: ${{ vars.DOLPHIN_RELEASE_REPOSITORY || 'Brawlback-Team/Brawlback-Dolphin' }}
-  DOLPHIN_RELEASE_TAG: ${{ vars.DOLPHIN_RELEASE_TAG || 'stable' }}
-
 concurrency:
   group: build-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -90,6 +86,10 @@ jobs:
 
       - name: Download stable Dolphin release
         id: dolphin
+        env:
+          DOLPHIN_RELEASE_REPOSITORY: ${{ vars.DOLPHIN_RELEASE_REPOSITORY || 'Brawlback-Team/Brawlback-Dolphin' }}
+          DOLPHIN_RELEASE_TAG: ${{ vars.DOLPHIN_RELEASE_TAG || 'stable' }}
+          CI_PAT: ${{ secrets.CI_PAT }}
         run: node scripts/fetch-dolphin-release.cjs "${{ matrix.platform }}" dolphin-download
 
       - name: Stage bundled Dolphin
