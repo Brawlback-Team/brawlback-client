@@ -4034,6 +4034,30 @@ fn client_directory() -> Result<PathBuf, String> {
     executable_directory()
 }
 
+fn open_system_directory(directory: &Path, label: &str) -> Result<(), String> {
+    fs::create_dir_all(directory)
+        .map_err(|error| format!("Could not create the {label} folder: {error}"))?;
+
+    #[cfg(target_os = "windows")]
+    let child = Command::new("explorer.exe").arg(directory).spawn();
+    #[cfg(target_os = "macos")]
+    let child = Command::new("open").arg(directory).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let child = Command::new("xdg-open").arg(directory).spawn();
+
+    let mut child = child.map_err(|error| format!("Could not open the {label} folder: {error}"))?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn open_client_data_directory() -> Result<(), String> {
+    let directory = client_directory()?;
+    open_system_directory(&directory, "Brawlback user data")
+}
+
 fn set_ini_value(contents: &str, section: &str, key: &str, value: &str) -> String {
     let newline = if contents.contains("\r\n") {
         "\r\n"
@@ -5192,6 +5216,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             bundled_dolphin::open_dolphin_user_directory,
+            open_client_data_directory,
             load_client_state,
             test_server_override,
             test_player_number,

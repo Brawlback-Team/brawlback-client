@@ -64,21 +64,28 @@ pub fn update_policy(state: State<'_, UpdateState>, busy: bool) {
 
 #[tauri::command]
 pub fn previous_update_result(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let path = app
+    let data_directory = app
         .path()
         .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("pending-update.json");
+        .map_err(|e| e.to_string())?;
+    let path = data_directory.join("pending-update.json");
     if !path.exists() {
         return Ok(None);
     }
     let expected: String = serde_json::from_slice(&fs::read(&path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     fs::remove_file(path).map_err(|e| e.to_string())?;
+    if expected == env!("CARGO_PKG_VERSION") {
+        cleanup_update_cache(&data_directory);
+    }
     Ok(Some(verification_message(
         &expected,
         env!("CARGO_PKG_VERSION"),
     )))
+}
+
+fn cleanup_update_cache(data_directory: &std::path::Path) {
+    let _ = fs::remove_dir_all(data_directory.join("updates"));
 }
 fn verification_message(expected: &str, actual: &str) -> String {
     if expected == actual {
@@ -436,6 +443,18 @@ mod tests {
         assert!(!eligible_on_quit(false, false, false));
         assert!(!eligible_on_quit(false, true, false));
         assert!(!eligible_on_quit(true, false, true));
+    }
+
+    #[test]
+    fn successful_update_cleanup_removes_downloaded_packages() {
+        let data = tempfile::tempdir().unwrap();
+        let cached = data.path().join("updates/0.2.0-hash/update.zip");
+        fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        fs::write(&cached, b"large update").unwrap();
+
+        cleanup_update_cache(data.path());
+
+        assert!(!data.path().join("updates").exists());
     }
     #[test]
     fn verifies_actual_version_after_restart() {

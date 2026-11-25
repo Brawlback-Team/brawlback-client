@@ -58,6 +58,7 @@ import {
   listGameConfigs,
   listReplays,
   loadClientState,
+  openClientDataFolder,
   openExternalUrl,
   openDolphinUserFolder,
   readGameConfig,
@@ -1346,7 +1347,7 @@ function App() {
     {updatePanel}
     {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} displayName={user?.display_name ?? "Player"} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
-    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onOpenDolphinUserFolder={openDolphinUserFolder} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
+    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onOpenClientDataFolder={openClientDataFolder} onOpenDolphinUserFolder={openDolphinUserFolder} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
     {exporting && <ExportLock name={exporting.name} withFiles={exporting.withFiles} progress={exporting.progress} cancelling={Boolean(exporting.cancelling)} onCancel={exporting.withFiles ? () => {
       exportCancelled.current = true;

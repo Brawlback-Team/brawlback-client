@@ -563,7 +563,7 @@ function ReplayView(props: MainViewProps) {
         <button aria-label={`Play ${replay.fileName}`} disabled={!props.isGameAvailable(replay.gameKey)} onClick={() => props.onPlayReplay(replay)}><Icon name="play" /></button>
       </article>)}
     </div>
-    <footer><span>{props.replays.length} replay{props.replays.length === 1 ? "" : "s"}</span><span>Replays are stored beside Brawlback.</span></footer>
+    <footer><span>{props.replays.length} replay{props.replays.length === 1 ? "" : "s"}</span></footer>
   </section>;
 }
 

@@ -516,6 +516,16 @@ function Remove-UpdateFiles {
   Remove-Item -LiteralPath $expanded -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function Remove-DownloadedPackage {
+  $archiveDirectory = Split-Path -Parent $archive
+  Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $archiveDirectory 'download.lock') -Force -ErrorAction SilentlyContinue
+  if ((Test-Path -LiteralPath $archiveDirectory -PathType Container) -and
+      $null -eq (Get-ChildItem -LiteralPath $archiveDirectory -Force | Select-Object -First 1)) {
+    [System.IO.Directory]::Delete($archiveDirectory)
+  }
+}
+
 function Move-DirectoryWithRetry {
   param([string]$Source, [string]$Destination)
 
@@ -720,6 +730,7 @@ try {
   Remove-Item -LiteralPath $backup -Recurse -Force
   Remove-Item -LiteralPath $errorFile -Force -ErrorAction SilentlyContinue
   Remove-UpdateFiles
+  Remove-DownloadedPackage
   Start-InstalledClient
 } catch {
   try { [System.IO.File]::WriteAllText($errorFile, $_.Exception.ToString()) } catch {}
@@ -1182,7 +1193,13 @@ mod tests {
             fs::read(install.join("GameConfigs/README.md")).unwrap(),
             b"packaged configs"
         );
-        assert!(!install.join(".brawlback-update-error.txt").exists());
+        let error_file = install.join(".brawlback-update-error.txt");
+        assert!(
+            !error_file.exists(),
+            "updater reported an error: {}",
+            fs::read_to_string(&error_file).unwrap_or_default()
+        );
+        assert!(!archive.exists(), "successful update must delete its downloaded archive");
     }
     #[cfg(unix)]
     #[test]

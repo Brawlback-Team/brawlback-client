@@ -27,6 +27,7 @@ export interface SettingsDialogProps {
   user: User;
   initialSection?: SettingsSection;
   settings: ClientSettings;
+  onOpenClientDataFolder: () => Promise<void>;
   onOpenDolphinUserFolder: () => Promise<void>;
   onChange: (settings: ClientSettings) => void;
   onUpdateProfile: (changes: ProfileChanges) => Promise<void>;
@@ -53,6 +54,7 @@ export function SettingsDialog({
   user,
   initialSection = "netplay",
   settings,
+  onOpenClientDataFolder,
   onOpenDolphinUserFolder,
   onChange,
   onUpdateProfile,
@@ -66,6 +68,7 @@ export function SettingsDialog({
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [actionError, setActionError] = useState("");
   const [openingDolphin, setOpeningDolphin] = useState(false);
+  const [openingClientData, setOpeningClientData] = useState(false);
   const [openingUserFolder, setOpeningUserFolder] = useState(false);
   const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
   const { closing, finish } = useClosingTransition();
@@ -90,6 +93,14 @@ export function SettingsDialog({
     try { await onOpenDolphinUserFolder(); }
     catch (reason) { setActionError(String(reason)); }
     finally { setOpeningUserFolder(false); }
+  }
+
+  async function openClientData() {
+    setActionError("");
+    setOpeningClientData(true);
+    try { await onOpenClientDataFolder(); }
+    catch (reason) { setActionError(String(reason)); }
+    finally { setOpeningClientData(false); }
   }
 
   async function selectGameFile(kind: SetupKind) {
@@ -181,7 +192,11 @@ export function SettingsDialog({
               {toggle("Save replays", "saveReplays")}
               {toggle("Enable in-game chat", "enableInGameChat")}
               {toggle("Disable Music (Brawl/P+)", "disableProjectPlusMusic")}
-              {toggle("Enable Deep Logging", "enableDeepLogging")}
+              <button className="settings-action" disabled={openingClientData} onClick={() => void openClientData()}>
+                <Icon name="folder" className="settings-action-icon" />
+                <span><strong>{openingClientData ? <>Opening<AnimatedDots /></> : "Open User Data Folder"}</strong></span>
+                <Icon name="chevron-right" className="settings-action-arrow" />
+              </button>
             </>
           ) : section === "controllers" ? (
             <>
@@ -287,6 +302,7 @@ export function SettingsDialog({
           ) : (
             <>
               <div><h3>Debug</h3></div>
+              {toggle("Enable Deep Logging", "enableDeepLogging")}
               {toggle("Enable Netplay Replays", "enableNetplayReplays")}
               {toggle("Enable Random Inputs", "enableRandomInputs")}
               {toggle("Remote RAM Match", "remoteRamMatch")}

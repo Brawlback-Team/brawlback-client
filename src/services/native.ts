@@ -41,6 +41,10 @@ export function openDolphinUserFolder(): Promise<void> {
   return invoke("open_dolphin_user_directory");
 }
 
+export function openClientDataFolder(): Promise<void> {
+  return invoke("open_client_data_directory");
+}
+
 export function testServerOverride(): Promise<string | null> {
   return invoke<string | null>("test_server_override");
 }
