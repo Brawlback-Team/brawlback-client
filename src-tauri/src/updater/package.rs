@@ -626,8 +626,14 @@ try {
     $payload = $expanded
   }
   $payloadExecutable = Join-Path $payload 'Brawlback Client.exe'
+  $payloadMarker = Join-Path $payload '.brawlback-release.json'
   if (-not (Test-Path -LiteralPath $payloadExecutable -PathType Leaf) -or
+      -not (Test-Path -LiteralPath $payloadMarker -PathType Leaf) -or
       -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\Dolphin.exe') -PathType Leaf) -or
+      -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\.brawlback-release.json') -PathType Leaf) -or
+      -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\Sys') -PathType Container) -or
+      -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\qt.conf') -PathType Leaf) -or
+      -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\user\Launcher\Project+ Netplay Launcher.dol') -PathType Leaf) -or
       -not (Test-Path -LiteralPath (Join-Path $payload 'GameConfigs') -PathType Container)) {
     throw 'The downloaded archive does not contain a complete Brawlback release'
   }
@@ -635,6 +641,7 @@ try {
   New-Item -ItemType Directory -Path $backup | Out-Null
   $currentDolphin = Join-Path $install 'Dolphin'
   $currentGameConfigs = Join-Path $install 'GameConfigs'
+  $currentMarker = Join-Path $install '.brawlback-release.json'
   $currentUser = Join-Path $currentDolphin 'user'
   try {
     if (Test-Path -LiteralPath $currentUser -PathType Container) {
@@ -642,6 +649,9 @@ try {
     }
     if (Test-Path -LiteralPath $targetExecutable -PathType Leaf) {
       Move-Item -LiteralPath $targetExecutable -Destination (Join-Path $backup $executableName)
+    }
+    if (Test-Path -LiteralPath $currentMarker -PathType Leaf) {
+      Move-Item -LiteralPath $currentMarker -Destination (Join-Path $backup '.brawlback-release.json')
     }
     if (Test-Path -LiteralPath $currentDolphin) {
       Move-Item -LiteralPath $currentDolphin -Destination (Join-Path $backup 'Dolphin')
@@ -664,6 +674,7 @@ try {
     }
     $payloadHash = Get-Sha256Hash $payloadExecutable
     Move-Item -LiteralPath $payloadExecutable -Destination $targetExecutable
+    Move-Item -LiteralPath $payloadMarker -Destination $currentMarker
     $archiveExecutable = Join-Path $payload 'Brawlback Client.exe'
     if (Test-Path -LiteralPath $archiveExecutable -PathType Leaf) {
       throw 'The update executable was not moved into the installation directory'
@@ -698,6 +709,10 @@ try {
     if (Test-Path -LiteralPath (Join-Path $backup $executableName)) {
       Remove-Item -LiteralPath $targetExecutable -Force -ErrorAction SilentlyContinue
       Move-Item -LiteralPath (Join-Path $backup $executableName) -Destination $targetExecutable
+    }
+    Remove-Item -LiteralPath $currentMarker -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath (Join-Path $backup '.brawlback-release.json')) {
+      Move-Item -LiteralPath (Join-Path $backup '.brawlback-release.json') -Destination $currentMarker
     }
     throw
   }
@@ -1053,6 +1068,121 @@ mod tests {
             select_for_platform(&r, "1.9.0", "linux", "x86_64"),
             PlatformRelease::Available { .. }
         ));
+    }
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn portable_update_preserves_user_data_custom_configs_and_release_markers() {
+        use zip::{write::SimpleFileOptions, ZipWriter};
+
+        let temporary = tempfile::tempdir().unwrap();
+        let install = temporary.path().join("Installed Brawlback");
+        let payload = temporary.path().join("Brawlback Client");
+        let work = temporary.path().join("update work");
+        fs::create_dir_all(install.join("Dolphin/user/Config")).unwrap();
+        fs::create_dir_all(install.join("GameConfigs/custom-game")).unwrap();
+        fs::write(install.join("Brawlback Client.exe"), b"old client").unwrap();
+        fs::write(install.join(".brawlback-release.json"), b"old marker").unwrap();
+        fs::write(install.join("Dolphin/Dolphin.exe"), b"old dolphin").unwrap();
+        fs::write(
+            install.join("Dolphin/user/Config/Dolphin.ini"),
+            b"player settings",
+        )
+        .unwrap();
+        fs::write(
+            install.join("GameConfigs/custom-game/game.json"),
+            b"custom config",
+        )
+        .unwrap();
+
+        let files: [(&str, &[u8]); 9] = [
+            ("Brawlback Client.exe", b"new client"),
+            (".brawlback-release.json", b"new root marker"),
+            ("Dolphin/.brawlback-release.json", b"new nested marker"),
+            ("Dolphin/Dolphin.exe", b"new dolphin"),
+            ("Dolphin/Sys/GC/font_ansi.bin", b"system data"),
+            ("Dolphin/qt.conf", b"qt config"),
+            (
+                "Dolphin/user/Launcher/Project+ Netplay Launcher.dol",
+                b"launcher",
+            ),
+            ("Dolphin/user/Config/Dolphin.ini", b"packaged defaults"),
+            ("GameConfigs/README.md", b"packaged configs"),
+        ];
+        for (relative, contents) in files {
+            let path = payload.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+
+        let archive = temporary.path().join("update.zip");
+        let mut zip = ZipWriter::new(File::create(&archive).unwrap());
+        for (relative, _) in files {
+            zip.start_file(
+                format!("Brawlback Client/{}", relative.replace('\\', "/")),
+                SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zip.write_all(&fs::read(payload.join(relative)).unwrap())
+                .unwrap();
+        }
+        zip.finish().unwrap();
+
+        fs::create_dir_all(&work).unwrap();
+        let updater = work.join("install-update.ps1");
+        fs::write(&updater, WINDOWS_CLIENT_UPDATER).unwrap();
+        let config = WindowsPortableUpdaterConfig {
+            parent_pid: std::process::id(),
+            install_directory: install.to_string_lossy().into_owned(),
+            archive_path: archive.to_string_lossy().into_owned(),
+            work_directory: work.to_string_lossy().into_owned(),
+            executable_name: "Brawlback Client.exe".into(),
+            transaction_id: "test-transaction".into(),
+            restart: false,
+        };
+        fs::write(
+            work.join("update.json"),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                updater.to_str().unwrap(),
+                "-TestMode",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(fs::read(install.join("Brawlback Client.exe")).unwrap(), b"new client");
+        assert_eq!(
+            fs::read(install.join(".brawlback-release.json")).unwrap(),
+            b"new root marker"
+        );
+        assert_eq!(
+            fs::read(install.join("Dolphin/.brawlback-release.json")).unwrap(),
+            b"new nested marker"
+        );
+        assert_eq!(
+            fs::read(install.join("Dolphin/user/Config/Dolphin.ini")).unwrap(),
+            b"player settings"
+        );
+        assert_eq!(
+            fs::read(install.join("GameConfigs/custom-game/game.json")).unwrap(),
+            b"custom config"
+        );
+        assert_eq!(
+            fs::read(install.join("GameConfigs/README.md")).unwrap(),
+            b"packaged configs"
+        );
+        assert!(!install.join(".brawlback-update-error.txt").exists());
     }
     #[cfg(unix)]
     #[test]

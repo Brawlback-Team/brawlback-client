@@ -4017,6 +4017,10 @@ pub(crate) fn executable_directory() -> Result<PathBuf, String> {
         .ok_or_else(|| "Could not determine the client executable directory".to_string())
 }
 
+pub fn initialize_command_line_bundle() -> Result<(), String> {
+    bundled_dolphin::initialize_command_line()
+}
+
 pub(crate) fn configured_server_url() -> Option<String> {
     let path = client_state_path().ok()?;
     let encoded = fs::read(path).ok()?;

@@ -98,6 +98,41 @@ fn uses_portable_profile(
     platform == Platform::Windows && adjacent_package && (test_player || release_marker)
 }
 
+fn has_release_marker(executable_directory: &Path, package: &Path) -> bool {
+    executable_directory
+        .join(".brawlback-release.json")
+        .is_file()
+        || package.join(".brawlback-release.json").is_file()
+}
+
+pub(crate) fn initialize_command_line() -> Result<(), String> {
+    let platform = Platform::current()?;
+    let executable_directory = super::executable_directory()?;
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    let resource_directory =
+        tauri::utils::platform::resource_dir(context.package_info(), &tauri::utils::Env::default())
+            .map_err(|error| format!("Could not locate bundled application resources: {error}"))?;
+    let (package, _) = select_package(
+        &executable_directory.join("Dolphin"),
+        &resource_directory.join("Dolphin"),
+        platform,
+    );
+    if !package_is_complete(&package, platform) {
+        return Err(format!(
+            "The bundled Dolphin runtime is incomplete: {}",
+            package.display()
+        ));
+    }
+    PATHS
+        .set(RuntimePaths {
+            executable: package.join(platform.executable()),
+            launchers: package_user_dir(&package).join("Launcher"),
+            user: package_user_dir(&package),
+            lock_root: executable_directory,
+        })
+        .map_err(|_| "Bundled Dolphin was already initialized".to_string())
+}
+
 pub fn initialize(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let platform = Platform::current().map_err(std::io::Error::other)?;
     let executable_directory = super::executable_directory().map_err(std::io::Error::other)?;
@@ -112,9 +147,7 @@ pub fn initialize(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         platform,
         adjacent_package,
         super::test_player_number_from_args(std::env::args()).is_some(),
-        executable_directory
-            .join(".brawlback-release.json")
-            .is_file(),
+        has_release_marker(&executable_directory, &package),
     );
     let user = if portable_profile {
         package_user_dir(&package)
@@ -344,5 +377,16 @@ mod tests {
         assert!(!uses_portable_profile(Platform::Mac, true, true, true));
         assert!(uses_portable_profile(Platform::Windows, true, true, false));
         assert!(uses_portable_profile(Platform::Windows, true, false, true));
+    }
+
+    #[test]
+    fn portable_release_marker_may_travel_inside_the_dolphin_directory() {
+        let temporary = tempfile::tempdir().unwrap();
+        let executable_directory = temporary.path().join("Brawlback Client");
+        let package = executable_directory.join("Dolphin");
+        fs::create_dir_all(&package).unwrap();
+        assert!(!has_release_marker(&executable_directory, &package));
+        fs::write(package.join(".brawlback-release.json"), b"{}").unwrap();
+        assert!(has_release_marker(&executable_directory, &package));
     }
 }

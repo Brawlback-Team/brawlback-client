@@ -3,6 +3,10 @@
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
     if arguments.get(1).map(String::as_str) == Some("--validate-brawlback-launch-request") {
+        if let Err(error) = brawlback_client_lib::initialize_command_line_bundle() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
         let result = match (arguments.get(2), arguments.len()) {
             (Some(input), 3) => brawlback_client_lib::validate_managed_launch_request_file(
                 std::path::Path::new(input),
@@ -18,6 +22,10 @@ fn main() {
         return;
     }
     if arguments.get(1).map(String::as_str) == Some("--build-brawlback-ticket") {
+        if let Err(error) = brawlback_client_lib::initialize_command_line_bundle() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
         let result = match (arguments.get(2), arguments.get(3)) {
             (Some(input), Some(output)) if arguments.len() == 4 => {
                 brawlback_client_lib::build_managed_ticket_file(
@@ -38,6 +46,10 @@ fn main() {
     }
     if arguments.get(1).map(String::as_str) == Some("--build-brawlback-ticket-from-launch-request")
     {
+        if let Err(error) = brawlback_client_lib::initialize_command_line_bundle() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
         let result = match (arguments.get(2), arguments.get(3)) {
             (Some(input), Some(output)) if arguments.len() == 4 => {
                 brawlback_client_lib::build_managed_ticket_from_launch_request_file(
