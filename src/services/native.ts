@@ -10,8 +10,6 @@ import {
   type DolphinExited,
   type DolphinGame,
   type DolphinStatus,
-  type DolphinSetupProgress,
-  type DolphinSetupStatus,
   type FileDragHandlers,
   type GameConfigCatalog,
   type GameConfigDocument,
@@ -39,34 +37,8 @@ export function loadClientState(): Promise<ClientState> {
   return invoke<ClientState>("load_client_state");
 }
 
-export function dolphinSetupStatus(): Promise<DolphinSetupStatus> {
-  return invoke("dolphin_setup_status");
-}
-
-export function dolphinDownloadAvailable(serverUrl?: string): Promise<boolean> {
-  return invoke("dolphin_download_available", { serverUrl: serverUrl || null });
-}
-
 export function openDolphinUserFolder(): Promise<void> {
   return invoke("open_dolphin_user_directory");
-}
-
-export async function selectDolphinArchive(): Promise<string | null> {
-  const options = await invoke<Pick<OpenDialogOptions, "title" | "filters">>("dolphin_picker_options");
-  const selected = await open({ ...options, directory: false, multiple: false });
-  return typeof selected === "string" ? selected : null;
-}
-
-export function installDolphinArchive(path: string): Promise<DolphinSetupStatus> {
-  return invoke("install_dolphin_archive", { path });
-}
-
-export function installDolphin(serverUrl?: string): Promise<void> {
-  return invoke("install_dolphin", { serverUrl: serverUrl || null });
-}
-
-export function subscribeDolphinSetupProgress(onProgress: (progress: DolphinSetupProgress) => void): Promise<() => void> {
-  return listen<DolphinSetupProgress>("dolphin-setup-progress", ({ payload }) => onProgress(payload));
 }
 
 export function testServerOverride(): Promise<string | null> {
@@ -103,8 +75,6 @@ export function checkClientUpdate(serverUrl?: string): Promise<void> { return in
 export function updatePolicy(busy: boolean): Promise<void> { return invoke("update_policy", { busy }); }
 export function previousUpdateResult(): Promise<string | null> { return invoke("previous_update_result"); }
 export function installClientUpdate(): Promise<void> { return invoke("install_client_update", { restart: true }); }
-export function updateDolphin(useLatest = false, serverUrl?: string): Promise<string | null> { return invoke("update_dolphin", { useLatest, serverUrl: serverUrl || null }); }
-
 export function saveClientState(state: ClientState): Promise<void> {
   return invoke("save_client_state", { state });
 }

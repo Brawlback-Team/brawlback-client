@@ -42,11 +42,6 @@ function Copy-UpstreamPayload {
     )
 
     foreach ($entry in Get-ChildItem -LiteralPath $Source -Force) {
-        # The published manifest intentionally describes the offline launcher. Brawlback owns the
-        # netplay manifest, but consumes every other release asset, including the SD image whenever
-        # upstream includes it.
-        if ($entry.Name -eq 'game.json') { continue }
-
         if ($entry.Name -eq 'nand' -and $entry.PSIsContainer) {
             $destinationNand = Join-Path $Destination 'nand'
             New-Item -ItemType Directory -Path $destinationNand -Force | Out-Null
@@ -104,8 +99,12 @@ try {
     }
     $sourceRoot = $publishedManifests[0].Directory.FullName
     $sourceManifest = Get-Content -LiteralPath $publishedManifests[0].FullName -Raw | ConvertFrom-Json
-    if ($sourceManifest.schema_version -ne 1 -or
-        $sourceManifest.game_id -ne 'ID-vBrawl Offline Launcher' -or
+    if ($sourceManifest.schema_version -ne 2 -or
+        $sourceManifest.type -ne 'brawl_mod' -or
+        $sourceManifest.key -ne 'brawl' -or
+        $sourceManifest.game_id -ne 'ID-vBrawl Netplay Launcher' -or
+        $sourceManifest.launcher.bundled -ne 'vBrawl Netplay Launcher.dol' -or
+        $sourceManifest.offline_launcher.bundled -ne 'vBrawl Offline Launcher.dol' -or
         $sourceManifest.sd_card -ne 'vBrawl_V4.raw' -or
         $sourceManifest.gecko_codes -ne 'codes.ini' -or
         $sourceManifest.save.type -ne 'wii_nand' -or

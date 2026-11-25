@@ -84,6 +84,33 @@ jobs:
         shell: pwsh
         run: ./scripts/Sync-VBrawlNetplayGameConfig.ps1
 
+      - name: Download stable Dolphin release
+        id: dolphin
+        run: node scripts/fetch-dolphin-release.cjs "${{ matrix.platform }}" dolphin-download
+
+      - name: Stage bundled Dolphin
+        shell: pwsh
+        run: |
+          $destination = Join-Path $PWD 'src-tauri'
+          $dolphin = Join-Path $destination 'Dolphin'
+          if (Test-Path -LiteralPath $dolphin) {
+            Remove-Item -LiteralPath $dolphin -Recurse -Force
+          }
+          Push-Location $destination
+          try {
+            & cmake -E tar xf '${{ steps.dolphin.outputs.archive }}'
+            if ($LASTEXITCODE -ne 0) { throw 'Could not extract the stable Dolphin release' }
+          } finally {
+            Pop-Location
+          }
+          if (-not (Test-Path -LiteralPath $dolphin -PathType Container)) {
+            throw 'The stable Dolphin archive has no top-level Dolphin directory'
+          }
+          if ('${{ matrix.platform }}' -eq 'linux') {
+            & chmod +x (Join-Path $dolphin 'Dolphin.AppImage')
+            if ($LASTEXITCODE -ne 0) { throw 'Could not mark bundled Dolphin executable' }
+          }
+
       - name: Test Rust
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=1
 
@@ -93,29 +120,11 @@ jobs:
       - name: Collect installers and checksums
         run: node scripts/updater-release.cjs collect "src-tauri/target/${{ matrix.target }}/release/bundle" artifacts "${{ matrix.platform }}"
 
-      - name: Download pinned Dolphin release
-        if: github.event_name != 'pull_request'
-        id: dolphin
-        run: node scripts/fetch-dolphin-release.cjs "${{ matrix.platform }}" dolphin-download release/dolphin-release.json
-
-      - name: Extract Dolphin package
+      - name: Locate complete package components
         if: github.event_name != 'pull_request'
         id: package
         shell: pwsh
         run: |
-          $destination = Join-Path $PWD 'dolphin-package'
-          New-Item -ItemType Directory -Path $destination -Force | Out-Null
-          Push-Location $destination
-          try {
-            & cmake -E tar xf '${{ steps.dolphin.outputs.archive }}'
-            if ($LASTEXITCODE -ne 0) { throw 'Could not extract the pinned Dolphin release' }
-          } finally {
-            Pop-Location
-          }
-          $dolphin = Join-Path $destination 'Dolphin'
-          if (-not (Test-Path -LiteralPath $dolphin -PathType Container)) {
-            throw 'The pinned Dolphin archive has no top-level Dolphin directory'
-          }
           $bundle = Join-Path $PWD 'src-tauri/target/${{ matrix.target }}/release/bundle'
           $client = switch ('${{ matrix.platform }}') {
             'windows' { Join-Path $PWD 'src-tauri/target/${{ matrix.target }}/release/brawlback-client.exe' }
@@ -129,7 +138,7 @@ jobs:
           }
           if (-not (Test-Path -LiteralPath $client)) { throw "Missing built client: $client" }
           "client=$client" >> $env:GITHUB_OUTPUT
-          "dolphin=$dolphin" >> $env:GITHUB_OUTPUT
+          "dolphin=$(Join-Path $PWD 'src-tauri/Dolphin')" >> $env:GITHUB_OUTPUT
 
       - name: Assemble complete Brawlback package
         if: github.event_name != 'pull_request'
@@ -138,7 +147,6 @@ jobs:
           "${{ steps.package.outputs.client }}"
           "${{ steps.package.outputs.dolphin }}"
           game-configs artifacts "${{ matrix.platform }}"
-          "${{ steps.dolphin.outputs.metadata }}"
 
       - name: Upload installers
         uses: actions/upload-artifact@v7

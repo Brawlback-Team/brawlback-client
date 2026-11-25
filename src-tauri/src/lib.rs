@@ -19,7 +19,7 @@ use tauri::{Emitter, Manager, State};
 
 mod game_config;
 mod game_titles;
-mod dolphin_setup;
+mod bundled_dolphin;
 mod updater;
 mod vps_release;
 
@@ -1485,25 +1485,18 @@ mod managed_contract_tests {
     }
 
     #[test]
-    fn dolphin_chat_preference_waits_for_setup_and_uses_the_shared_profile() {
+    fn dolphin_chat_preference_uses_the_bundled_runtime_profile() {
         let root = tempfile::tempdir().unwrap();
         let user = root.path().join("User");
         let settings = ClientSettings { enable_in_game_chat: false, ..ClientSettings::default() };
-        persist_dolphin_settings_at(&user, &settings, false).unwrap();
-        assert!(!user.exists(), "first-run saves must leave package defaults importable");
-
-        let packaged = root.path().join("install/User/Config/Dolphin.ini");
         let active = user.join("Config/Dolphin.ini");
-        fs::create_dir_all(packaged.parent().unwrap()).unwrap();
         fs::create_dir_all(active.parent().unwrap()).unwrap();
-        fs::write(&packaged, "package defaults").unwrap();
         fs::write(&active, "[Core]\nCPUThread = True\n[NetPlay]\nNickname = Player\n").unwrap();
-        persist_dolphin_settings_at(&user, &settings, true).unwrap();
+        persist_dolphin_settings_at(&user, &settings).unwrap();
         let contents = fs::read_to_string(&active).unwrap();
         assert!(contents.contains("CPUThread = True"));
         assert!(contents.contains("Nickname = Player"));
         assert!(contents.contains("EnableInGameChat = False"));
-        assert_eq!(fs::read_to_string(packaged).unwrap(), "package defaults");
     }
 
     #[test]
@@ -2387,7 +2380,7 @@ fn game_data_nand_path(game_id: &str, revision: u16) -> Result<PathBuf, String> 
 }
 
 fn bundled_launcher_directory() -> Result<PathBuf, String> {
-    dolphin_setup::launcher_directory()
+    bundled_dolphin::launcher_directory()
 }
 
 fn game_config_roots() -> Result<GameConfigRoots, String> {
@@ -2896,7 +2889,7 @@ fn dolphin_disc_md5(disc_path: &Path) -> Result<String, String> {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_nanos())
     ));
-    let status = dolphin_setup::command(&bundled_dolphin_path()?)?
+    let status = bundled_dolphin::command(&bundled_dolphin_path()?)?
         .arg("--brawlback-disc-hash")
         .arg(disc_path)
         .arg("--brawlback-disc-hash-output")
@@ -4003,7 +3996,7 @@ fn migrate_client_data(legacy: &Path, data: &Path) -> Result<(), String> {
         fs::rename(temporary, settings).map_err(|e| e.to_string())?;
     }
     for directory in ["GameConfigs", "UserGameConfigs", "Replays", "ReplayData", "GameData"] {
-        dolphin_setup::copy_missing(&legacy.join(directory), &data.join(directory))?;
+        bundled_dolphin::copy_missing(&legacy.join(directory), &data.join(directory))?;
     }
     fs::write(data.join("portable-client-imported"), b"1").map_err(|e| e.to_string())
 }
@@ -4013,7 +4006,7 @@ fn client_state_path() -> Result<PathBuf, String> {
 }
 
 fn bundled_dolphin_path() -> Result<PathBuf, String> {
-    dolphin_setup::executable()
+    bundled_dolphin::executable()
 }
 
 pub(crate) fn executable_directory() -> Result<PathBuf, String> {
@@ -4078,23 +4071,10 @@ fn set_ini_value(contents: &str, section: &str, key: &str, value: &str) -> Strin
 }
 
 fn persist_dolphin_settings(settings: &ClientSettings) -> Result<(), String> {
-    persist_dolphin_settings_at(
-        &dolphin_setup::user_directory()?,
-        settings,
-        bundled_dolphin_path().is_ok(),
-    )
+    persist_dolphin_settings_at(&bundled_dolphin::user_directory()?, settings)
 }
 
-fn persist_dolphin_settings_at(
-    user_directory: &Path,
-    settings: &ClientSettings,
-    dolphin_available: bool,
-) -> Result<(), String> {
-    // First-run settings saves must not create a partial INI before setup imports its defaults.
-    // The frontend saves again when Dolphin becomes ready.
-    if !dolphin_available {
-        return Ok(());
-    }
+fn persist_dolphin_settings_at(user_directory: &Path, settings: &ClientSettings) -> Result<(), String> {
     let config_directory = user_directory.join("Config");
     fs::create_dir_all(&config_directory)
         .map_err(|error| format!("Could not create Dolphin's settings folder: {error}"))?;
@@ -4312,10 +4292,10 @@ fn save_client_state(mut state: ClientState) -> Result<(), String> {
 fn configure_dolphin(app: tauri::AppHandle, state: State<'_, DolphinProcessState>) -> Result<(), String> {
     let mut active = state.0.lock().map_err(|e| e.to_string())?;
     if active.is_some() { return Err("Dolphin is already running".into()); }
-    let mut child = dolphin_setup::command(&bundled_dolphin_path()?)?.spawn().map_err(|e| e.to_string())?;
+    let mut child = bundled_dolphin::command(&bundled_dolphin_path()?)?.spawn().map_err(|e| e.to_string())?;
     let stop = Arc::new(AtomicU8::new(STOP_NONE));
     *active = Some(ActiveDolphinProcess { id: "configure".into(), stop_request: stop.clone(),
-        lifecycle_log_path: dolphin_setup::user_directory()?.join("Logs/brawlback-process-lifecycle.log") });
+        lifecycle_log_path: bundled_dolphin::user_directory()?.join("Logs/brawlback-process-lifecycle.log") });
     thread::spawn(move || {
         loop {
             if stop.load(Ordering::Acquire) != STOP_NONE { let _ = child.kill(); let _ = child.wait(); break; }
@@ -4354,7 +4334,7 @@ async fn refresh_dolphin_game_list(
         let output_path = output_dir.join(format!("game-list-{}.json", std::process::id()));
         let _ = fs::remove_file(&output_path);
 
-        let mut command = dolphin_setup::command(&executable)?;
+        let mut command = bundled_dolphin::command(&executable)?;
         command.arg("--brawlback-game-list").arg(&output_path);
         if !other_games_path.is_empty() {
             command.arg("--brawlback-game-path").arg(&other_games_path);
@@ -4632,7 +4612,7 @@ fn launch_dolphin(
     publish_launch_ticket(&ticket_path, &ticket)?;
     let executable = bundled_dolphin_path()?;
 
-    let dolphin_log_dir = dolphin_setup::user_directory()?.join("Logs");
+    let dolphin_log_dir = bundled_dolphin::user_directory()?.join("Logs");
     let dolphin_log = dolphin_log_dir.join("dolphin.log");
     let lifecycle_log = dolphin_log_dir.join("brawlback-process-lifecycle.log");
     if let Err(error) = fs::remove_file(&dolphin_log) {
@@ -4659,7 +4639,7 @@ fn launch_dolphin(
         ),
     );
 
-    let mut command = dolphin_setup::command(&executable)?;
+    let mut command = bundled_dolphin::command(&executable)?;
     command.arg("--batch");
     let mut child = command
         .arg("--brawlback-ticket")
@@ -5098,13 +5078,13 @@ fn spawn_ticketed_dolphin(
     ticket_path: PathBuf,
     status_path: PathBuf,
 ) -> Result<(), String> {
-    let lifecycle_log = dolphin_setup::user_directory()?.join("Logs")
+    let lifecycle_log = bundled_dolphin::user_directory()?.join("Logs")
         .join("brawlback-process-lifecycle.log");
     append_dolphin_lifecycle_log(
         &lifecycle_log,
         &format!("{kind} launch requested id={launch_id}"),
     );
-    let mut command = dolphin_setup::command(&executable)?;
+    let mut command = bundled_dolphin::command(&executable)?;
     command.arg("--batch");
     let mut child = command
         .arg("--brawlback-ticket")
@@ -5185,7 +5165,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            dolphin_setup::initialize(app)?;
+            bundled_dolphin::initialize(app)?;
             if test_player_number_from_args(std::env::args()).is_none() {
                 let legacy = client_directory()?;
                 let data = app.path().app_local_data_dir()?.join("Client");
@@ -5207,13 +5187,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            dolphin_setup::dolphin_setup_status,
-            dolphin_setup::dolphin_download_available,
-            dolphin_setup::open_dolphin_user_directory,
-            dolphin_setup::dolphin_picker_options,
-            dolphin_setup::install_dolphin_archive,
-            dolphin_setup::install_dolphin,
-            dolphin_setup::update_dolphin,
+            bundled_dolphin::open_dolphin_user_directory,
             load_client_state,
             test_server_override,
             test_player_number,

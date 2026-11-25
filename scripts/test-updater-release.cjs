@@ -10,6 +10,18 @@ const { assemble, checksums, collect, completePackageName, packageName } = requi
 
 const version = validateVersions(readVersions());
 
+test("every CI native bundle stages and embeds the stable Dolphin release", () => {
+  const configuration = JSON.parse(readFileSync(join(__dirname, "..", "src-tauri", "tauri.conf.json"), "utf8"));
+  assert.ok(configuration.bundle.resources.includes("Dolphin"), "Tauri must embed the staged Dolphin directory");
+
+  const workflow = readFileSync(join(__dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
+  const download = workflow.indexOf("- name: Download stable Dolphin release");
+  const stage = workflow.indexOf("- name: Stage bundled Dolphin");
+  const build = workflow.indexOf("- name: Build application");
+  assert.ok(download >= 0 && stage > download && build > stage, "Dolphin must be staged before the native application build");
+  assert.doesNotMatch(workflow.slice(download, build), /github\.event_name\s*!=\s*'pull_request'/, "PR builds must not produce a partial native application");
+});
+
 function tempDirectory(t) {
   const directory = mkdtempSync(join(tmpdir(), "brawlback-release-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -49,7 +61,6 @@ test("assembles the complete Windows client, Dolphin, and GameConfigs package", 
   const client = join(directory, "brawlback-client.exe");
   const dolphin = join(directory, "Dolphin");
   const configs = join(directory, "game-configs");
-  const metadata = join(directory, "dolphin-release.json");
   writeFileSync(client, "client");
   mkdirSync(join(dolphin, "User", "Launcher"), { recursive: true });
   mkdirSync(join(dolphin, "Sys"), { recursive: true });
@@ -61,7 +72,6 @@ test("assembles the complete Windows client, Dolphin, and GameConfigs package", 
   writeFileSync(join(configs, "vbrawl", "game.json"), JSON.stringify({ schema_version: 2, game_id: "ID-vBrawl Netplay Launcher", revision: 0, sd_card: "vBrawl_V4.raw" }));
   writeFileSync(join(configs, "vbrawl", "codes.ini"), "codes");
   writeFileSync(join(configs, "vbrawl", "vBrawl_V4.raw"), "large sd image fixture");
-  writeFileSync(metadata, JSON.stringify({ repository: "example/dolphin", tag: "v1", commit: "a".repeat(40), sha256: "b".repeat(64) }));
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, packageName(version, "windows")), "installer");
   const installerHash = createHash("sha256").update("installer").digest("hex");
@@ -70,7 +80,7 @@ test("assembles the complete Windows client, Dolphin, and GameConfigs package", 
     platform: "windows",
     assets: [{ file: packageName(version, "windows"), sha256: installerHash }],
   }));
-  const archive = assemble(client, dolphin, configs, output, "windows", metadata);
+  const archive = assemble(client, dolphin, configs, output, "windows");
   const listing = execFileSync("cmake", ["-E", "tar", "tf", archive], { encoding: "utf8" }).replaceAll("\\", "/");
   for (const entry of [
     "Brawlback Client/Brawlback Client.exe",

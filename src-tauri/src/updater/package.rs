@@ -11,6 +11,135 @@ use std::{
 };
 
 const MAX_PACKAGE: u64 = 2 * 1024 * 1024 * 1024;
+#[cfg(target_os = "macos")]
+const MAX_EXPANDED_PACKAGE: u64 = 4 * MAX_PACKAGE;
+
+#[cfg(target_os = "macos")]
+fn safe_archive_path(name: &str) -> Result<PathBuf, String> {
+    use std::path::Component;
+    if name.contains('\\') || name.contains(':') || name.starts_with('/') {
+        return Err("The update contains an unsafe path".into());
+    }
+    let path = PathBuf::from(name);
+    if path.as_os_str().is_empty()
+        || !path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err("The update contains an unsafe path".into());
+    }
+    Ok(path)
+}
+
+#[cfg(target_os = "macos")]
+fn extract_package(archive: &Path, destination: &Path, root_name: &str) -> Result<(), String> {
+    use std::path::Component;
+    let mut archive = zip::ZipArchive::new(File::open(archive).map_err(|error| error.to_string())?)
+        .map_err(|error| error.to_string())?;
+    if archive.len() > 100_000 {
+        return Err("The update contains too many files".into());
+    }
+    fs::create_dir_all(destination).map_err(|error| error.to_string())?;
+    let mut expanded = 0u64;
+    let mut links = Vec::new();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
+        let relative = safe_archive_path(
+            entry
+                .name()
+                .map_err(|error| error.to_string())?
+                .trim_end_matches('/'),
+        )?;
+        if !relative.starts_with(root_name) {
+            return Err(format!("The update must contain a {root_name} directory"));
+        }
+        let path = destination.join(&relative);
+        expanded = expanded
+            .checked_add(entry.size())
+            .ok_or("The update is too large")?;
+        if expanded > MAX_EXPANDED_PACKAGE {
+            return Err("The update is too large".into());
+        }
+        if entry.is_dir() {
+            fs::create_dir_all(path).map_err(|error| error.to_string())?;
+            continue;
+        }
+        if entry.is_symlink() {
+            let mut target = String::new();
+            entry
+                .take(4097)
+                .read_to_string(&mut target)
+                .map_err(|error| error.to_string())?;
+            if target.len() > 4096
+                || target.contains('\\')
+                || target.contains(':')
+                || Path::new(&target).is_absolute()
+            {
+                return Err("The update contains an unsafe symbolic link".into());
+            }
+            let mut depth = relative
+                .parent()
+                .map_or(0, |parent| parent.components().count());
+            for component in Path::new(&target).components() {
+                match component {
+                    Component::Normal(_) => depth += 1,
+                    Component::ParentDir if depth > 1 => depth -= 1,
+                    Component::CurDir => {}
+                    _ => return Err("The update contains an escaping symbolic link".into()),
+                }
+            }
+            links.push((path, target));
+            continue;
+        }
+        fs::create_dir_all(path.parent().ok_or("Missing update parent")?)
+            .map_err(|error| error.to_string())?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| error.to_string())?;
+        let expected = entry.size();
+        let copied = std::io::copy(&mut (&mut entry).take(expected + 1), &mut output)
+            .map_err(|error| error.to_string())?;
+        if copied != expected {
+            return Err("The update entry is incomplete".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(
+                &path,
+                fs::Permissions::from_mode((entry.unix_mode().unwrap_or(0o644) & 0o777) | 0o600),
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    }
+    for (path, target) in &links {
+        fs::create_dir_all(path.parent().ok_or("Missing link parent")?)
+            .map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, path).map_err(|error| error.to_string())?;
+        #[cfg(not(unix))]
+        {
+            let _ = target;
+            return Err("Unexpected symbolic link in Windows update".into());
+        }
+    }
+    let canonical_root = destination
+        .join(root_name)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    for (path, _) in links {
+        if !path
+            .canonicalize()
+            .map_err(|error| error.to_string())?
+            .starts_with(&canonical_root)
+        {
+            return Err("The update contains an escaping symbolic link".into());
+        }
+    }
+    Ok(())
+}
 #[derive(Debug, Deserialize)]
 pub(super) struct Release {
     pub tag_name: String,
@@ -709,7 +838,7 @@ pub(super) fn install(package: &Prepared, restart: bool) -> Result<(), String> {
             .prefix(".brawlback-update-")
             .tempdir_in(parent)
             .map_err(|e| format!("The application directory is not writable: {e}"))?;
-        super::super::dolphin_setup::extract_package(&package.path, work.path(), "Brawlback.app")?;
+        extract_package(&package.path, work.path(), "Brawlback.app")?;
         let staged = work.path().join("Brawlback.app");
         let new_executable = staged
             .join("Contents/MacOS")

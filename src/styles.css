@@ -21,48 +21,6 @@
 
 /* Foundations */
 
-.dolphin-setup-card .dolphin-setup-progress {
-  display: grid;
-  gap: var(--space-sm);
-  margin-block: var(--space-md);
-}
-
-.dolphin-setup-progress progress {
-  width: 100%;
-  height: 8px;
-  accent-color: var(--color-accent);
-}
-
-.dolphin-setup-progress small {
-  color: var(--color-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.dolphin-card {
-  flex-shrink: 0;
-  min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--color-rule);
-  border-radius: var(--radius-input);
-  background: var(--color-paper-2);
-  text-align: left;
-  font-size: 12px;
-}
-
-.dolphin-card-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.dolphin-card-heading > svg { width: 20px; height: 20px; flex-shrink: 0; color: var(--color-muted); }
-.dolphin-card-heading > strong { min-width: 0; overflow-wrap: anywhere; }
-.dolphin-version { font-variant-numeric: tabular-nums; }
-.dolphin-version.warning { color: var(--color-danger); }
-.dolphin-card .dolphin-application-path { display: block; min-width: 0; min-height: 22px; margin-top: 6px; padding: 0; border: 0; background: transparent; color: var(--color-muted); font-size: 11px; text-overflow: ellipsis; }
-.dolphin-card .dolphin-application-path:focus { text-overflow: clip; }
-.dolphin-card > small { display: block; margin-top: 7px; color: var(--color-muted); font-size: 11px; }
-.dolphin-card .dolphin-warning { display: flex; gap: 7px; margin: 10px 0 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.dolphin-warning > svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 2px; color: var(--color-danger); }
-.dolphin-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.dolphin-card-actions button { padding: 6px 9px; border: 1px solid var(--color-rule); border-radius: var(--radius-input); font-size: 11px; }
-.dolphin-card-actions button:hover:not(:disabled) { background: var(--color-paper-3); }
-
 :where(*, *::before, *::after) {
   box-sizing: border-box;
 }

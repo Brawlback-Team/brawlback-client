@@ -3,14 +3,13 @@ import { createPortal } from "react-dom";
 import { defaultSettings, type ActiveView, type AuthMode, type PlayerMenu, type GameConfigCatalog, type GameConfigManifest, type GameOption, type GameTitle } from "../app-model";
 import type { GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, OutgoingLobbyInvite, PresenceStatus, User } from "../types";
 import { AuthView } from "./AuthView";
-import { DolphinSetup } from "./DolphinSetup";
 import { MainView, type MainViewProps } from "./MainView";
 import { CreateLobbyDialog, PasswordLobbyDialog } from "./dialogs/LobbyDialogs";
 import { UpdatesPanel } from "./UpdatesPanel";
 import { SettingsDialog, type GameConfigSettingsProps } from "./dialogs/SettingsDialog";
 import { GameSetup, type SetupCallbacks } from "./dialogs/SetupWizard";
 
-type Scenario = "play" | "play-hosting" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "lobby-invite" | "update" | "sign-in" | "register" | "dolphin-setup" | "dolphin-download" | "dolphin-error";
+type Scenario = "play" | "play-hosting" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "lobby-invite" | "update" | "sign-in" | "register";
 
 const self: User = { id: "designer", username: "designer", display_name: "Designer Preview", email: "designer@example.com", country_code: "JP" };
 const users: User[] = [
@@ -269,13 +268,13 @@ export function DesignGallery() {
 
   const auth = scenario === "sign-in" || scenario === "register";
   const dialogs = <>
-    {(scenario === "settings" || scenario === "settings-configs") && <SettingsDialog onOpenDolphinUserFolder={async () => undefined} dolphin={{ ready: true, version: "60cf1c7", problem: null, updateMode: "latest", applicationPath: "C:\\Brawlback\\Dolphin\\Dolphin.exe", userDirectory: "C:\\Users\\Player\\AppData\\Local\\gg.brawlback.client\\Dolphin\\User" }} key={scenario} user={self} initialSection={scenario === "settings-configs" ? "configs" : "netplay"} settings={settings} gameConfigs={gameConfigs} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
+    {(scenario === "settings" || scenario === "settings-configs") && <SettingsDialog onOpenDolphinUserFolder={async () => undefined} key={scenario} user={self} initialSection={scenario === "settings-configs" ? "configs" : "netplay"} settings={settings} gameConfigs={gameConfigs} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-sd" && <GameSetup settings={{ ...settings, projectPlusSdPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-games" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" displayName={self.display_name} settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
     {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
-    {scenario === "update" && <UpdatesPanel status={{ phase: "downloading", version: "0.2.0", downloaded: 62, total: 100, message: null }} dolphinWarning="" busy={false} onInstall={() => undefined} onClose={() => choose("play")} />}
+    {scenario === "update" && <UpdatesPanel status={{ phase: "downloading", version: "0.2.0", downloaded: 62, total: 100, message: null }} busy={false} onInstall={() => undefined} onClose={() => choose("play")} />}
   </>;
 
   const picker =
@@ -297,22 +296,13 @@ export function DesignGallery() {
         <option value="challenge">Incoming challenge</option>
         <option value="lobby-invite">Incoming lobby invite</option>
         <option value="update">Client update</option>
-        <option value="dolphin-setup">First launch: Download Dolphin</option>
-        <option value="dolphin-download">First launch: Download progress</option>
-        <option value="dolphin-error">First launch: Retry download</option>
         <option value="sign-in">Sign in</option>
         <option value="register">Register</option>
       </select>
     </label>;
 
   return <>
-    {scenario.startsWith("dolphin-") ? <DolphinSetup
-      phase={scenario === "dolphin-download" ? "downloading" : scenario === "dolphin-error" ? "error" : "prompt"}
-      progress={{ phase: "downloading", downloaded: 96 * 1024 * 1024, total: 184 * 1024 * 1024 }}
-      error={scenario === "dolphin-error" ? "The download was interrupted. Check your connection and try again." : ""}
-      onDownload={() => choose("dolphin-download")}
-      onChooseArchive={() => undefined}
-    /> : auth ?
+    {auth ?
       <AuthView mode={authMode} error="" onModeChange={setAuthMode} onSubmit={async () => undefined} /> :
       <MainView {...mainProps} />}
     {dialogs}

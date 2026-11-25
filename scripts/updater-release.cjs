@@ -90,14 +90,12 @@ function copyGameConfigsWithoutSdImages(source, destination) {
   }
 }
 
-function assemble(client, dolphin, gameConfigs, output, platform, dolphinMetadata) {
+function assemble(client, dolphin, gameConfigs, output, platform) {
   if (!Object.hasOwn(bundles, platform)) throw new Error(`Unsupported release platform: ${platform}`);
   const version = validateVersions(readVersions());
   requirePath(client, platform === "macos" ? "directory" : "file", "client application");
   requirePath(dolphin, "directory", "Dolphin package");
   requirePath(gameConfigs, "directory", "GameConfigs");
-  requirePath(dolphinMetadata, "file", "Dolphin release metadata");
-
   const dolphinExecutable = {
     windows: "Dolphin.exe",
     linux: "Dolphin.AppImage",
@@ -118,12 +116,10 @@ function assemble(client, dolphin, gameConfigs, output, platform, dolphinMetadat
     fs.cpSync(client, path.join(root, clientDestination), { recursive: true, force: true });
     fs.cpSync(dolphin, path.join(root, "Dolphin"), { recursive: true, force: true });
     copyGameConfigsWithoutSdImages(gameConfigs, path.join(root, "GameConfigs"));
-    const component = JSON.parse(fs.readFileSync(dolphinMetadata, "utf8"));
     fs.writeFileSync(path.join(root, ".brawlback-release.json"), `${JSON.stringify({
       version,
       platform,
       architecture: "x86_64",
-      dolphin: component,
     }, null, 2)}\n`);
 
     fs.mkdirSync(output, { recursive: true });
@@ -178,8 +174,8 @@ if (require.main === module) {
   if (command === "collect") {
     collect(directory, output, platform);
   } else if (command === "assemble") {
-    const [client, dolphin, gameConfigs, destination, targetPlatform, metadata] = process.argv.slice(3);
-    assemble(client, dolphin, gameConfigs, destination, targetPlatform, metadata);
+    const [client, dolphin, gameConfigs, destination, targetPlatform] = process.argv.slice(3);
+    assemble(client, dolphin, gameConfigs, destination, targetPlatform);
   } else if (command === "checksums") {
     fs.writeFileSync(path.join(directory, "SHA256SUMS"), checksums(directory, process.env.RELEASE_TAG));
   } else {

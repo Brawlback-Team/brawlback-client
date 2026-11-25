@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import type { DolphinGame, DolphinSetupStatus, GameConfigCatalog, SetupKind } from "../../app-model";
+import type { DolphinGame, GameConfigCatalog, SetupKind } from "../../app-model";
 import { internalResolutionLabel, normalizeBrawlTag } from "../../app-model";
 import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, User, VideoBackend } from "../../types";
 import { countries } from "../../countries";
@@ -27,7 +27,6 @@ export interface SettingsDialogProps {
   user: User;
   initialSection?: SettingsSection;
   settings: ClientSettings;
-  dolphin: DolphinSetupStatus | null;
   onOpenDolphinUserFolder: () => Promise<void>;
   onChange: (settings: ClientSettings) => void;
   onUpdateProfile: (changes: ProfileChanges) => Promise<void>;
@@ -54,7 +53,6 @@ export function SettingsDialog({
   user,
   initialSection = "netplay",
   settings,
-  dolphin,
   onOpenDolphinUserFolder,
   onChange,
   onUpdateProfile,
@@ -293,7 +291,7 @@ export function SettingsDialog({
               {toggle("Enable Random Inputs", "enableRandomInputs")}
               {toggle("Remote RAM Match", "remoteRamMatch")}
               <div className="settings-debug-meta">
-                <button type="button" className="text-button" disabled={!dolphin?.userDirectory || openingUserFolder} onClick={() => void openUserFolder()}>{openingUserFolder ? <>Opening<AnimatedDots /></> : "Open Dolphin user folder"}</button>
+                <button type="button" className="text-button" disabled={openingUserFolder} onClick={() => void openUserFolder()}>{openingUserFolder ? <>Opening<AnimatedDots /></> : "Open Dolphin user folder"}</button>
                 <small>Client v{clientVersion}</small>
               </div>
             </>

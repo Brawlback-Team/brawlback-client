@@ -29,6 +29,7 @@
     "active": true,
     "targets": "all",
     "resources": [
+      "Dolphin",
       "../game-configs/*/game.json",
       "../game-configs/*/codes.ini",
       "../game-configs/naruto-revolution-3-pal/save.bin",

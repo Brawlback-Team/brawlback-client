@@ -12,22 +12,6 @@ export interface LauncherUpdateStatus {
   message: string | null;
 }
 
-export interface DolphinSetupProgress {
-  phase: "resolving" | "downloading" | "installing";
-  downloaded: number;
-  total: number;
-}
-export type DolphinSetupPhase = DolphinSetupProgress["phase"] | "checking" | "prompt" | "ready" | "error";
-
-export interface DolphinSetupStatus {
-  ready: boolean;
-  version: string | null;
-  problem: string | null;
-  updateMode: "latest" | "manual" | "portable";
-  applicationPath: string;
-  userDirectory: string;
-}
-
 /** Bytes a zipped config export has written so far, out of its total. */
 export interface GameConfigExportProgress {
   written: number;

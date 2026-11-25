@@ -30,26 +30,14 @@ if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {
 
 $temporary = Join-Path ([System.IO.Path]::GetTempPath()) ('brawlback-release-test-' + [guid]::NewGuid().ToString('N'))
 $artifacts = Join-Path $temporary 'artifacts'
-$metadata = Join-Path $temporary 'dolphin-release.json'
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
 try {
-    $lock = Get-Content -LiteralPath (Join-Path $clientRoot 'release\dolphin-release.json') -Raw | ConvertFrom-Json
-    $component = [ordered]@{
-        repository = $lock.repository
-        tag = $lock.tag
-        commit = $lock.commit
-        asset = 'local-clean-release'
-        sha256 = (Get-FileHash -LiteralPath (Join-Path $DolphinDirectory 'Dolphin.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-        size = (Get-Item -LiteralPath (Join-Path $DolphinDirectory 'Dolphin.exe')).Length
-    }
-    [System.IO.File]::WriteAllText($metadata, ($component | ConvertTo-Json) + [Environment]::NewLine)
-
     $bundle = Join-Path $clientRoot 'src-tauri\target\release\bundle'
     & node (Join-Path $clientRoot 'scripts\updater-release.cjs') collect $bundle $artifacts windows
     if ($LASTEXITCODE -ne 0) { throw 'Could not collect the Windows installer' }
     & node (Join-Path $clientRoot 'scripts\updater-release.cjs') assemble `
         $ClientExecutable $DolphinDirectory (Join-Path $clientRoot 'game-configs') `
-        $artifacts windows $metadata
+        $artifacts windows
     if ($LASTEXITCODE -ne 0) { throw 'Could not assemble the complete package' }
 
     $archive = Get-ChildItem -LiteralPath $artifacts -Filter '*-windows-x86_64-complete.zip' -File

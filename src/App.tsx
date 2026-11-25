@@ -89,8 +89,6 @@ import {
 import { buildQueueJoinRequest, buildSessionProposal } from "./matchmaking-contract";
 import { AuthView, LoadingView, LoginTransition } from "./ui/AuthView";
 import { UpdatesPanel } from "./ui/UpdatesPanel";
-import { DolphinSetup } from "./ui/DolphinSetup";
-import { useDolphinSetup } from "./use-dolphin-setup";
 import { MainView, challengeBlockReason } from "./ui/MainView";
 import { CreateLobbyDialog, PasswordLobbyDialog } from "./ui/dialogs/LobbyDialogs";
 import { ExportLock } from "./ui/dialogs/Overlays";
@@ -125,7 +123,6 @@ function App() {
       .flatMap((launcher) => launcher && "path" in launcher && launcher.path ? [`${config.source}/${config.folder}/${launcher.path}`] : []))
     .join("\n");
   const [stateLoaded, setStateLoaded] = useState(false);
-  const dolphinSetup = useDolphinSetup(settings.serverUrl, stateLoaded && !testServerOverrideRef.current);
   const [showSettings, setShowSettings] = useState(false);
   const [showUpdates, setShowUpdates] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("netplay");
@@ -383,7 +380,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!stateLoaded || !dolphinSetup.ready || !gameConfigsLoaded) return;
+    if (!stateLoaded || !gameConfigsLoaded) return;
     let disposed = false;
     void refreshDolphinGameList(settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles)
       .then((result) => {
@@ -394,11 +391,11 @@ function App() {
       .catch((reason) => { if (!disposed) setError(`Could not refresh Dolphin game list: ${String(reason)}`); })
       .finally(() => { if (!disposed) setDolphinGamesLoaded(true); });
     return () => { disposed = true; };
-  }, [stateLoaded, dolphinSetup.ready, gameConfigsLoaded, configLauncherFiles, settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles.join("\n")]);
+  }, [stateLoaded, gameConfigsLoaded, configLauncherFiles, settings.otherGamesPath, settings.brawlIsoPath, settings.extraGameFiles.join("\n")]);
 
   useEffect(() => {
-    if (stateLoaded && dolphinSetup.ready) void reloadGameConfigs();
-  }, [stateLoaded, dolphinSetup.ready]);
+    if (stateLoaded) void reloadGameConfigs();
+  }, [stateLoaded]);
 
   useEffect(() => {
     if (!stateLoaded) return;
@@ -412,11 +409,11 @@ function App() {
         .catch((reason) => setError(`Could not save local client settings: ${String(reason)}`));
     }, 100);
     return () => window.clearTimeout(saveTimer);
-  }, [settings, token, user, stateLoaded, dolphinSetup.ready]);
+  }, [settings, token, user, stateLoaded]);
 
   useEffect(() => {
-    if (stateLoaded && dolphinSetup.ready && user && !settings.setupComplete) setShowSetup(true);
-  }, [stateLoaded, dolphinSetup.ready, user, settings.setupComplete]);
+    if (stateLoaded && user && !settings.setupComplete) setShowSetup(true);
+  }, [stateLoaded, user, settings.setupComplete]);
 
   useEffect(() => {
     if (loginTransition === "idle") return;
@@ -430,7 +427,7 @@ function App() {
 
 
   useEffect(() => {
-    if (!stateLoaded || !dolphinSetup.ready || !token) return;
+    if (!stateLoaded || !token) return;
     let disposed = false;
     void getProfile(settings, token)
       .then((profile) => { if (!disposed) setUser(profile); })
@@ -443,10 +440,10 @@ function App() {
         }
       });
     return () => { disposed = true; };
-  }, [token, settings.serverUrl, stateLoaded, dolphinSetup.ready]);
+  }, [token, settings.serverUrl, stateLoaded]);
 
   useEffect(() => {
-    if (!stateLoaded || !dolphinSetup.ready || !token) return;
+    if (!stateLoaded || !token) return;
     let disposed = false;
     let retryTimer: number | undefined;
 
@@ -514,7 +511,7 @@ function App() {
       setConnected(false);
       setModeration(null);
     };
-  }, [token, settings.serverUrl, stateLoaded, dolphinSetup.ready]);
+  }, [token, settings.serverUrl, stateLoaded]);
 
   useEffect(() => {
     if (!connected) return;
@@ -1292,7 +1289,7 @@ function App() {
 
   const displayedError = formatErrorMessage(error);
 
-  const updateBusy = Boolean(!dolphinSetup.ready || dolphinSetup.selecting || exporting || match || gameLobby || offlineLaunchState !== "idle" || queueState !== "idle" || incomingChallenge || outgoingChallenge || incomingLobbyInvite || outgoingLobbyInvite || (launchState !== "idle" && launchState !== "failed"));
+  const updateBusy = Boolean(exporting || match || gameLobby || offlineLaunchState !== "idle" || queueState !== "idle" || incomingChallenge || outgoingChallenge || incomingLobbyInvite || outgoingLobbyInvite || (launchState !== "idle" && launchState !== "failed"));
   useEffect(() => {
     if (stateLoaded) void updatePolicy(updateBusy).catch((reason) => setError(String(reason)));
   }, [stateLoaded, updateBusy]);
@@ -1329,13 +1326,13 @@ function App() {
     try { await installClientUpdate(); }
     catch (reason) { setLauncherUpdate((status) => ({ ...status, phase: "ready", message: String(reason) })); }
   }
-  const updatePanel = showUpdates && <UpdatesPanel previousResult={previousClientUpdate} status={launcherUpdate} dolphinWarning={dolphinSetup.warning} busy={updateBusy} onInstall={() => void installUpdate()} onClose={() => setShowUpdates(false)} />;
+  const updatePanel = showUpdates && <UpdatesPanel previousResult={previousClientUpdate} status={launcherUpdate} busy={updateBusy} onInstall={() => void installUpdate()} onClose={() => setShowUpdates(false)} />;
 
   const overlays = <>
     {updatePanel}
     {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} displayName={user?.display_name ?? "Player"} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
-    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} dolphin={dolphinSetup.installation} onOpenDolphinUserFolder={openDolphinUserFolder} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
+    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onOpenDolphinUserFolder={openDolphinUserFolder} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
     {exporting && <ExportLock name={exporting.name} withFiles={exporting.withFiles} progress={exporting.progress} cancelling={Boolean(exporting.cancelling)} onCancel={exporting.withFiles ? () => {
       exportCancelled.current = true;
@@ -1344,20 +1341,8 @@ function App() {
     } : undefined} />}
   </>;
 
-  if (!stateLoaded || dolphinSetup.phase === "checking") return <LoadingView />;
+  if (!stateLoaded) return <LoadingView />;
   if (launcherUpdate.phase === "installing") return <LoadingView />;
-
-  if (!dolphinSetup.ready) return <><DolphinSetup
-    phase={dolphinSetup.phase}
-    progress={dolphinSetup.progress}
-    error={dolphinSetup.error}
-    installation={dolphinSetup.installation}
-    downloadAvailable={dolphinSetup.downloadAvailable}
-    updating={dolphinSetup.updating}
-    selecting={dolphinSetup.selecting}
-    onChooseArchive={() => void dolphinSetup.chooseArchive()}
-    onDownload={() => void dolphinSetup.download()}
-  />{updatePanel}</>;
 
   if (!user) {
     return <AuthView

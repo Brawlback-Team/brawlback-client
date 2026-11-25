@@ -360,7 +360,7 @@ pub async fn install_client_update(app: tauri::AppHandle, restart: bool) -> Resu
 async fn install(app: &tauri::AppHandle, restart: bool) -> Result<(), String> {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _dolphin_idle = super::dolphin_setup::idle_guard()?;
+        let _dolphin_idle = super::bundled_dolphin::idle_guard()?;
         let state = app.state::<UpdateState>();
         let mut prepared = state.prepared.lock().map_err(|e| e.to_string())?;
         let update = prepared.as_ref().ok_or("No verified update is ready")?;
@@ -411,7 +411,7 @@ pub fn install_on_close(app: &tauri::AppHandle) -> bool {
     {
         return false;
     }
-    if super::dolphin_setup::idle_guard().is_err() {
+    if super::bundled_dolphin::idle_guard().is_err() {
         return false;
     }
     let ready = state.prepared.lock().map(|p| p.is_some()).unwrap_or(false);
