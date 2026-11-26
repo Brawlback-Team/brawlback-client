@@ -676,10 +676,26 @@ try {
     if (Test-Path -LiteralPath $previousGameConfigs -PathType Container) {
       Copy-MissingTree -Source $previousGameConfigs -Destination $currentGameConfigs
     }
-    foreach ($retiredConfig in @('vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
+    # Earlier releases bundled vanilla Brawl under these folders. Carry over files the new
+    # brawl folder lacks, such as a locally installed SD image, then delete the old folder.
+    $brawlGameConfig = Join-Path $currentGameConfigs 'brawl'
+    foreach ($retiredConfig in @('vbrawl', 'vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
       $retiredPath = Join-Path $currentGameConfigs $retiredConfig
       if (Test-Path -LiteralPath $retiredPath) {
+        if (Test-Path -LiteralPath $brawlGameConfig -PathType Container) {
+          Copy-MissingTree -Source $retiredPath -Destination $brawlGameConfig
+        }
         Remove-Item -LiteralPath $retiredPath -Recurse -Force
+      }
+    }
+    # Earlier releases named the vanilla Brawl SD image vBrawl_V4.raw.
+    $retiredSd = Join-Path $brawlGameConfig 'vBrawl_V4.raw'
+    if (Test-Path -LiteralPath $retiredSd -PathType Leaf) {
+      $brawlSd = Join-Path $brawlGameConfig 'Brawl_V4.raw'
+      if (Test-Path -LiteralPath $brawlSd) {
+        Remove-Item -LiteralPath $retiredSd -Force
+      } else {
+        Move-Item -LiteralPath $retiredSd -Destination $brawlSd
       }
     }
     $payloadHash = Get-Sha256Hash $payloadExecutable

@@ -729,8 +729,8 @@ impl GameConfigRoots {
             return None;
         }
         let local = self.user.with_file_name(BUNDLED_ROOT_NAME);
-        let previous_folders: &[&str] = if folder == "vbrawl" {
-            &["vbrawl-netplay-launcher", "vbrawl-offline-launcher"]
+        let previous_folders: &[&str] = if folder == "brawl" {
+            &["vbrawl", "vbrawl-netplay-launcher", "vbrawl-offline-launcher"]
         } else {
             &[]
         };
@@ -2186,7 +2186,7 @@ mod tests {
         let launchers = root.join("Launcher");
         fs::create_dir_all(&launchers).expect("create launcher folder");
         for name in [
-            "vBrawl Netplay Launcher.dol",
+            "Brawl Netplay Launcher.dol",
             "Project+ Netplay Launcher.dol",
             "Project+ Offline Launcher.dol",
         ] {
@@ -2198,9 +2198,9 @@ mod tests {
             .and_then(Path::parent)
             .expect("Tauri stages resources in the profile directory above build/")
             .join("_up_/game-configs");
-        assert!(!bundled.join("vbrawl/vBrawl_V4.raw").exists());
+        assert!(!bundled.join("brawl/Brawl_V4.raw").exists());
         let old_configs = root.join(BUNDLED_ROOT_NAME);
-        let old_sd = old_configs.join("vbrawl-netplay-launcher/vBrawl_V4.raw");
+        let old_sd = old_configs.join("vbrawl/Brawl_V4.raw");
         fs::create_dir_all(old_sd.parent().unwrap()).unwrap();
         fs::write(&old_sd, b"local SD").unwrap();
         let project_plus = old_configs.join("project-plus");
@@ -2233,7 +2233,7 @@ mod tests {
         assert_eq!(brawl.replay_folder.as_deref(), Some("Brawl"));
         assert!(matches!(
             &brawl.offline_launcher_path,
-            Some(Err(error)) if error.contains("vBrawl Offline Launcher.dol")
+            Some(Err(error)) if error.contains("Brawl Offline Launcher.dol")
         ));
         assert_eq!(
             brawl.sd_card,

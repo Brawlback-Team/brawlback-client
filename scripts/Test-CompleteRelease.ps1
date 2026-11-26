@@ -47,14 +47,14 @@ try {
     foreach ($requiredEntry in @(
         'Brawlback Client/Brawlback Client.exe',
         'Brawlback Client/Dolphin/Dolphin.exe',
-        'Brawlback Client/GameConfigs/vbrawl/game.json',
+        'Brawlback Client/GameConfigs/brawl/game.json',
         'Brawlback Client/.brawlback-release.json'
     )) {
         if (-not ($listing.Replace('\', '/') -contains $requiredEntry)) {
             throw "Complete package is missing $requiredEntry"
         }
     }
-    if ($listing.Replace('\', '/') -contains 'Brawlback Client/GameConfigs/vbrawl/vBrawl_V4.raw') {
+    if ($listing.Replace('\', '/') -contains 'Brawlback Client/GameConfigs/brawl/Brawl_V4.raw') {
         throw 'Complete package must not contain the vBrawl SD image'
     }
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null

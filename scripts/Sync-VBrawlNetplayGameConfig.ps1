@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ([string]::IsNullOrWhiteSpace($TargetDirectory)) {
-    $TargetDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'game-configs\vbrawl'
+    $TargetDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'game-configs\brawl'
 }
 
 . (Join-Path $PSScriptRoot 'Resolve-SevenZip.ps1')
@@ -68,7 +68,7 @@ $targetManifestPath = Join-Path $target 'game.json'
 $targetManifest = Get-Content -LiteralPath $targetManifestPath -Raw | ConvertFrom-Json
 if ($targetManifest.schema_version -ne 2 -or
     $targetManifest.key -ne 'brawl' -or
-    $targetManifest.game_id -ne 'ID-vBrawl Netplay Launcher') {
+    $targetManifest.game_id -ne 'ID-Brawl Netplay Launcher') {
     throw "Refusing to replace an unexpected GameConfig: $targetManifestPath"
 }
 
@@ -102,10 +102,10 @@ try {
     if ($sourceManifest.schema_version -ne 2 -or
         $sourceManifest.type -ne 'brawl_mod' -or
         $sourceManifest.key -ne 'brawl' -or
-        $sourceManifest.game_id -ne 'ID-vBrawl Netplay Launcher' -or
-        $sourceManifest.launcher.bundled -ne 'vBrawl Netplay Launcher.dol' -or
-        $sourceManifest.offline_launcher.bundled -ne 'vBrawl Offline Launcher.dol' -or
-        $sourceManifest.sd_card -ne 'vBrawl_V4.raw' -or
+        $sourceManifest.game_id -ne 'ID-Brawl Netplay Launcher' -or
+        $sourceManifest.launcher.bundled -ne 'Brawl Netplay Launcher.dol' -or
+        $sourceManifest.offline_launcher.bundled -ne 'Brawl Offline Launcher.dol' -or
+        $sourceManifest.sd_card -ne 'Brawl_V4.raw' -or
         $sourceManifest.gecko_codes -ne 'codes.ini' -or
         $sourceManifest.save.type -ne 'wii_nand' -or
         $sourceManifest.save.path -ne 'nand') {

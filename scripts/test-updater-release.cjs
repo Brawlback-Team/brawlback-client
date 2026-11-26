@@ -68,10 +68,10 @@ test("assembles the complete Windows client, Dolphin, and GameConfigs package", 
   writeFileSync(join(dolphin, "User", "Launcher", "Project+ Netplay Launcher.dol"), "launcher");
   mkdirSync(configs, { recursive: true });
   writeFileSync(join(configs, "README.md"), "configs");
-  mkdirSync(join(configs, "vbrawl"), { recursive: true });
-  writeFileSync(join(configs, "vbrawl", "game.json"), JSON.stringify({ schema_version: 2, game_id: "ID-vBrawl Netplay Launcher", revision: 0, sd_card: "vBrawl_V4.raw" }));
-  writeFileSync(join(configs, "vbrawl", "codes.ini"), "codes");
-  writeFileSync(join(configs, "vbrawl", "vBrawl_V4.raw"), "large sd image fixture");
+  mkdirSync(join(configs, "brawl"), { recursive: true });
+  writeFileSync(join(configs, "brawl", "game.json"), JSON.stringify({ schema_version: 2, game_id: "ID-Brawl Netplay Launcher", revision: 0, sd_card: "Brawl_V4.raw" }));
+  writeFileSync(join(configs, "brawl", "codes.ini"), "codes");
+  writeFileSync(join(configs, "brawl", "Brawl_V4.raw"), "large sd image fixture");
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, packageName(version, "windows")), "installer");
   const installerHash = createHash("sha256").update("installer").digest("hex");
@@ -87,11 +87,11 @@ test("assembles the complete Windows client, Dolphin, and GameConfigs package", 
     "Brawlback Client/Dolphin/Dolphin.exe",
     "Brawlback Client/Dolphin/User/Launcher/Project+ Netplay Launcher.dol",
     "Brawlback Client/GameConfigs/README.md",
-    "Brawlback Client/GameConfigs/vbrawl/game.json",
-    "Brawlback Client/GameConfigs/vbrawl/codes.ini",
+    "Brawlback Client/GameConfigs/brawl/game.json",
+    "Brawlback Client/GameConfigs/brawl/codes.ini",
     "Brawlback Client/.brawlback-release.json",
   ]) assert.ok(listing.includes(entry), `missing ${entry}`);
-  assert.ok(!listing.includes("Brawlback Client/GameConfigs/vbrawl/vBrawl_V4.raw"), "complete package must not contain GameConfig SD images");
+  assert.ok(!listing.includes("Brawlback Client/GameConfigs/brawl/Brawl_V4.raw"), "complete package must not contain GameConfig SD images");
   const manifest = JSON.parse(readFileSync(join(output, "windows.json"), "utf8"));
   assert.equal(manifest.assets.length, 2);
   assert.equal(manifest.assets[1].file, completePackageName(version, "windows"));

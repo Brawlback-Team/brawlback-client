@@ -3220,7 +3220,7 @@ mod game_hash_tests {
         let roots = GameConfigRoots::in_directory(&root, Some(root.join("Launcher")));
         fs::create_dir_all(root.join("Launcher")).expect("create launcher folder");
         fs::write(
-            root.join("Launcher").join("vBrawl Netplay Launcher.dol"),
+            root.join("Launcher").join("Brawl Netplay Launcher.dol"),
             b"vbrawl",
         )
         .expect("write vBrawl launcher");
@@ -3231,13 +3231,13 @@ mod game_hash_tests {
         .expect("write Project+ launcher");
         let brawl = roots.bundled.join("brawl");
         fs::create_dir_all(&brawl).expect("create Brawl config");
-        fs::write(brawl.join("vBrawl.raw"), b"vbrawl sd").expect("write vBrawl SD");
+        fs::write(brawl.join("Brawl.raw"), b"vbrawl sd").expect("write vBrawl SD");
         fs::write(
             brawl.join("game.json"),
             serde_json::to_vec(&serde_json::json!({
                 "schema_version": 2, "type": "brawl_mod", "key": "brawl",
-                "game_id": "ID-vBrawl Netplay Launcher", "revision": 0,
-                "launcher": { "bundled": "vBrawl Netplay Launcher.dol" }, "sd_card": "vBrawl.raw",
+                "game_id": "ID-Brawl Netplay Launcher", "revision": 0,
+                "launcher": { "bundled": "Brawl Netplay Launcher.dol" }, "sd_card": "Brawl.raw",
                 "base_disc": ["RSBE01"], "known_good_hashes": ["ab".repeat(16)]
             }))
             .unwrap(),
@@ -3271,11 +3271,11 @@ mod game_hash_tests {
             .expect("Brawl files");
         assert!(brawl_files
             .game_path
-            .ends_with("vBrawl Netplay Launcher.dol"));
+            .ends_with("Brawl Netplay Launcher.dol"));
         assert!(brawl_files
             .sd_card_path
             .as_ref()
-            .is_some_and(|path| path.ends_with("vBrawl.raw")));
+            .is_some_and(|path| path.ends_with("Brawl.raw")));
         assert_eq!(brawl_files.base_disc_path, Some(brawl_disc.clone()));
         assert_eq!(brawl_files.known_good_hashes, vec!["ab".repeat(16)]);
         assert!(launched_game_files(&catalog, "brawl", "", "", "", "", 0)
@@ -3438,7 +3438,7 @@ mod game_launch_tests {
         let roots = GameConfigRoots::in_directory(&root, Some(root.join("Launcher")));
         fs::create_dir_all(root.join("Launcher")).expect("create launcher folder");
         fs::write(
-            root.join("Launcher").join("vBrawl Netplay Launcher.dol"),
+            root.join("Launcher").join("Brawl Netplay Launcher.dol"),
             b"dol",
         )
         .expect("write launcher");
@@ -3448,9 +3448,9 @@ mod game_launch_tests {
                 "schema_version": 2,
                 "type": "brawl_mod",
                 "key": "brawl",
-                "game_id": "ID-vBrawl Netplay Launcher",
+                "game_id": "ID-Brawl Netplay Launcher",
                 "revision": 0,
-                "launcher": { "bundled": "vBrawl Netplay Launcher.dol" },
+                "launcher": { "bundled": "Brawl Netplay Launcher.dol" },
                 "frame_boundary": "vi_begin_field"
             }),
         );
@@ -3463,10 +3463,10 @@ mod game_launch_tests {
         let catalog = GameConfigCatalog::load(&roots).expect("load catalog");
 
         let brawl = resolve_launch_game(&catalog, "brawl", "", "", 0).expect("brawl");
-        assert!(brawl.game_path.ends_with("vBrawl Netplay Launcher.dol"));
+        assert!(brawl.game_path.ends_with("Brawl Netplay Launcher.dol"));
         assert_eq!(
             (brawl.game_id.as_str(), brawl.revision),
-            ("ID-vBrawl Netplay Launcher", 0)
+            ("ID-Brawl Netplay Launcher", 0)
         );
         assert_eq!(
             brawl.config.and_then(|config| config.frame_boundary),
@@ -3661,9 +3661,9 @@ mod game_launch_tests {
             category,
             key: Some("brawl".into()),
             name: None,
-            game_id: "ID-vBrawl Netplay Launcher".into(),
+            game_id: "ID-Brawl Netplay Launcher".into(),
             revision: 0,
-            launcher_path: Some(PathBuf::from("Launcher/vBrawl Netplay Launcher.dol")),
+            launcher_path: Some(PathBuf::from("Launcher/Brawl Netplay Launcher.dol")),
             offline_launcher_path,
             base_disc: vec!["RSBE01".into()],
             frame_boundary: None,
@@ -3676,14 +3676,14 @@ mod game_launch_tests {
             known_good_hashes: Vec::new(),
         };
         let launch = |config| LaunchGame {
-            game_path: PathBuf::from("Launcher/vBrawl Netplay Launcher.dol"),
-            game_id: "ID-vBrawl Netplay Launcher".into(),
+            game_path: PathBuf::from("Launcher/Brawl Netplay Launcher.dol"),
+            game_id: "ID-Brawl Netplay Launcher".into(),
             revision: 0,
             config,
         };
         let paths = || ConfigLaunchPaths {
-            gecko_codes_path: "GameConfigs/vbrawl/codes.ini".into(),
-            sd_card_path: "GameConfigs/vbrawl/vBrawl_V4.raw".into(),
+            gecko_codes_path: "GameConfigs/brawl/codes.ini".into(),
+            sd_card_path: "GameConfigs/brawl/Brawl_V4.raw".into(),
             base_disc_path: "Games/Brawl.iso".into(),
             ..ConfigLaunchPaths::default()
         };
@@ -3716,23 +3716,23 @@ mod game_launch_tests {
 
         let offline = prepare(&launch(Some(config(
             brawl_mod,
-            Some(Ok(PathBuf::from("Launcher/vBrawl Offline Launcher.dol"))),
+            Some(Ok(PathBuf::from("Launcher/Brawl Offline Launcher.dol"))),
         ))))
         .expect("offline launcher ticket");
         assert_eq!(offline.mode, "offline");
-        assert_eq!(offline.game_path, "Launcher/vBrawl Offline Launcher.dol");
-        assert_eq!(offline.sd_card_path, "GameConfigs/vbrawl/vBrawl_V4.raw");
-        assert_eq!(offline.gecko_codes_path, "GameConfigs/vbrawl/codes.ini");
+        assert_eq!(offline.game_path, "Launcher/Brawl Offline Launcher.dol");
+        assert_eq!(offline.sd_card_path, "GameConfigs/brawl/Brawl_V4.raw");
+        assert_eq!(offline.gecko_codes_path, "GameConfigs/brawl/codes.ini");
         assert_eq!(offline.base_disc_path, "Games/Brawl.iso");
         // Dolphin checks the boot file against this identity.
-        assert_eq!(offline.game_id, "ID-vBrawl Offline Launcher");
+        assert_eq!(offline.game_id, "ID-Brawl Offline Launcher");
         assert_eq!(offline.input_delay_override, 0);
         assert!(offline.wii_nand_path.is_empty());
 
         let fallback =
             prepare(&launch(Some(config(brawl_mod, None)))).expect("netplay launcher fallback");
-        assert_eq!(fallback.game_path, "Launcher/vBrawl Netplay Launcher.dol");
-        assert_eq!(fallback.game_id, "ID-vBrawl Netplay Launcher");
+        assert_eq!(fallback.game_path, "Launcher/Brawl Netplay Launcher.dol");
+        assert_eq!(fallback.game_id, "ID-Brawl Netplay Launcher");
         assert_eq!(fallback.sd_card_path, offline.sd_card_path);
 
         let missing = prepare(&launch(Some(config(brawl_mod, Some(Err("not found".into()))))))
