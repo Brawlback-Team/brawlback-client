@@ -19,7 +19,8 @@
 /Replays/
 
 # Downloaded by the release build; never commit the full SD image.
-/game-configs/vbrawl/vBrawl_V4.raw
+/game-configs/brawl/Brawl_V4.raw
+/game-configs/brawl/vBrawl_V4.raw
 
 # Local configuration and credentials
 .env

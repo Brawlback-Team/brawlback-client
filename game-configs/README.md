@@ -7,7 +7,7 @@ Installed clients read the bundled configs from the application resources. Each 
 includes the manifests, Gecko codes, and saves from this repository's `game-configs/` folder.
 Configs created or imported in **Settings → Configs** live in `Client/UserGameConfigs` under
 the player's Brawlback application data. A locally installed vBrawl SD image can stay in
-`Client/GameConfigs/vbrawl/vBrawl_V4.raw`.
+`Client/GameConfigs/brawl/Brawl_V4.raw`.
 
 Portable test clients use `GameConfigs` and `UserGameConfigs` beside the executable.
 Debug builds read the bundled configs directly from this checkout.
@@ -55,10 +55,10 @@ left empty. A disc chosen there is added to Dolphin's game list and listed under
 
 ```text
 GameConfigs/
-  vbrawl/
+  brawl/
     game.json
     codes.ini
-    vBrawl_V4.raw
+    Brawl_V4.raw
     nand/
 ```
 

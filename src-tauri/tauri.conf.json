@@ -33,7 +33,7 @@
       "../game-configs/*/game.json",
       "../game-configs/*/codes.ini",
       "../game-configs/naruto-revolution-3-pal/save.bin",
-      "../game-configs/vbrawl/nand"
+      "../game-configs/brawl/nand"
     ],
     "linux": {
       "appimage": {

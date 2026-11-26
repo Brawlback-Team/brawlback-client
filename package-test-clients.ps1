@@ -78,7 +78,8 @@ foreach ($package in $packages) {
     }
     $packagedGameConfigs = Join-Path $destination 'GameConfigs'
     New-Item -ItemType Directory -Path $packagedGameConfigs -Force | Out-Null
-    foreach ($retiredConfig in @('vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
+    # The brawl folder below is replaced from the repository, which holds the local SD image.
+    foreach ($retiredConfig in @('vbrawl', 'vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
         $retiredPath = Join-Path $packagedGameConfigs $retiredConfig
         if (Test-Path -LiteralPath $retiredPath) {
             Remove-Item -LiteralPath $retiredPath -Recurse -Force
