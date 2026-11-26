@@ -1809,11 +1809,10 @@ select:focus,
   overflow-y: auto;
   display: grid;
   align-content: start;
-  padding-inline: var(--space-lg);
 }
 
 .replay-list > .empty {
-  margin-top: var(--space-2xs);
+  margin: var(--space-2xs) var(--space-lg) 0;
 }
 
 .replay-row {
@@ -1823,7 +1822,7 @@ select:focus,
   grid-template-columns: 96px 10rem minmax(0, 1fr) 44px;
   align-items: center;
   gap: var(--space-sm);
-  padding-block: var(--space-xs);
+  padding: var(--space-xs) var(--space-lg);
   border-bottom: var(--rule-hair) solid var(--color-rule);
   transition: background-color var(--dur-hover) var(--ease-out);
 }
