@@ -1,6 +1,6 @@
 [package]
 name = "brawlback-client"
-version = "0.1.43"
+version = "0.1.44"
 description = "Brawlback matchmaking and launcher client"
 authors = ["Brawlback Team"]
 edition = "2021"
