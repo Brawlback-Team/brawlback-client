@@ -12,7 +12,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, State};
 mod package;
-use package::{PackageKind, PlatformRelease, Prepared};
+use package::{PlatformRelease, Prepared};
 
 #[derive(Default)]
 pub struct UpdateState {
@@ -131,7 +131,6 @@ enum ResolvedUpdate {
         filename: String,
         size: u64,
         sha256: String,
-        kind: PackageKind,
         request: reqwest::blocking::RequestBuilder,
     },
 }
@@ -200,7 +199,6 @@ fn try_github_update(
                 filename: asset.name.clone(),
                 size: asset.size,
                 sha256,
-                kind: PackageKind::Standard,
                 request: download_request,
             })
         }
@@ -230,7 +228,6 @@ fn try_vps_windows_update(
         filename: vps.filename,
         size: vps.size,
         sha256: vps.sha256,
-        kind: PackageKind::WindowsPortableZip,
         request: client.get(parsed_url),
     })
 }
@@ -256,7 +253,7 @@ async fn check_and_download(
             })
             .unwrap_or(ResolvedUpdate::Unavailable);
 
-        let (version, filename, size, sha256, kind, download_request) = match resolved {
+        let (version, filename, size, sha256, download_request) = match resolved {
             ResolvedUpdate::Current => {
                 emit(&app, "current", "", 0, 0, None);
                 return Ok(());
@@ -270,9 +267,8 @@ async fn check_and_download(
                 filename,
                 size,
                 sha256,
-                kind,
                 request,
-            } => (version, filename, size, sha256, kind, request),
+            } => (version, filename, size, sha256, request),
         };
 
         let cache = app
@@ -297,7 +293,6 @@ async fn check_and_download(
             path: directory.join(&filename),
             size,
             sha256,
-            kind,
         };
         // Reuse a complete download across restarts, including when install-on-quit is disabled.
         if package::verify(&prepared).is_err() {
@@ -356,7 +351,6 @@ pub async fn install_client_update(app: tauri::AppHandle, restart: bool) -> Resu
         state.install_failed.store(true, Ordering::SeqCst);
     }
     result?;
-    // The NSIS installer owns relaunching on Windows; restarting now would run the old app.
     #[cfg(not(target_os = "windows"))]
     if restart {
         app.restart();
@@ -501,10 +495,7 @@ mod tests {
         );
         assert!(matches!(
             try_vps_windows_update(Some(&server_url), "0.1.40", "windows", "x86_64"),
-            Some(ResolvedUpdate::Download {
-                kind: PackageKind::WindowsPortableZip,
-                ..
-            })
+            Some(ResolvedUpdate::Download { .. })
         ));
         assert!(matches!(
             try_vps_windows_update(Some(&server_url), "0.2.0", "windows", "x86_64"),

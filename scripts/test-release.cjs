@@ -7,11 +7,11 @@ const successfulRun = {
   id: 42, run_number: 7, head_sha: sha, head_branch: "master",
   event: "push", status: "completed", conclusion: "success",
 };
-const installers = ["windows", "linux", "macos"].map((platform, index) => ({
+const packages = ["windows", "linux", "macos"].map((platform, index) => ({
   id: index + 10, name: `brawlback-${platform}`, expired: false, size_in_bytes: 1024,
 }));
 
-function fixture(responses, artifacts = installers) {
+function fixture(responses, artifacts = packages) {
   const requests = [];
   let polls = 0;
   return {
@@ -80,9 +80,9 @@ test("failed or cancelled builds never publish, even if an older build succeeded
 
 test("missing, expired, or empty platform artifacts stop publication", async () => {
   for (const artifacts of [
-    installers.slice(0, 2),
-    installers.map((artifact) => ({ ...artifact, expired: true })),
-    installers.map((artifact) => ({ ...artifact, size_in_bytes: 0 })),
+    packages.slice(0, 2),
+    packages.map((artifact) => ({ ...artifact, expired: true })),
+    packages.map((artifact) => ({ ...artifact, size_in_bytes: 0 })),
   ]) {
     const f = fixture([[successfulRun]], artifacts);
     await assert.rejects(waitForBuild(f.args, f.options), /no usable brawlback-/);

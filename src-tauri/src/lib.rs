@@ -50,10 +50,7 @@ fn append_client_log(category: &str, message: &str) {
             })
             .collect::<String>()
     };
-    let Ok(executable) = std::env::current_exe() else {
-        return;
-    };
-    let Some(directory) = executable.parent() else {
+    let Ok(directory) = executable_directory() else {
         return;
     };
     let log_directory = directory.join("Logs");
@@ -98,8 +95,7 @@ struct ClientRuntimeInfo {
 
 #[tauri::command]
 fn client_runtime_info() -> Result<ClientRuntimeInfo, String> {
-    let executable = std::env::current_exe()
-        .map_err(|error| format!("Could not locate the running client: {error}"))?;
+    let executable = bundled_dolphin::client_path()?;
     let install_directory = executable
         .parent()
         .ok_or_else(|| "Could not locate the client installation directory".to_string())?;
@@ -4010,15 +4006,14 @@ fn bundled_dolphin_path() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn executable_directory() -> Result<PathBuf, String> {
-    std::env::current_exe()
-        .map_err(|error| error.to_string())?
+    bundled_dolphin::client_path()?
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| "Could not determine the client executable directory".to_string())
 }
 
 pub fn initialize_command_line_bundle() -> Result<(), String> {
-    bundled_dolphin::initialize_command_line()
+    bundled_dolphin::initialize()
 }
 
 pub(crate) fn configured_server_url() -> Option<String> {
@@ -5196,16 +5191,12 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            bundled_dolphin::initialize(app)?;
+            bundled_dolphin::initialize()?;
             if test_player_number_from_args(std::env::args()).is_none() {
                 let legacy = client_directory()?;
                 let data = app.path().app_local_data_dir()?.join("Client");
                 migrate_client_data(&legacy, &data)?;
-                let bundled_configs = app.path()
-                    .resolve("../game-configs", tauri::path::BaseDirectory::Resource)
-                    .ok()
-                    .filter(|path| path.is_dir())
-                    .unwrap_or_else(|| legacy.join(game_config::BUNDLED_ROOT_NAME));
+                let bundled_configs = legacy.join(game_config::BUNDLED_ROOT_NAME);
                 let _ = CLIENT_PATHS.set(ClientPaths { data, bundled_configs });
             }
             Ok(())

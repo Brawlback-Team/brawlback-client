@@ -73,7 +73,7 @@ async function waitForBuild({ github, context, core }, { sleep = delay, attempts
         }
         return artifact.id;
       });
-      core.info(`Using all platform installers from successful build ${run.id} (${context.sha}).`);
+      core.info(`Using the portable packages from successful build ${run.id} (${context.sha}).`);
       return { runId: run.id, artifactIds: selected };
     }
 

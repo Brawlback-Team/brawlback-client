@@ -2,13 +2,11 @@
 
 Desktop matchmaking and Dolphin launcher for Brawlback, built with Tauri, React, and TypeScript.
 
-Every published artifact is self-contained. CI downloads the `stable` Dolphin release before
-building the Windows, Linux, and macOS applications. Portable packages include that same stable
-build beside the client. There is no runtime Dolphin downloader or manual Dolphin setup flow.
+Download the portable ZIP for your OS and extract the entire `Brawlback Client` folder to a writable location. Run `Brawlback Client.exe` on Windows, `Brawlback.AppImage` on Linux, or `Brawlback.app` on macOS. Keep the launcher, `Dolphin/`, and `GameConfigs/` together when moving the folder.
 
-Client updates replace the complete application, including bundled Dolphin, after active games and
-matchmaking operations finish. User settings, saves, logs, replays, and custom GameConfigs are kept
-outside replaceable application resources. Large SD images are intentionally not distributed.
+On all three platforms the client starts the adjacent Dolphin and stores Dolphin settings, saves, and logs in `Dolphin/User/`. **Settings → Open Dolphin user folder** opens the active profile. Client updates download the next portable ZIP and update the launcher, Dolphin, and packaged GameConfigs together, preserving player data. Each ZIP includes the vBrawl SD image and its netplay and offline launchers. Supply your own game disc and, for Project+, your own Project+ SD image.
+
+To switch from v0.1.43 or an earlier native build, open its Dolphin user folder from Settings before closing it. Extract the new release into a fresh folder. Copy your saves, settings, and other personal files into its `Dolphin/User/`, keeping the newly shipped launcher files in `Dolphin/User/Launcher/`. Copy personal SD images and custom GameConfigs you stored beside the old launcher. Keep the previous installation until you have checked your saves.
 
 ## Commands
 
@@ -32,17 +30,17 @@ npm test
 npm run build
 ```
 
+For native development, place the extracted Dolphin release in `Dolphin/` beside the debug client binary.
+
 From the workspace root, use `Build-Client.ps1` for a production client build. It packages the
 public server configuration and copies the client with the verified clean Dolphin release into the
 local test installations. It does not bump a version or deploy anything.
 
 CI uses the following release sequence:
 
-1. Download the platform package from the Dolphin `stable` release.
-2. Stage Dolphin under `src-tauri/Dolphin` as a native application resource.
-3. Run Rust and frontend tests.
-4. Build self-contained native installers and portable packages.
-5. Publish only artifacts produced by the exact tagged commit, with `SHA256SUMS` uploaded last.
+1. Build the platform client, then run Rust tests against the same release target.
+2. Download stable Dolphin and package the client, Dolphin, and GameConfigs into one ZIP per OS.
+3. On a stable release, publish the three tested ZIPs from the tagged commit and upload `SHA256SUMS` last.
 
 Public Dolphin releases support anonymous downloads. For private releases, add
 `CI_PAT` to the client repository's Actions secrets. Use a fine-grained

@@ -3,7 +3,6 @@
 /dist/
 /src-tauri/target/
 /src-tauri/Dolphin/*
-!/src-tauri/Dolphin/.gitkeep
 /release-test/
 
 # Packaged/test installations and local state

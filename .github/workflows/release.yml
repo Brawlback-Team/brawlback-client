@@ -10,7 +10,7 @@ concurrency:
 
 jobs:
   publish:
-    name: Upload tested installers
+    name: Upload tested packages
     if: ${{ !github.event.release.draft && !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -31,7 +31,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Validate tag and find tested installers
+      - name: Validate tag and find tested packages
         id: builds
         uses: actions/github-script@v9
         with:
@@ -42,7 +42,7 @@ jobs:
             core.setOutput("run-id", result.runId);
             core.setOutput("artifact-ids", result.artifactIds.join(","));
 
-      - name: Download the tested installers
+      - name: Download the tested packages
         uses: actions/download-artifact@v8
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -54,7 +54,7 @@ jobs:
       - name: Validate complete release and generate checksums
         run: node scripts/updater-release.cjs checksums release-assets
 
-      - name: Attach installers to the published release
+      - name: Attach packages to the published release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -65,5 +65,5 @@ jobs:
           if [ "$has_checksums" = true ]; then
             gh release delete-asset "$RELEASE_TAG" SHA256SUMS --yes
           fi
-          gh release upload "$RELEASE_TAG" ./*.exe ./*.AppImage ./*.dmg ./*.zip --clobber
+          gh release upload "$RELEASE_TAG" ./*-portable.zip --clobber
           gh release upload "$RELEASE_TAG" SHA256SUMS --clobber
