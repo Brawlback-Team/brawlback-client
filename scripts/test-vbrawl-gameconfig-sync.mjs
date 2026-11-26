@@ -10,6 +10,7 @@ const script = fileURLToPath(new URL("./test-vbrawl-gameconfig-sync.ps1", import
 const shell = process.env.SystemRoot
   ? `${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
   : "powershell.exe";
+delete process.env.PSModulePath;
 const result = spawnSync(
   shell,
   ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],

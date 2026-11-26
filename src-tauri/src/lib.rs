@@ -5187,6 +5187,9 @@ fn spawn_ticketed_dolphin(
     Ok(())
 }
 
+fn app_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -5252,7 +5255,7 @@ pub fn run() {
             write_client_log,
             detect_connection_type
         ])
-        .build(tauri::generate_context!())
+        .build(app_context())
         .expect("error while building Brawlback client");
     app.run(|app, event| {
         if let tauri::RunEvent::ExitRequested { code, api, .. } = event {

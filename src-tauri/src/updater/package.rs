@@ -791,6 +791,7 @@ fn install_windows_portable_zip(package: &Prepared, restart: bool) -> Result<(),
     .map_err(|error| format!("Could not save the update instructions: {error}"))?;
 
     std::process::Command::new("powershell.exe")
+        .env_remove("PSModulePath")
         .args([
             "-NoProfile",
             "-ExecutionPolicy",
@@ -1156,6 +1157,7 @@ mod tests {
         )
         .unwrap();
         let output = std::process::Command::new("powershell.exe")
+            .env_remove("PSModulePath")
             .args([
                 "-NoProfile",
                 "-ExecutionPolicy",
