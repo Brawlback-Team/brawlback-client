@@ -38,14 +38,17 @@ local test installations. It does not bump a version or deploy anything.
 
 CI uses the following release sequence:
 
-1. Download the platform package from the public Dolphin `stable` release.
+1. Download the platform package from the Dolphin `stable` release.
 2. Stage Dolphin under `src-tauri/Dolphin` as a native application resource.
 3. Run Rust and frontend tests.
 4. Build self-contained native installers and portable packages.
 5. Publish only artifacts produced by the exact tagged commit, with `SHA256SUMS` uploaded last.
 
-Forks use the same anonymous public-release download by default. A fork can select another public
-Dolphin channel through repository variables without editing the workflow:
+Public Dolphin releases support anonymous downloads. For private releases, add
+`CI_PAT` to the client repository's Actions secrets. Use a fine-grained
+PAT with read-only Contents access to the Dolphin repository. Only the download step receives it.
+
+Forks can select a Dolphin channel through repository variables:
 
 - `DOLPHIN_RELEASE_REPOSITORY`: GitHub `owner/repository` name; defaults to
   `Brawlback-Team/Brawlback-Dolphin`.

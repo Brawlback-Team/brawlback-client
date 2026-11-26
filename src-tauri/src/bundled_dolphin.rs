@@ -108,7 +108,7 @@ fn has_release_marker(executable_directory: &Path, package: &Path) -> bool {
 pub(crate) fn initialize_command_line() -> Result<(), String> {
     let platform = Platform::current()?;
     let executable_directory = super::executable_directory()?;
-    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    let context = super::app_context();
     let resource_directory =
         tauri::utils::platform::resource_dir(context.package_info(), &tauri::utils::Env::default())
             .map_err(|error| format!("Could not locate bundled application resources: {error}"))?;

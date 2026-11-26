@@ -1,7 +1,9 @@
 # Complete release contract
 
-The canonical `Brawlback-Team/Brawlback-Dolphin` repository must be public so client and fork builds
-can consume the current approved emulator through its moving `stable` release. That release contains:
+Client builds consume the approved emulator through the `stable` release of
+`Brawlback-Team/Brawlback-Dolphin` by default. For private releases, configure the
+`CI_PAT` Actions secret in the client repository with read access
+to the Dolphin repository. The release contains:
 
 - `Brawlback-Dolphin-Windows-x86_64.zip`
 - `Brawlback-Dolphin-Linux-x86_64.zip`
