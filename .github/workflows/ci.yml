@@ -26,17 +26,14 @@ jobs:
           - platform: windows
             runner: windows-latest
             target: x86_64-pc-windows-msvc
-            bundles: nsis
 
           - platform: linux
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            bundles: appimage
 
           - platform: macos
             runner: macos-latest
             target: x86_64-apple-darwin
-            bundles: app,dmg
 
     steps:
       - name: Check out source
@@ -76,13 +73,27 @@ jobs:
         run: npm ci
 
       - name: Install macOS release tools
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
+        if: runner.os == 'macOS'
         run: brew install p7zip
 
-      - name: Synchronize the published vBrawl GameConfig
-        if: github.event_name != 'pull_request'
+      - name: Build application
+        run: npm run tauri -- build --target "${{ matrix.target }}" -- --locked
+
+      - name: Test Rust
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "10.13"
+        run: >-
+          cargo test --locked --release --target "${{ matrix.target }}"
+          --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml -- --test-threads=1
+
+      - name: Fetch vBrawl GameConfig and launchers
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
-        run: ./scripts/Sync-VBrawlNetplayGameConfig.ps1
+        run: |
+          gh release download --repo djpvstv/vBrawl --pattern gameconfig.7z --pattern launcher.zip --dir vbrawl-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/Sync-VBrawlNetplayGameConfig.ps1 -ArchivePath vbrawl-release/gameconfig.7z
 
       - name: Download stable Dolphin release
         id: dolphin
@@ -92,67 +103,14 @@ jobs:
           CI_PAT: ${{ secrets.CI_PAT }}
         run: node scripts/fetch-dolphin-release.cjs "${{ matrix.platform }}" dolphin-download
 
-      - name: Stage bundled Dolphin
-        shell: pwsh
-        run: |
-          $destination = Join-Path $PWD 'src-tauri'
-          $dolphin = Join-Path $destination 'Dolphin'
-          if (Test-Path -LiteralPath $dolphin) {
-            Remove-Item -LiteralPath $dolphin -Recurse -Force
-          }
-          Push-Location $destination
-          try {
-            & cmake -E tar xf '${{ steps.dolphin.outputs.archive }}'
-            if ($LASTEXITCODE -ne 0) { throw 'Could not extract the stable Dolphin release' }
-          } finally {
-            Pop-Location
-          }
-          if (-not (Test-Path -LiteralPath $dolphin -PathType Container)) {
-            throw 'The stable Dolphin archive has no top-level Dolphin directory'
-          }
-          if ('${{ matrix.platform }}' -eq 'linux') {
-            & chmod +x (Join-Path $dolphin 'Dolphin.AppImage')
-            if ($LASTEXITCODE -ne 0) { throw 'Could not mark bundled Dolphin executable' }
-          }
-
-      - name: Test Rust
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=1
-
-      - name: Build application
-        run: npm run tauri -- build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" -- --locked
-
-      - name: Collect installers and checksums
-        run: node scripts/updater-release.cjs collect "src-tauri/target/${{ matrix.target }}/release/bundle" artifacts "${{ matrix.platform }}"
-
-      - name: Locate complete package components
-        if: github.event_name != 'pull_request'
-        id: package
-        shell: pwsh
-        run: |
-          $bundle = Join-Path $PWD 'src-tauri/target/${{ matrix.target }}/release/bundle'
-          $client = switch ('${{ matrix.platform }}') {
-            'windows' { Join-Path $PWD 'src-tauri/target/${{ matrix.target }}/release/brawlback-client.exe' }
-            'linux' {
-              $matches = @(Get-ChildItem -LiteralPath (Join-Path $bundle 'appimage') -Filter '*.AppImage' -File)
-              if ($matches.Count -ne 1) { throw "Expected one client AppImage, found $($matches.Count)" }
-              $matches[0].FullName
-            }
-            'macos' { Join-Path $bundle 'macos/Brawlback.app' }
-            default { throw 'Unsupported release platform' }
-          }
-          if (-not (Test-Path -LiteralPath $client)) { throw "Missing built client: $client" }
-          "client=$client" >> $env:GITHUB_OUTPUT
-          "dolphin=$(Join-Path $PWD 'src-tauri/Dolphin')" >> $env:GITHUB_OUTPUT
-
-      - name: Assemble complete Brawlback package
-        if: github.event_name != 'pull_request'
+      - name: Package client and Dolphin
         run: >-
-          node scripts/updater-release.cjs assemble
-          "${{ steps.package.outputs.client }}"
-          "${{ steps.package.outputs.dolphin }}"
-          game-configs artifacts "${{ matrix.platform }}"
+          node scripts/updater-release.cjs package
+          "src-tauri/target/${{ matrix.target }}/release"
+          "${{ steps.dolphin.outputs.archive }}" artifacts "${{ matrix.platform }}"
+          vbrawl-release/launcher.zip
 
-      - name: Upload installers
+      - name: Upload packages
         uses: actions/upload-artifact@v7
         with:
           name: brawlback-${{ matrix.platform }}

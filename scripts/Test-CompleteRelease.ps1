@@ -2,7 +2,8 @@
 param(
     [string]$ClientExecutable,
     [string]$DolphinDirectory,
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [string]$LauncherArchive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,15 +33,12 @@ $temporary = Join-Path ([System.IO.Path]::GetTempPath()) ('brawlback-release-tes
 $artifacts = Join-Path $temporary 'artifacts'
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
 try {
-    $bundle = Join-Path $clientRoot 'src-tauri\target\release\bundle'
-    & node (Join-Path $clientRoot 'scripts\updater-release.cjs') collect $bundle $artifacts windows
-    if ($LASTEXITCODE -ne 0) { throw 'Could not collect the Windows installer' }
     & node (Join-Path $clientRoot 'scripts\updater-release.cjs') assemble `
         $ClientExecutable $DolphinDirectory (Join-Path $clientRoot 'game-configs') `
-        $artifacts windows
+        $artifacts windows $LauncherArchive
     if ($LASTEXITCODE -ne 0) { throw 'Could not assemble the complete package' }
 
-    $archive = Get-ChildItem -LiteralPath $artifacts -Filter '*-windows-x86_64-complete.zip' -File
+    $archive = Get-ChildItem -LiteralPath $artifacts -Filter '*-windows-x86_64-portable.zip' -File
     if (@($archive).Count -ne 1) { throw 'The release test did not produce exactly one complete package' }
     $listing = & cmake -E tar tf $archive.FullName
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the complete package' }
@@ -48,14 +46,14 @@ try {
         'Brawlback Client/Brawlback Client.exe',
         'Brawlback Client/Dolphin/Dolphin.exe',
         'Brawlback Client/GameConfigs/vbrawl/game.json',
+        'Brawlback Client/GameConfigs/vbrawl/vBrawl_V4.raw',
+        'Brawlback Client/Dolphin/User/Launcher/vBrawl Netplay Launcher.dol',
+        'Brawlback Client/Dolphin/User/Launcher/vBrawl Offline Launcher.dol',
         'Brawlback Client/.brawlback-release.json'
     )) {
         if (-not ($listing.Replace('\', '/') -contains $requiredEntry)) {
             throw "Complete package is missing $requiredEntry"
         }
-    }
-    if ($listing.Replace('\', '/') -contains 'Brawlback Client/GameConfigs/vbrawl/vBrawl_V4.raw') {
-        throw 'Complete package must not contain the vBrawl SD image'
     }
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
     $destination = Join-Path $OutputDirectory $archive.Name

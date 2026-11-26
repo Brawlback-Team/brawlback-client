@@ -1,8 +1,4 @@
-//! Access to the Dolphin runtime shipped inside every Brawlback package.
-//!
-//! Dolphin is a required application component. CI and local packaging place a complete Dolphin
-//! distribution beside the portable client or in the native application's resource directory.
-//! Completeness is enforced while packaging, not by a runtime setup or repair experience.
+//! Dolphin is distributed beside the client on every platform.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -11,7 +7,6 @@ use std::{
     sync::OnceLock,
     thread,
 };
-use tauri::Manager;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Platform {
@@ -21,6 +16,26 @@ enum Platform {
 }
 
 impl Platform {
+    fn client_path(self, executable: &Path, appimage: Option<PathBuf>) -> PathBuf {
+        if self == Self::Linux {
+            if let Some(image) = appimage.filter(|path| path.is_absolute()) {
+                return image;
+            }
+        }
+        if self == Self::Mac {
+            if let Some(bundle) = executable
+                .parent()
+                .filter(|p| p.ends_with("Contents/MacOS"))
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+                .filter(|p| p.extension().is_some_and(|ext| ext == "app"))
+            {
+                return bundle.to_path_buf();
+            }
+        }
+        executable.to_path_buf()
+    }
+
     fn current() -> Result<Self, String> {
         match std::env::consts::OS {
             "windows" => Ok(Self::Windows),
@@ -45,6 +60,12 @@ impl Platform {
             Self::Mac => Some("Dolphin.app/Contents/Resources/Sys"),
         }
     }
+}
+
+pub(crate) fn client_path() -> Result<PathBuf, String> {
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    Ok(Platform::current()?
+        .client_path(&executable, std::env::var_os("APPIMAGE").map(PathBuf::from)))
 }
 
 struct RuntimePaths {
@@ -78,94 +99,33 @@ fn package_is_complete(package: &Path, platform: Platform) -> bool {
             .is_file()
 }
 
-fn select_package(adjacent: &Path, resource: &Path, platform: Platform) -> (PathBuf, bool) {
-    if package_is_complete(adjacent, platform) {
-        (adjacent.to_path_buf(), true)
-    } else {
-        // Native bundles always place Dolphin in the resource directory. CI validates that package
-        // before publication, so a missing resource is a broken artifact rather than a runtime
-        // installation state the client should ask the player to repair.
-        (resource.to_path_buf(), false)
-    }
-}
-
-fn uses_portable_profile(
-    platform: Platform,
-    adjacent_package: bool,
-    test_player: bool,
-    release_marker: bool,
-) -> bool {
-    platform == Platform::Windows && adjacent_package && (test_player || release_marker)
-}
-
-fn has_release_marker(executable_directory: &Path, package: &Path) -> bool {
-    executable_directory
-        .join(".brawlback-release.json")
-        .is_file()
-        || package.join(".brawlback-release.json").is_file()
-}
-
-pub(crate) fn initialize_command_line() -> Result<(), String> {
-    let platform = Platform::current()?;
-    let executable_directory = super::executable_directory()?;
-    let context = super::app_context();
-    let resource_directory =
-        tauri::utils::platform::resource_dir(context.package_info(), &tauri::utils::Env::default())
-            .map_err(|error| format!("Could not locate bundled application resources: {error}"))?;
-    let (package, _) = select_package(
-        &executable_directory.join("Dolphin"),
-        &resource_directory.join("Dolphin"),
-        platform,
-    );
+fn portable_paths(directory: &Path, platform: Platform) -> Result<RuntimePaths, String> {
+    let package = directory.join("Dolphin");
     if !package_is_complete(&package, platform) {
         return Err(format!(
-            "The bundled Dolphin runtime is incomplete: {}",
+            "Could not find a complete Dolphin folder at {}. Extract the entire Brawlback ZIP before starting the client.",
             package.display()
         ));
     }
-    PATHS
-        .set(RuntimePaths {
-            executable: package.join(platform.executable()),
-            launchers: package_user_dir(&package).join("Launcher"),
-            user: package_user_dir(&package),
-            lock_root: executable_directory,
-        })
-        .map_err(|_| "Bundled Dolphin was already initialized".to_string())
+    let user = package_user_dir(&package);
+    Ok(RuntimePaths {
+        executable: package.join(platform.executable()),
+        launchers: user.join("Launcher"),
+        user,
+        lock_root: directory.to_owned(),
+    })
 }
 
-pub fn initialize(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let platform = Platform::current().map_err(std::io::Error::other)?;
-    let executable_directory = super::executable_directory().map_err(std::io::Error::other)?;
-    let adjacent = executable_directory.join("Dolphin");
-    let resource = app.path().resource_dir()?.join("Dolphin");
-    let (package, adjacent_package) = select_package(&adjacent, &resource, platform);
-    let data_root = app.path().app_local_data_dir()?.join("Dolphin");
-    fs::create_dir_all(&data_root)?;
-    // Windows portable ZIPs carry a release marker beside the client. Test players are portable by
-    // definition. Native installers keep user data out of replaceable application resources.
-    let portable_profile = uses_portable_profile(
-        platform,
-        adjacent_package,
-        super::test_player_number_from_args(std::env::args()).is_some(),
-        has_release_marker(&executable_directory, &package),
-    );
-    let user = if portable_profile {
-        package_user_dir(&package)
-    } else {
-        let user = data_root.join("User");
-        copy_missing(&package_user_dir(&package), &user).map_err(std::io::Error::other)?;
-        user
-    };
-    fs::create_dir_all(&user)?;
+pub fn initialize() -> Result<(), String> {
+    let paths = portable_paths(&super::executable_directory()?, Platform::current()?)?;
     PATHS
-        .set(RuntimePaths {
-            executable: package.join(platform.executable()),
-            launchers: package_user_dir(&package).join("Launcher"),
-            user,
-            lock_root: data_root,
-        })
-        .map_err(|_| std::io::Error::other("Bundled Dolphin was already initialized"))?;
-    Ok(())
+        .set(paths)
+        .map_err(|_| "Dolphin was already initialized".to_string())
+}
+
+#[cfg(unix)]
+pub(crate) fn portable_user_directory(directory: &Path) -> Result<PathBuf, String> {
+    Ok(portable_paths(directory, Platform::current()?)?.user)
 }
 
 fn paths() -> Result<&'static RuntimePaths, String> {
@@ -327,66 +287,39 @@ mod tests {
     }
 
     #[test]
-    fn complete_adjacent_package_is_preferred() {
-        let temporary = tempfile::tempdir().unwrap();
-        let adjacent = temporary.path().join("portable Dolphin");
-        let resource = temporary.path().join("installed Dolphin");
-        package(&adjacent, Platform::Windows);
-        package(&resource, Platform::Windows);
-        assert_eq!(
-            select_package(&adjacent, &resource, Platform::Windows),
-            (adjacent, true)
-        );
-    }
-
-    #[test]
-    fn installed_resource_package_supports_unicode_paths() {
-        let temporary = tempfile::tempdir().unwrap();
-        let adjacent = temporary.path().join("missing");
-        let resource = temporary.path().join("バンドル Dolphin");
-        package(&resource, Platform::Windows);
-        assert_eq!(
-            select_package(&adjacent, &resource, Platform::Windows),
-            (resource, false)
-        );
-    }
-
-    #[test]
-    fn incomplete_portable_package_uses_the_ci_bundled_resource_without_setup_ui() {
-        let temporary = tempfile::tempdir().unwrap();
-        let resource = temporary.path().join("installed");
-        assert_eq!(
-            select_package(
-                &temporary.path().join("portable"),
-                &resource,
+    fn portable_clients_find_their_sibling_dolphin_and_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("バンドル Brawlback");
+        for (platform, binary, appimage, client) in [
+            (
                 Platform::Windows,
+                root.join("Brawlback Client.exe"),
+                None,
+                root.join("Brawlback Client.exe"),
             ),
-            (resource, false)
-        );
-    }
-
-    #[test]
-    fn native_installers_keep_user_data_outside_application_resources() {
-        assert!(!uses_portable_profile(
-            Platform::Windows,
-            true,
-            false,
-            false
-        ));
-        assert!(!uses_portable_profile(Platform::Linux, true, true, true));
-        assert!(!uses_portable_profile(Platform::Mac, true, true, true));
-        assert!(uses_portable_profile(Platform::Windows, true, true, false));
-        assert!(uses_portable_profile(Platform::Windows, true, false, true));
-    }
-
-    #[test]
-    fn portable_release_marker_may_travel_inside_the_dolphin_directory() {
-        let temporary = tempfile::tempdir().unwrap();
-        let executable_directory = temporary.path().join("Brawlback Client");
-        let package = executable_directory.join("Dolphin");
-        fs::create_dir_all(&package).unwrap();
-        assert!(!has_release_marker(&executable_directory, &package));
-        fs::write(package.join(".brawlback-release.json"), b"{}").unwrap();
-        assert!(has_release_marker(&executable_directory, &package));
+            (
+                Platform::Linux,
+                root.join("mount/usr/bin/client"),
+                Some(root.join("Brawlback.AppImage")),
+                root.join("Brawlback.AppImage"),
+            ),
+            (
+                Platform::Mac,
+                root.join("Brawlback.app/Contents/MacOS/client"),
+                None,
+                root.join("Brawlback.app"),
+            ),
+        ] {
+            assert_eq!(platform.client_path(&binary, appimage), client);
+            let directory = client.parent().unwrap();
+            assert!(portable_paths(directory, platform).is_err());
+            let dolphin = directory.join("Dolphin");
+            package(&dolphin, platform);
+            let paths = portable_paths(directory, platform).unwrap();
+            assert_eq!(paths.executable, dolphin.join(platform.executable()));
+            assert_eq!(paths.user, dolphin.join("User"));
+            assert_eq!(paths.lock_root, directory);
+            fs::remove_dir_all(dolphin).unwrap();
+        }
     }
 }

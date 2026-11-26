@@ -11,10 +11,10 @@ use std::{
 };
 
 const MAX_PACKAGE: u64 = 2 * 1024 * 1024 * 1024;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 const MAX_EXPANDED_PACKAGE: u64 = 4 * MAX_PACKAGE;
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn safe_archive_path(name: &str) -> Result<PathBuf, String> {
     use std::path::Component;
     if name.contains('\\') || name.contains(':') || name.starts_with('/') {
@@ -31,7 +31,7 @@ fn safe_archive_path(name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn extract_package(archive: &Path, destination: &Path, root_name: &str) -> Result<(), String> {
     use std::path::Component;
     let mut archive = zip::ZipArchive::new(File::open(archive).map_err(|error| error.to_string())?)
@@ -154,19 +154,12 @@ pub(super) struct Asset {
     pub size: u64,
     pub browser_download_url: String,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PackageKind {
-    Standard,
-    WindowsPortableZip,
-}
-
 #[derive(Clone, Debug)]
 pub(super) struct Prepared {
     pub version: String,
     pub path: PathBuf,
     pub size: u64,
     pub sha256: String,
-    pub kind: PackageKind,
 }
 
 pub(super) enum PlatformRelease<'a> {
@@ -183,13 +176,10 @@ pub(super) fn package_name(version: &str, os: &str, arch: &str) -> Result<String
     if arch != "x86_64" {
         return Err(format!("Launcher updates do not support {arch}"));
     }
-    let suffix = match os {
-        "windows" => "exe",
-        "linux" => "AppImage",
-        "macos" => "zip",
-        _ => return Err(format!("Unsupported update platform: {os}")),
-    };
-    Ok(format!("Brawlback-{version}-{os}-{arch}.{suffix}"))
+    if !matches!(os, "windows" | "linux" | "macos") {
+        return Err(format!("Unsupported update platform: {os}"));
+    }
+    Ok(format!("Brawlback-{version}-{os}-{arch}-portable.zip"))
 }
 
 #[cfg(test)]
@@ -403,47 +393,6 @@ pub(super) fn verify(package: &Prepared) -> Result<(), String> {
 }
 
 // Same-directory staging and backup preserve the running installation on preparation failure.
-#[cfg(unix)]
-pub(super) fn replace_file(source: &Path, destination: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    let parent = destination
-        .parent()
-        .ok_or("Missing installation directory")?;
-    let work = tempfile::Builder::new()
-        .prefix(".brawlback-update-")
-        .tempdir_in(parent)
-        .map_err(|e| format!("The installation directory is not writable: {e}"))?;
-    let staged = work.path().join("new.AppImage");
-    fs::copy(source, &staged).map_err(|e| e.to_string())?;
-    fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
-    File::open(&staged)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| e.to_string())?;
-    // Never remove the current executable until the replacement is completely written.
-    let backup = destination.with_extension("AppImage.previous");
-    fs::copy(destination, &backup).map_err(|e| format!("Could not back up the launcher: {e}"))?;
-    fs::rename(staged, destination)
-        .map_err(|e| format!("Could not activate the launcher update: {e}"))
-}
-
-#[cfg(all(unix, any(target_os = "macos", test)))]
-fn activate_bundle(staged: &Path, bundle: &Path, backup: &Path) -> Result<(), String> {
-    if backup.exists() {
-        return Err("A previous app update backup is still present".into());
-    }
-    fs::rename(bundle, backup).map_err(|e| format!("Could not back up the app: {e}"))?;
-    if let Err(error) = fs::rename(staged, bundle) {
-        fs::rename(backup, bundle).map_err(|restore| {
-            format!(
-                "Update failed: {error}; restore failed: {restore}. Previous app: {}",
-                backup.display()
-            )
-        })?;
-        return Err(format!("Could not activate the app update: {error}"));
-    }
-    Ok(())
-}
-
 #[cfg(target_os = "linux")]
 fn validate_appimage(path: &Path) -> Result<(), String> {
     let mut header = [0; 12];
@@ -487,7 +436,6 @@ $transaction = [string]$config.transactionId
 $shouldRestart = [bool]$config.restart
 $targetExecutable = Join-Path $install $executableName
 $backup = Join-Path $install ('.brawlback-update-backup-' + $transaction)
-$preservedUser = Join-Path $install ('.brawlback-update-user-' + $transaction)
 $expanded = Join-Path $work 'expanded'
 $errorFile = Join-Path $install '.brawlback-update-error.txt'
 $handedOff = $false
@@ -556,8 +504,8 @@ function Get-Sha256Hash {
   }
 }
 
-function Copy-MissingTree {
-  param([string]$Source, [string]$Destination)
+function Merge-SavedFiles {
+  param([string]$Source, [string]$Destination, [switch]$PlayerProfile)
 
   $sourceRoot = [System.IO.Path]::GetFullPath($Source).TrimEnd(
     [System.IO.Path]::DirectorySeparatorChar,
@@ -566,16 +514,16 @@ function Copy-MissingTree {
   Get-ChildItem -LiteralPath $Source -Force -Recurse | ForEach-Object {
     $fullPath = [System.IO.Path]::GetFullPath($_.FullName)
     if (-not $fullPath.StartsWith($sourceRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-      throw "GameConfigs entry is outside the source directory: $fullPath"
+      throw "Saved file is outside the source directory: $fullPath"
     }
     $relative = $fullPath.Substring($sourceRoot.Length)
     $target = Join-Path $Destination $relative
     if ($_.PSIsContainer) {
       New-Item -ItemType Directory -Path $target -Force | Out-Null
-    } elseif (-not (Test-Path -LiteralPath $target)) {
+    } elseif (-not (Test-Path -LiteralPath $target) -or ($PlayerProfile -and $relative -notlike 'Launcher\*')) {
       $parent = Split-Path -Parent $target
       New-Item -ItemType Directory -Path $parent -Force | Out-Null
-      Copy-Item -LiteralPath $_.FullName -Destination $target
+      Copy-Item -LiteralPath $_.FullName -Destination $target -Force
     }
   }
 }
@@ -626,7 +574,7 @@ try {
     }
   }
 
-  if ((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath $preservedUser)) {
+  if (Test-Path -LiteralPath $backup) {
     throw 'A previous update transaction is still present in the installation directory'
   }
 
@@ -640,7 +588,6 @@ try {
   if (-not (Test-Path -LiteralPath $payloadExecutable -PathType Leaf) -or
       -not (Test-Path -LiteralPath $payloadMarker -PathType Leaf) -or
       -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\Dolphin.exe') -PathType Leaf) -or
-      -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\.brawlback-release.json') -PathType Leaf) -or
       -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\Sys') -PathType Container) -or
       -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\qt.conf') -PathType Leaf) -or
       -not (Test-Path -LiteralPath (Join-Path $payload 'Dolphin\user\Launcher\Project+ Netplay Launcher.dol') -PathType Leaf) -or
@@ -652,11 +599,7 @@ try {
   $currentDolphin = Join-Path $install 'Dolphin'
   $currentGameConfigs = Join-Path $install 'GameConfigs'
   $currentMarker = Join-Path $install '.brawlback-release.json'
-  $currentUser = Join-Path $currentDolphin 'user'
   try {
-    if (Test-Path -LiteralPath $currentUser -PathType Container) {
-      Move-DirectoryWithRetry -Source $currentUser -Destination $preservedUser
-    }
     if (Test-Path -LiteralPath $targetExecutable -PathType Leaf) {
       Move-Item -LiteralPath $targetExecutable -Destination (Join-Path $backup $executableName)
     }
@@ -664,7 +607,7 @@ try {
       Move-Item -LiteralPath $currentMarker -Destination (Join-Path $backup '.brawlback-release.json')
     }
     if (Test-Path -LiteralPath $currentDolphin) {
-      Move-Item -LiteralPath $currentDolphin -Destination (Join-Path $backup 'Dolphin')
+      Move-DirectoryWithRetry -Source $currentDolphin -Destination (Join-Path $backup 'Dolphin')
     }
     if (Test-Path -LiteralPath $currentGameConfigs) {
       Move-Item -LiteralPath $currentGameConfigs -Destination (Join-Path $backup 'GameConfigs')
@@ -674,7 +617,7 @@ try {
     Move-Item -LiteralPath (Join-Path $payload 'GameConfigs') -Destination $currentGameConfigs
     $previousGameConfigs = Join-Path $backup 'GameConfigs'
     if (Test-Path -LiteralPath $previousGameConfigs -PathType Container) {
-      Copy-MissingTree -Source $previousGameConfigs -Destination $currentGameConfigs
+      Merge-SavedFiles -Source $previousGameConfigs -Destination $currentGameConfigs
     }
     foreach ($retiredConfig in @('vbrawl-netplay-launcher', 'vbrawl-offline-launcher')) {
       $retiredPath = Join-Path $currentGameConfigs $retiredConfig
@@ -697,20 +640,14 @@ try {
     if ($installedHash -ne $payloadHash) {
       throw 'The installed update executable failed verification'
     }
-    if (Test-Path -LiteralPath $preservedUser -PathType Container) {
-      $packagedUser = Join-Path $currentDolphin 'user'
-      Remove-Item -LiteralPath $packagedUser -Recurse -Force -ErrorAction SilentlyContinue
-      Move-Item -LiteralPath $preservedUser -Destination $packagedUser
+    $previousUser = Join-Path $backup 'Dolphin/User'
+    if (Test-Path -LiteralPath $previousUser -PathType Container) {
+      Merge-SavedFiles -Source $previousUser -Destination (Join-Path $currentDolphin 'User') -PlayerProfile
     }
   } catch {
     if (Test-Path -LiteralPath (Join-Path $backup 'Dolphin')) {
       Remove-Item -LiteralPath $currentDolphin -Recurse -Force -ErrorAction SilentlyContinue
       Move-Item -LiteralPath (Join-Path $backup 'Dolphin') -Destination $currentDolphin
-    }
-    if (Test-Path -LiteralPath $preservedUser -PathType Container) {
-      New-Item -ItemType Directory -Path $currentDolphin -Force | Out-Null
-      Remove-Item -LiteralPath (Join-Path $currentDolphin 'user') -Recurse -Force -ErrorAction SilentlyContinue
-      Move-Item -LiteralPath $preservedUser -Destination (Join-Path $currentDolphin 'user')
     }
     if (Test-Path -LiteralPath (Join-Path $backup 'GameConfigs')) {
       Remove-Item -LiteralPath $currentGameConfigs -Recurse -Force -ErrorAction SilentlyContinue
@@ -720,8 +657,8 @@ try {
       Remove-Item -LiteralPath $targetExecutable -Force -ErrorAction SilentlyContinue
       Move-Item -LiteralPath (Join-Path $backup $executableName) -Destination $targetExecutable
     }
-    Remove-Item -LiteralPath $currentMarker -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath (Join-Path $backup '.brawlback-release.json')) {
+      Remove-Item -LiteralPath $currentMarker -Force -ErrorAction SilentlyContinue
       Move-Item -LiteralPath (Join-Path $backup '.brawlback-release.json') -Destination $currentMarker
     }
     throw
@@ -807,81 +744,84 @@ fn install_windows_portable_zip(package: &Prepared, restart: bool) -> Result<(),
     Ok(())
 }
 
-pub(super) fn install(package: &Prepared, restart: bool) -> Result<(), String> {
-    verify(package)?;
-    #[cfg(target_os = "linux")]
-    {
-        let _ = restart;
-        validate_appimage(&package.path)?;
-        let image = std::env::var_os("APPIMAGE").map(PathBuf::from).ok_or("Automatic installation requires running the installed AppImage. Development builds can only check and download updates.")?;
-        let image = image.canonicalize().map_err(|e| e.to_string())?;
-        replace_file(&package.path, &image)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if package.kind == PackageKind::WindowsPortableZip {
-            return install_windows_portable_zip(package, restart);
-        }
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOW};
-        let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
-        let file = wide(package.path.as_os_str());
-        let args = wide(std::ffi::OsStr::new(if restart {
-            "/P /UPDATE /R"
-        } else {
-            "/P /UPDATE"
-        }));
-        let verb = wide(std::ffi::OsStr::new("open"));
-        let result = unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                verb.as_ptr(),
-                file.as_ptr(),
-                args.as_ptr(),
-                std::ptr::null(),
-                SW_SHOW,
-            )
+#[cfg(unix)]
+fn merge_saved_files(
+    previous: &Path,
+    staged: &Path,
+    prefer_previous: &dyn Fn(&Path) -> bool,
+) -> std::io::Result<()> {
+    for entry in fs::read_dir(previous)? {
+        let entry = entry?;
+        let target = staged.join(entry.file_name());
+        let source_type = entry.file_type()?;
+        let target_type = match fs::symlink_metadata(&target) {
+            Ok(meta) => Some(meta.file_type()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
         };
-        if result as isize <= 32 {
-            return Err(format!(
-                "Could not start the update installer (Windows error {})",
-                result as isize
-            ));
+        if source_type.is_dir() {
+            if target_type.is_none() {
+                fs::create_dir(&target)?;
+            } else if !target_type.is_some_and(|t| t.is_dir()) {
+                continue;
+            }
+            merge_saved_files(&entry.path(), &target, prefer_previous)?;
+        } else {
+            if let Some(kind) = target_type {
+                if kind.is_dir() || !prefer_previous(&target) {
+                    continue;
+                }
+                fs::remove_file(&target)?;
+            }
+            if source_type.is_symlink() {
+                std::os::unix::fs::symlink(fs::read_link(entry.path())?, &target)?;
+            } else if source_type.is_file() && fs::hard_link(entry.path(), &target).is_err() {
+                fs::copy(entry.path(), &target)?;
+            }
         }
-        Ok(())
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn install_portable_zip(package: &Prepared, client: &Path) -> Result<(), String> {
+    let directory = client.parent().ok_or("Missing installation directory")?;
+    let work = tempfile::Builder::new()
+        .prefix(".brawlback-update-")
+        .tempdir_in(directory)
+        .map_err(|e| format!("Could not stage an update in {}: {e}", directory.display()))?;
+    extract_package(&package.path, work.path(), "Brawlback Client")?;
+    let staged = work.path().join("Brawlback Client");
+    let marker = ".brawlback-release.json";
+    let metadata: serde_json::Value = serde_json::from_slice(
+        &fs::read(staged.join(marker)).map_err(|e| format!("Missing release metadata: {e}"))?,
+    )
+    .map_err(|e| e.to_string())?;
+    if metadata["version"] != package.version
+        || metadata["platform"] != std::env::consts::OS
+        || metadata["architecture"] != std::env::consts::ARCH
+    {
+        return Err("Update metadata does not match the selected release".into());
+    }
+    #[cfg(target_os = "linux")]
+    let client_name = "Brawlback.AppImage";
+    #[cfg(target_os = "linux")]
+    validate_appimage(&staged.join(client_name))?;
+    #[cfg(target_os = "macos")]
+    let client_name = "Brawlback.app";
     #[cfg(target_os = "macos")]
     {
-        let _ = restart;
-        let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-        let bundle = executable
-            .ancestors()
-            .find(|p| p.extension().is_some_and(|e| e == "app"))
-            .ok_or("Automatic installation requires an installed Brawlback.app")?;
-        let parent = bundle
-            .parent()
-            .ok_or("Missing app installation directory")?;
-        let work = tempfile::Builder::new()
-            .prefix(".brawlback-update-")
-            .tempdir_in(parent)
-            .map_err(|e| format!("The application directory is not writable: {e}"))?;
-        extract_package(&package.path, work.path(), "Brawlback.app")?;
-        let staged = work.path().join("Brawlback.app");
-        let new_executable = staged
-            .join("Contents/MacOS")
-            .join(executable.file_name().ok_or("Missing executable name")?);
-        if !new_executable.is_file() || !staged.join("Contents/Info.plist").is_file() {
-            return Err("The update does not contain a complete Brawlback.app".into());
+        let bundle = staged.join(client_name).join("Contents");
+        if !bundle.join("MacOS/brawlback-client").is_file() {
+            return Err("The update is missing the client executable".into());
         }
-        let backup = parent.join(format!(".Brawlback-previous-{}", std::process::id()));
-        let plist = staged.join("Contents/Info.plist");
         for (key, expected) in [
             ("CFBundleIdentifier", "gg.brawlback.client"),
             ("CFBundleShortVersionString", package.version.as_str()),
         ] {
             let output = std::process::Command::new("/usr/libexec/PlistBuddy")
                 .args(["-c", &format!("Print :{key}")])
-                .arg(&plist)
+                .arg(bundle.join("Info.plist"))
                 .output()
                 .map_err(|e| e.to_string())?;
             if !output.status.success()
@@ -890,8 +830,66 @@ pub(super) fn install(package: &Prepared, restart: bool) -> Result<(), String> {
                 return Err(format!("The app update has an unexpected {key}"));
             }
         }
-        activate_bundle(&staged, bundle, &backup)?;
+    }
+    let incoming = crate::bundled_dolphin::portable_user_directory(&staged)?;
+    let existing = crate::bundled_dolphin::portable_user_directory(directory)?;
+    let configs = staged.join("GameConfigs");
+    if !configs.is_dir() {
+        return Err("The update is missing GameConfigs".into());
+    }
+    let launchers = incoming.join("Launcher");
+    merge_saved_files(&existing, &incoming, &|path| !path.starts_with(&launchers))
+        .map_err(|e| format!("Could not preserve Dolphin/User: {e}"))?;
+    if directory.join("GameConfigs").is_dir() {
+        merge_saved_files(&directory.join("GameConfigs"), &configs, &|_| false)
+            .map_err(|e| format!("Could not preserve GameConfigs: {e}"))?;
+    }
+
+    let entries = [
+        (staged.join("Dolphin"), directory.join("Dolphin")),
+        (configs, directory.join("GameConfigs")),
+        (staged.join(marker), directory.join(marker)),
+        (staged.join(client_name), client.to_owned()),
+    ];
+    activate_package(work, &entries)
+}
+
+#[cfg(unix)]
+fn activate_package(work: tempfile::TempDir, entries: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let mut moves = Vec::new();
+    let result = (|| -> std::io::Result<()> {
+        for (i, (new, installed)) in entries.iter().enumerate() {
+            if installed.try_exists()? {
+                let backup = work.path().join(format!("previous-{i}"));
+                fs::rename(installed, &backup)?;
+                moves.push((backup, installed.clone()));
+            }
+            fs::rename(new, installed)?;
+            moves.push((installed.clone(), new.clone()));
+        }
         Ok(())
+    })();
+    if let Err(error) = result {
+        for (from, to) in moves.into_iter().rev() {
+            if let Err(restore) = fs::rename(from, to) {
+                return Err(format!("Update failed: {error}. Could not restore files: {restore}. Recovery files: {}", work.keep().display()));
+            }
+        }
+        return Err(format!("Could not install the update: {error}"));
+    }
+    Ok(())
+}
+
+pub(super) fn install(package: &Prepared, restart: bool) -> Result<(), String> {
+    verify(package)?;
+    #[cfg(windows)]
+    {
+        install_windows_portable_zip(package, restart)
+    }
+    #[cfg(unix)]
+    {
+        let _ = restart;
+        install_portable_zip(package, &crate::bundled_dolphin::client_path()?)
     }
 }
 
@@ -930,9 +928,9 @@ mod tests {
     fn stable_release_selection_matches_platform_and_compares_semver() {
         let r = release("1.10.0");
         for (os, suffix) in [
-            ("windows", ".exe"),
-            ("linux", ".AppImage"),
-            ("macos", ".zip"),
+            ("windows", "-windows-x86_64-portable.zip"),
+            ("linux", "-linux-x86_64-portable.zip"),
+            ("macos", "-macos-x86_64-portable.zip"),
         ] {
             let (version, asset, sums) = select(&r, "1.9.0", os, "x86_64").unwrap().unwrap();
             assert_eq!(version, "1.10.0");
@@ -1045,7 +1043,6 @@ mod tests {
             path: path.clone(),
             size: data.len() as u64,
             sha256: digest,
-            kind: PackageKind::Standard,
         };
         verify(&p).unwrap();
         fs::write(path, b"corrupted bytes").unwrap();
@@ -1079,6 +1076,18 @@ mod tests {
         assert!(matches!(
             select_for_platform(&r, "1.9.0", "linux", "x86_64"),
             PlatformRelease::Available { .. }
+        ));
+    }
+    #[test]
+    fn a_windows_installer_only_release_allows_the_zip_fallback() {
+        let mut release = release("1.10.0");
+        let windows_zip = "Brawlback-1.10.0-windows-x86_64-portable.zip";
+        let asset = release.assets.iter_mut().find(|asset| asset.name == windows_zip)
+            .expect("Windows portable ZIP");
+        asset.name = "Brawlback-1.10.0-windows-x86_64.exe".into();
+        assert!(matches!(
+            select_for_platform(&release, "1.9.0", "windows", "x86_64"),
+            PlatformRelease::Unavailable
         ));
     }
     #[cfg(target_os = "windows")]
@@ -1205,38 +1214,102 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
-    fn file_replacement_preserves_backup_and_preparation_failure_leaves_current_intact() {
+    fn portable_update_replaces_endpoints_and_keeps_player_files() {
+        use zip::{write::SimpleFileOptions, ZipWriter};
         let temp = tempfile::tempdir().unwrap();
-        let current = temp.path().join("Brawlback.AppImage");
-        let source = temp.path().join("download");
-        fs::write(&current, "old").unwrap();
-        assert!(replace_file(&source, &current).is_err());
-        assert_eq!(fs::read(&current).unwrap(), b"old");
-        fs::write(&source, "new").unwrap();
-        replace_file(&source, &current).unwrap();
-        assert_eq!(fs::read(&current).unwrap(), b"new");
-        assert_eq!(
-            fs::read(current.with_extension("AppImage.previous")).unwrap(),
-            b"old"
+        let install = temp.path().join("Brawlback Client");
+        let archive = temp.path().join("update.zip");
+        let mut zip = ZipWriter::new(File::create(&archive).unwrap());
+        let mut add = |name: &str, bytes: &[u8]| {
+            zip.start_file(
+                format!("Brawlback Client/{name}"),
+                SimpleFileOptions::default().unix_permissions(0o755),
+            )
+            .unwrap();
+            zip.write_all(bytes).unwrap();
+        };
+        #[cfg(target_os = "linux")]
+        let (app, dolphin) = ("Brawlback.AppImage", "Dolphin/Dolphin.AppImage");
+        #[cfg(target_os = "macos")]
+        let (app, dolphin) = (
+            "Brawlback.app",
+            "Dolphin/Dolphin.app/Contents/MacOS/Dolphin",
         );
+        #[cfg(target_os = "linux")]
+        add(app, b"\x7fELF\x02\x01\x01\0AI\x02\0");
+        #[cfg(target_os = "macos")]
+        {
+            add(
+                "Brawlback.app/Contents/MacOS/brawlback-client",
+                b"new client",
+            );
+            add("Brawlback.app/Contents/Info.plist", br#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>gg.brawlback.client</string><key>CFBundleShortVersionString</key><string>2.0.0</string></dict></plist>"#);
+            add(
+                "Dolphin/Dolphin.app/Contents/Resources/Sys/default",
+                b"default",
+            );
+            fs::create_dir_all(install.join("Dolphin/Dolphin.app/Contents/Resources/Sys")).unwrap();
+        }
+        let metadata = serde_json::json!({"version":"2.0.0","platform": std::env::consts::OS,"architecture":std::env::consts::ARCH});
+        add(".brawlback-release.json", metadata.to_string().as_bytes());
+        add(dolphin, b"new dolphin");
+        let launcher = "Dolphin/User/Launcher/Project+ Netplay Launcher.dol";
+        let config = "Dolphin/User/Config/Dolphin.ini";
+        add(launcher, b"new launcher");
+        add(config, b"defaults");
+        add("GameConfigs/vbrawl/game.json", b"new config");
+        zip.finish().unwrap();
+
+        for (name, contents) in [
+            (dolphin, "old dolphin"),
+            (launcher, "old launcher"),
+            (config, "player settings"),
+            ("GameConfigs/vbrawl/vBrawl_V4.raw", "personal SD"),
+            ("Dolphin/User/Wii/save", "save"),
+        ] {
+            let path = install.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        let client = install.join(app);
+        let update = Prepared {
+            version: "2.0.0".into(),
+            path: archive,
+            size: 0,
+            sha256: String::new(),
+        };
+        install_portable_zip(&update, &client).unwrap();
+        assert!(client.exists());
+        for (name, expected) in [
+            (dolphin, "new dolphin"),
+            (launcher, "new launcher"),
+            (config, "player settings"),
+            ("GameConfigs/vbrawl/vBrawl_V4.raw", "personal SD"),
+            ("Dolphin/User/Wii/save", "save"),
+        ] {
+            assert_eq!(fs::read_to_string(install.join(name)).unwrap(), expected);
+        }
     }
+
     #[cfg(unix)]
     #[test]
-    fn bundle_activation_rolls_back_on_failure_and_retains_previous_bundle_on_success() {
+    fn failed_portable_activation_restores_every_replaced_component() {
         let temp = tempfile::tempdir().unwrap();
-        let current = temp.path().join("Brawlback.app");
-        let staged = temp.path().join("new.app");
-        let backup = temp.path().join("previous.app");
-        fs::create_dir(&current).unwrap();
-        fs::write(current.join("file"), "old").unwrap();
-        assert!(activate_bundle(&staged, &current, &backup).is_err());
-        assert_eq!(fs::read(current.join("file")).unwrap(), b"old");
-        assert!(!backup.exists());
-        fs::create_dir(&staged).unwrap();
-        fs::write(staged.join("file"), "new").unwrap();
-        activate_bundle(&staged, &current, &backup).unwrap();
-        assert_eq!(fs::read(current.join("file")).unwrap(), b"new");
-        assert_eq!(fs::read(backup.join("file")).unwrap(), b"old");
+        let work = tempfile::tempdir_in(temp.path()).unwrap();
+        let staged = work.path().join("new");
+        let existing = temp.path().join("old");
+        let second = temp.path().join("second");
+        fs::write(&staged, "new").unwrap();
+        fs::write(&existing, "old").unwrap();
+        fs::write(&second, "original").unwrap();
+        let missing = work.path().join("missing");
+        assert!(activate_package(
+            work,
+            &[(staged, existing.clone()), (missing, second.clone())]
+        )
+        .is_err());
+        assert_eq!(fs::read_to_string(existing).unwrap(), "old");
+        assert_eq!(fs::read_to_string(second).unwrap(), "original");
     }
     #[cfg(target_os = "linux")]
     #[test]

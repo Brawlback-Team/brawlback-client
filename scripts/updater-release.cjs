@@ -5,105 +5,67 @@ const os = require("node:os");
 const path = require("node:path");
 const { readVersions, validateVersions } = require("./release.cjs");
 
-const bundles = {
-  windows: [{ directory: "nsis", extension: ".exe" }],
-  linux: [{ directory: "appimage", extension: ".AppImage" }],
-  macos: [
-    { directory: "macos", extension: ".zip" },
-    { directory: "dmg", extension: ".dmg" },
-  ],
-};
+const platforms = ["windows", "linux", "macos"];
 
-function packageName(version, platform, extension = bundles[platform][0].extension) {
-  return `Brawlback-${version}-${platform}-x86_64${extension}`;
-}
-
-function completePackageName(version, platform) {
-  if (!Object.hasOwn(bundles, platform)) throw new Error(`Unsupported release platform: ${platform}`);
-  return `Brawlback-${version}-${platform}-x86_64-complete.zip`;
+function packageName(version, platform) {
+  if (!platforms.includes(platform)) throw new Error(`Unsupported release platform: ${platform}`);
+  return `Brawlback-${version}-${platform}-x86_64-portable.zip`;
 }
 
 function sha256(file) {
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
-function copyInstaller(directory, extension, destination) {
-  const installers = fs.readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(extension));
-  if (installers.length !== 1) {
-    throw new Error(`Expected one ${extension} installer in ${directory}`);
-  }
-  fs.copyFileSync(path.join(directory, installers[0].name), destination);
-}
-
-function collect(bundle, output, platform) {
-  if (!Object.hasOwn(bundles, platform)) {
-    throw new Error(`Unsupported release platform: ${platform}`);
-  }
-  const version = validateVersions(readVersions());
-  fs.mkdirSync(output, { recursive: true });
-
-  const assets = bundles[platform].map(({ directory, extension }) => {
-    const file = packageName(version, platform, extension);
-    const source = path.join(bundle, directory);
-    const destination = path.join(output, file);
-    if (extension === ".zip") {
-      execFileSync("ditto", ["-c", "-k", "--keepParent", "--norsrc", path.join(source, "Brawlback.app"), destination]);
-    } else {
-      copyInstaller(source, extension, destination);
-    }
-    return { file, sha256: sha256(destination) };
-  });
-
-  fs.writeFileSync(path.join(output, `${platform}.json`), JSON.stringify({ version, platform, assets }));
-}
-
 function requirePath(value, kind, description) {
   let stat;
   try { stat = fs.statSync(value); } catch { throw new Error(`Missing ${description}: ${value}`); }
-  if ((kind === "file" && !stat.isFile()) || (kind === "directory" && !stat.isDirectory())) {
+  if ((kind === "file" && (!stat.isFile() || stat.size === 0)) || (kind === "directory" && !stat.isDirectory())) {
     throw new Error(`Invalid ${description}: ${value}`);
   }
 }
 
-/**
- * GameConfig manifests ship in every complete client, but large SD images do not. The manifest
- * keeps naming the image so the normal GameConfig resolver marks that game unavailable until the
- * player supplies the file. Removing only manifest-declared SD files avoids treating every .raw
- * file as an SD card (GameCube memory cards use the same extension).
- */
-function copyGameConfigsWithoutSdImages(source, destination) {
-  fs.cpSync(source, destination, { recursive: true, force: true });
-  for (const entry of fs.readdirSync(destination, { withFileTypes: true })) {
+function copyGameConfigs(source, destination) {
+  const vbrawlSd = path.resolve(source, "vbrawl", "vBrawl_V4.raw");
+  requirePath(vbrawlSd, "file", "vBrawl SD image");
+  const sdImages = new Set();
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const configDirectory = path.join(destination, entry.name);
+    const configDirectory = path.resolve(source, entry.name);
     const manifestPath = path.join(configDirectory, "game.json");
     if (!fs.existsSync(manifestPath)) continue;
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    if (typeof manifest.sd_card !== "string" || manifest.sd_card.length === 0 || path.isAbsolute(manifest.sd_card)) continue;
-    const sdCard = path.resolve(configDirectory, manifest.sd_card);
-    const relative = path.relative(configDirectory, sdCard);
-    if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    const { sd_card } = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (typeof sd_card !== "string" || !sd_card || path.isAbsolute(sd_card)) continue;
+    const image = path.resolve(configDirectory, sd_card);
+    if (!image.startsWith(configDirectory + path.sep)) {
       throw new Error(`GameConfig ${entry.name} has an SD card path outside its directory`);
     }
-    fs.rmSync(sdCard, { force: true });
+    if (image !== vbrawlSd) sdImages.add(image);
   }
+  fs.cpSync(source, destination, {
+    recursive: true,
+    verbatimSymlinks: true,
+    filter: file => !sdImages.has(path.resolve(file)),
+  });
 }
 
-function assemble(client, dolphin, gameConfigs, output, platform) {
-  if (!Object.hasOwn(bundles, platform)) throw new Error(`Unsupported release platform: ${platform}`);
+function installVbrawlLaunchers(userDirectory, archive) {
+  const files = ["Netplay", "Offline"].flatMap(mode =>
+    ["dol", "png", "xml"].map(ext => `Launcher/vBrawl ${mode} Launcher.${ext}`));
+  if (archive) {
+    execFileSync("cmake", ["-E", "tar", "xf", path.resolve(archive), ...files], { cwd: userDirectory });
+  }
+  for (const file of files) requirePath(path.join(userDirectory, file), "file", "vBrawl launcher file");
+}
+
+function assemble(client, dolphin, gameConfigs, output, platform, launcherArchive) {
   const version = validateVersions(readVersions());
   requirePath(client, platform === "macos" ? "directory" : "file", "client application");
-  requirePath(dolphin, "directory", "Dolphin package");
   requirePath(gameConfigs, "directory", "GameConfigs");
   const dolphinExecutable = {
     windows: "Dolphin.exe",
     linux: "Dolphin.AppImage",
     macos: "Dolphin.app/Contents/MacOS/Dolphin",
   }[platform];
-  requirePath(path.join(dolphin, dolphinExecutable), "file", "Dolphin executable");
-  requirePath(path.join(dolphin, "User", "Launcher", "Project+ Netplay Launcher.dol"), "file", "Project+ launcher");
-
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "brawlback-complete-release-"));
   const root = path.join(work, "Brawlback Client");
   fs.mkdirSync(root, { recursive: true });
@@ -113,9 +75,23 @@ function assemble(client, dolphin, gameConfigs, output, platform) {
       linux: "Brawlback.AppImage",
       macos: "Brawlback.app",
     }[platform];
-    fs.cpSync(client, path.join(root, clientDestination), { recursive: true, force: true });
-    fs.cpSync(dolphin, path.join(root, "Dolphin"), { recursive: true, force: true });
-    copyGameConfigsWithoutSdImages(gameConfigs, path.join(root, "GameConfigs"));
+    const packagedClient = path.join(root, clientDestination);
+    const packagedDolphin = path.join(root, "Dolphin");
+    fs.cpSync(client, packagedClient, { recursive: true, verbatimSymlinks: true });
+    if (fs.statSync(dolphin).isDirectory()) {
+      fs.cpSync(dolphin, packagedDolphin, { recursive: true, verbatimSymlinks: true });
+    } else {
+      execFileSync("cmake", ["-E", "tar", "xf", path.resolve(dolphin)], { cwd: root });
+    }
+    const emulator = path.join(packagedDolphin, dolphinExecutable);
+    requirePath(emulator, "file", "Dolphin executable");
+    requirePath(path.join(packagedDolphin, "User", "Launcher", "Project+ Netplay Launcher.dol"), "file", "Project+ launcher");
+    installVbrawlLaunchers(path.join(packagedDolphin, "User"), launcherArchive);
+    if (platform === "linux") {
+      fs.chmodSync(packagedClient, 0o755);
+      fs.chmodSync(emulator, 0o755);
+    }
+    copyGameConfigs(gameConfigs, path.join(root, "GameConfigs"));
     fs.writeFileSync(path.join(root, ".brawlback-release.json"), `${JSON.stringify({
       version,
       platform,
@@ -123,62 +99,68 @@ function assemble(client, dolphin, gameConfigs, output, platform) {
     }, null, 2)}\n`);
 
     fs.mkdirSync(output, { recursive: true });
-    const filename = completePackageName(version, platform);
+    const filename = packageName(version, platform);
     const archive = path.join(path.resolve(output), filename);
     execFileSync("cmake", ["-E", "tar", "cf", archive, "--format=zip", "Brawlback Client"], {
       cwd: work,
       stdio: "inherit",
     });
-    const manifestPath = path.join(output, `${platform}.json`);
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    manifest.assets.push({ file: filename, sha256: sha256(archive) });
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    fs.writeFileSync(path.join(output, `${platform}.json`), JSON.stringify({ version, platform, file: filename, sha256: sha256(archive) }));
     return archive;
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
 }
 
+function packageRelease(release, dolphin, output, platform, launcherArchive) {
+  let client;
+  switch (platform) {
+    case "windows":
+      client = path.join(release, "brawlback-client.exe");
+      break;
+    case "linux": {
+      const directory = path.join(release, "bundle", "appimage");
+      const images = fs.readdirSync(directory).filter(name => name.endsWith(".AppImage"));
+      if (images.length !== 1) throw new Error(`Expected one client AppImage in ${directory}`);
+      client = path.join(directory, images[0]);
+      break;
+    }
+    case "macos":
+      client = path.join(release, "bundle", "macos", "Brawlback.app");
+      break;
+    default:
+      throw new Error(`Unsupported release platform: ${platform}`);
+  }
+  return assemble(client, dolphin, path.join(__dirname, "..", "game-configs"), output, platform, launcherArchive);
+}
+
 function checksums(directory, tag) {
   const version = validateVersions(readVersions(), tag);
   const lines = [];
-  for (const [platform, packages] of Object.entries(bundles)) {
-    const manifest = JSON.parse(fs.readFileSync(path.join(directory, `${platform}.json`), "utf8"));
-    const expected = [
-      ...packages.map(({ extension }) => packageName(version, platform, extension)),
-      completePackageName(version, platform),
-    ];
-    if (manifest.version !== version || manifest.platform !== platform || manifest.assets.length !== expected.length) {
+  for (const platform of platforms) {
+    const name = packageName(version, platform);
+    const asset = JSON.parse(fs.readFileSync(path.join(directory, `${platform}.json`), "utf8"));
+    if (asset.version !== version || asset.platform !== platform || asset.file !== name) {
       throw new Error(`Invalid ${platform} artifact metadata`);
     }
-    for (const name of expected) {
-      const matches = manifest.assets.filter((asset) => asset.file === name);
-      if (matches.length !== 1) {
-        throw new Error(`Expected ${name} in ${platform} artifact metadata`);
-      }
-      const asset = matches[0];
-      const file = path.join(directory, name);
-      if (fs.statSync(file).size === 0 || sha256(file) !== asset.sha256) {
-        throw new Error(`Corrupt release artifact: ${name}`);
-      }
-      lines.push(`${asset.sha256}  ${name}`);
-    }
+    const file = path.join(directory, name);
+    if (!fs.statSync(file).size || sha256(file) !== asset.sha256) throw new Error(`Corrupt release artifact: ${name}`);
+    lines.push(`${asset.sha256}  ${name}`);
   }
   return lines.join("\n") + "\n";
 }
 
-module.exports = { assemble, collect, checksums, completePackageName, copyGameConfigsWithoutSdImages, packageName };
+module.exports = { assemble, checksums, packageName };
 
 if (require.main === module) {
-  const [command, directory, output, platform] = process.argv.slice(2);
-  if (command === "collect") {
-    collect(directory, output, platform);
+  const [command, ...args] = process.argv.slice(2);
+  if (command === "package") {
+    packageRelease(...args);
   } else if (command === "assemble") {
-    const [client, dolphin, gameConfigs, destination, targetPlatform] = process.argv.slice(3);
-    assemble(client, dolphin, gameConfigs, destination, targetPlatform);
+    assemble(...args);
   } else if (command === "checksums") {
-    fs.writeFileSync(path.join(directory, "SHA256SUMS"), checksums(directory, process.env.RELEASE_TAG));
+    fs.writeFileSync(path.join(args[0], "SHA256SUMS"), checksums(args[0], process.env.RELEASE_TAG));
   } else {
-    throw new Error("Expected collect or checksums");
+    throw new Error("Expected package, assemble, or checksums");
   }
 }

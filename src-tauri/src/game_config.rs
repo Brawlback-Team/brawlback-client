@@ -2181,7 +2181,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_repository_configs_resolve() {
+    fn repository_configs_resolve_with_a_legacy_local_sd() {
         let root = test_root("repository");
         let launchers = root.join("Launcher");
         fs::create_dir_all(&launchers).expect("create launcher folder");
@@ -2192,17 +2192,18 @@ mod tests {
         ] {
             fs::write(launchers.join(name), b"dol").expect("write launcher");
         }
-        let bundled = Path::new(env!("OUT_DIR"))
-            .ancestors()
-            .find(|dir| dir.ends_with("build"))
-            .and_then(Path::parent)
-            .expect("Tauri stages resources in the profile directory above build/")
-            .join("_up_/game-configs");
-        assert!(!bundled.join("vbrawl/vBrawl_V4.raw").exists());
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let bundled = root.join("packaged-configs");
+        crate::bundled_dolphin::copy_missing(&repository.join("game-configs"), &bundled).unwrap();
         let old_configs = root.join(BUNDLED_ROOT_NAME);
         let old_sd = old_configs.join("vbrawl-netplay-launcher/vBrawl_V4.raw");
         fs::create_dir_all(old_sd.parent().unwrap()).unwrap();
-        fs::write(&old_sd, b"local SD").unwrap();
+        let packaged_sd = bundled.join("vbrawl/vBrawl_V4.raw");
+        if packaged_sd.is_file() {
+            fs::rename(packaged_sd, &old_sd).unwrap();
+        } else {
+            fs::write(&old_sd, b"local SD").unwrap();
+        }
         let project_plus = old_configs.join("project-plus");
         fs::create_dir_all(&project_plus).unwrap();
         let packaged_manifest = fs::read(bundled.join("project-plus/game.json")).unwrap();
