@@ -47,7 +47,7 @@ const settingsMenu: ReadonlyArray<readonly [SettingsSection, string, IconName]> 
   ["graphics", "Graphics", "display"],
   ["game-files", "Game Files", "files"],
   ["configs", "Configs", "play"],
-  ["debug", "Debug", "debug"],
+  ["debug", "Advanced", "debug"],
 ];
 
 export function SettingsDialog({
@@ -296,7 +296,7 @@ export function SettingsDialog({
             />
           ) : (
             <>
-              <div><h3>Debug</h3></div>
+              <div><h3>Advanced</h3></div>
               {toggle("Enable Deep Logging", "enableDeepLogging")}
               {toggle("Enable Netplay Replays", "enableNetplayReplays")}
               {toggle("Enable Random Inputs", "enableRandomInputs")}
