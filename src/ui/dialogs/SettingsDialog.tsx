@@ -47,7 +47,7 @@ const settingsMenu: ReadonlyArray<readonly [SettingsSection, string, IconName]> 
   ["graphics", "Graphics", "display"],
   ["game-files", "Game Files", "files"],
   ["configs", "Configs", "play"],
-  ["debug", "Debug", "debug"],
+  ["debug", "Advanced", "debug"],
 ];
 
 export function SettingsDialog({
@@ -185,18 +185,13 @@ export function SettingsDialog({
             <>
               <div><h3>Netplay</h3></div>
               <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}>
-                <Icon name="settings" className="settings-action-icon" />
+                <Icon name="dolphin" className="settings-action-icon" />
                 <span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong></span>
                 <Icon name="chevron-right" className="settings-action-arrow" />
               </button>
               {toggle("Save replays", "saveReplays")}
               {toggle("Enable in-game chat", "enableInGameChat")}
               {toggle("Disable Music (Brawl/P+)", "disableProjectPlusMusic")}
-              <button className="settings-action" disabled={openingClientData} onClick={() => void openClientData()}>
-                <Icon name="folder" className="settings-action-icon" />
-                <span><strong>{openingClientData ? <>Opening<AnimatedDots /></> : "Open User Data Folder"}</strong></span>
-                <Icon name="chevron-right" className="settings-action-arrow" />
-              </button>
             </>
           ) : section === "controllers" ? (
             <>
@@ -248,8 +243,8 @@ export function SettingsDialog({
                     <option value={1}>16:9</option>
                     <option value={2}>4:3</option>
                     <option value={3}>Stretch</option>
-                    <option value={4}>Project+ (19:15)</option>
-                    <option value={5}>Project+ Widescreen (69:40)</option>
+                    <option value={4}>Brawl (19:15)</option>
+                    <option value={5}>Brawl Widescreen (69:40)</option>
                   </select>
                   <Icon name="chevron-down" />
                 </span>
@@ -301,13 +296,28 @@ export function SettingsDialog({
             />
           ) : (
             <>
-              <div><h3>Debug</h3></div>
+              <div><h3>Advanced</h3></div>
               {toggle("Enable Deep Logging", "enableDeepLogging")}
               {toggle("Enable Netplay Replays", "enableNetplayReplays")}
               {toggle("Enable Random Inputs", "enableRandomInputs")}
               {toggle("Remote RAM Match", "remoteRamMatch")}
+              <button className="settings-action" disabled={openingUserFolder} onClick={() => void openUserFolder()}>
+                <Icon name="folder" className="settings-action-icon" />
+                <span>
+                  <strong>{openingUserFolder ? <>Opening<AnimatedDots /></> : "Open Dolphin User Folder"}</strong>
+                  <small>Dolphin's config files, logs and saves</small>
+                </span>
+                <Icon name="chevron-right" className="settings-action-arrow" />
+              </button>
+              <button className="settings-action" disabled={openingClientData} onClick={() => void openClientData()}>
+                <Icon name="folder" className="settings-action-icon" />
+                <span>
+                  <strong>{openingClientData ? <>Opening<AnimatedDots /></> : "Open Launcher Data Folder"}</strong>
+                  <small>Launcher settings and Brawlback replays</small>
+                </span>
+                <Icon name="chevron-right" className="settings-action-arrow" />
+              </button>
               <div className="settings-debug-meta">
-                <button type="button" className="text-button" disabled={openingUserFolder} onClick={() => void openUserFolder()}>{openingUserFolder ? <>Opening<AnimatedDots /></> : "Open Dolphin user folder"}</button>
                 <small>Client v{clientVersion}</small>
               </div>
             </>
