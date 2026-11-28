@@ -243,8 +243,8 @@ export function SettingsDialog({
                     <option value={1}>16:9</option>
                     <option value={2}>4:3</option>
                     <option value={3}>Stretch</option>
-                    <option value={4}>Project+ (19:15)</option>
-                    <option value={5}>Project+ Widescreen (69:40)</option>
+                    <option value={4}>Brawl (19:15)</option>
+                    <option value={5}>Brawl Widescreen (69:40)</option>
                   </select>
                   <Icon name="chevron-down" />
                 </span>
