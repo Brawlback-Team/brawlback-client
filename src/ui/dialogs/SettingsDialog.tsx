@@ -185,18 +185,13 @@ export function SettingsDialog({
             <>
               <div><h3>Netplay</h3></div>
               <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}>
-                <Icon name="settings" className="settings-action-icon" />
+                <Icon name="dolphin" className="settings-action-icon" />
                 <span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong></span>
                 <Icon name="chevron-right" className="settings-action-arrow" />
               </button>
               {toggle("Save replays", "saveReplays")}
               {toggle("Enable in-game chat", "enableInGameChat")}
               {toggle("Disable Music (Brawl/P+)", "disableProjectPlusMusic")}
-              <button className="settings-action" disabled={openingClientData} onClick={() => void openClientData()}>
-                <Icon name="folder" className="settings-action-icon" />
-                <span><strong>{openingClientData ? <>Opening<AnimatedDots /></> : "Open User Data Folder"}</strong></span>
-                <Icon name="chevron-right" className="settings-action-arrow" />
-              </button>
             </>
           ) : section === "controllers" ? (
             <>
@@ -306,8 +301,23 @@ export function SettingsDialog({
               {toggle("Enable Netplay Replays", "enableNetplayReplays")}
               {toggle("Enable Random Inputs", "enableRandomInputs")}
               {toggle("Remote RAM Match", "remoteRamMatch")}
+              <button className="settings-action" disabled={openingUserFolder} onClick={() => void openUserFolder()}>
+                <Icon name="folder" className="settings-action-icon" />
+                <span>
+                  <strong>{openingUserFolder ? <>Opening<AnimatedDots /></> : "Open Dolphin User Folder"}</strong>
+                  <small>Dolphin's config files, logs and saves</small>
+                </span>
+                <Icon name="chevron-right" className="settings-action-arrow" />
+              </button>
+              <button className="settings-action" disabled={openingClientData} onClick={() => void openClientData()}>
+                <Icon name="folder" className="settings-action-icon" />
+                <span>
+                  <strong>{openingClientData ? <>Opening<AnimatedDots /></> : "Open Launcher Data Folder"}</strong>
+                  <small>Launcher settings and Brawlback replays</small>
+                </span>
+                <Icon name="chevron-right" className="settings-action-arrow" />
+              </button>
               <div className="settings-debug-meta">
-                <button type="button" className="text-button" disabled={openingUserFolder} onClick={() => void openUserFolder()}>{openingUserFolder ? <>Opening<AnimatedDots /></> : "Open Dolphin user folder"}</button>
                 <small>Client v{clientVersion}</small>
               </div>
             </>

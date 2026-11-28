@@ -1095,7 +1095,7 @@ select:focus,
 .settings-debug-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--space-sm);
   margin-top: auto;
   padding-top: var(--space-md);
@@ -2811,7 +2811,7 @@ dialog.modal-backdrop::backdrop {
 
 .settings-modal {
   width: min(760px, 92vw);
-  min-height: 540px;
+  height: 600px;
   max-height: calc(100vh - 2 * var(--space-md));
   overflow: hidden;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -2909,11 +2909,16 @@ dialog.modal-backdrop::backdrop {
 .settings-page {
   min-width: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
   padding: var(--space-lg);
   animation: settings-fade-in var(--dur-short) var(--ease-out) both;
+}
+
+.settings-page > * {
+  flex-shrink: 0;
 }
 
 .settings-profile-heading {
@@ -3097,6 +3102,10 @@ dialog.modal-backdrop::backdrop {
   grid-template-columns: 28px minmax(0, 1fr) 20px;
 }
 
+.settings-action-icon {
+  justify-self: center;
+}
+
 .settings-action:hover:not(:disabled),
 .settings-toggle:hover {
   border-color: var(--color-rule-2);
@@ -3226,7 +3235,8 @@ dialog.modal-backdrop::backdrop {
   line-height: 1.5;
 }
 
-.settings-toggle small {
+.settings-toggle small,
+.settings-action small {
   display: block;
   margin-top: var(--space-3xs);
   color: var(--color-muted);

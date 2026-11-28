@@ -30,6 +30,7 @@ export type IconName =
   | "copy"
   | "debug"
   | "display"
+  | "dolphin"
   | "files"
   | "folder"
   | "gamepad"
@@ -52,6 +53,7 @@ export function Icon({ name, className }: { name: IconName; className?: string }
     copy: <><rect x="9" y="9" width="11" height="11" rx="1"/><path d="M15 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h4"/></>,
     debug: <><path d="M9 9h6v8a3 3 0 0 1-6 0V9Z"/><path d="M10 9V7a2 2 0 0 1 4 0v2M6 13h3M15 13h3M7 8l2 2M17 8l-2 2M7 18l2-2M17 18l-2-2"/></>,
     display: <><rect x="3" y="4" width="18" height="13" rx="1"/><path d="M8 21h8M12 17v4"/></>,
+    dolphin: <g transform="translate(11.87 10.03) rotate(-22) scale(1.06) translate(-12.35 -10.9)"><path d="M22.5 10.2C21.4 9.9 20.4 9.6 19.6 9.1C19.4 7.6 18 6.6 16 6.4C14.6 6.3 13.4 6.6 12.4 7.1C12 5.9 11.2 5 10 4.6C10.3 5.8 10.2 6.9 9.7 7.8C7.6 9 6 10.9 4.9 13L2.2 12.2L3.5 14.6L2.6 17.2L5.6 15.2C8.4 14.9 11.2 14.4 13.4 13.6L12.6 16.2L15.2 13C17 12.2 18.6 11.3 19.7 10.7C20.6 10.5 21.6 10.4 22.5 10.2Z"/><path d="M17.2 8.9h.01"/></g>,
     files: <><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v5h5"/><path d="M4 7v14h10"/></>,
     folder: <path d="M3 6h7l2 2h9v11H3z"/>,
     gamepad: <><path d="M7 8h10a4 4 0 0 1 3.8 5.2l-1.1 3.4a2.5 2.5 0 0 1-4.1 1l-1.7-1.6h-3.8l-1.7 1.6a2.5 2.5 0 0 1-4.1-1l-1.1-3.4A4 4 0 0 1 7 8Z"/><path d="M7 12v4M5 14h4M16.5 12.5h.01M18.5 14.5h.01"/></>,
