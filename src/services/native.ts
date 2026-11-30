@@ -266,10 +266,10 @@ export async function selectSetupFile(kind: SetupKind): Promise<string | null> {
     directory: false,
     title: bIsBrawl
       ? "Select your Brawl ISO"
-      : "Select your Project+ SD card image",
+      : "Select a fresh Project+ SD card image",
     filters: bIsBrawl
       ? [{ name: "Super Smash Bros. Brawl ISO", extensions: ["iso"] }]
-      : [{ name: "Project+ SD card image", extensions: ["raw", "img"] }],
+      : [{ name: "Fresh Project+ SD card image", extensions: ["raw", "img"] }],
   });
   if (typeof selected !== "string") return null;
   return validateSetupFile(kind, selected);

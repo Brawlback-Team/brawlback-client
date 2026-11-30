@@ -261,9 +261,9 @@ export function SettingsDialog({
                 onChange={() => void selectGameFile("brawl")}
               />
               <SettingsPathRow
-                label="Project+ SD card"
+                label="Fresh Project+ SD card"
                 path={settings.projectPlusSdPath}
-                placeholder="No Project+ SD card selected"
+                placeholder="No fresh Project+ SD card selected"
                 busy={selecting === "project-plus"}
                 onChange={() => void selectGameFile("project-plus")}
               />

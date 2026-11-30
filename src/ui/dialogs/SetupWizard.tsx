@@ -127,13 +127,13 @@ function InitialSetupWizard({
       stageStep === 1
         ? "Choose your Brawl ISO"
         : stageStep === 2
-          ? "Choose your Project+ SD card"
+          ? "Choose a fresh Project+ SD card"
           : "Choose your other games folder";
     const description =
       stageStep === 1
         ? "Select your Super Smash Bros. Brawl ISO."
         : stageStep === 2
-          ? "Select your Project+ SD card image."
+          ? "Select a fresh Project+ SD card image."
           : "Select the folder containing your other games.";
     const emptyLabel =
       stageStep === 3 ? "Drop a folder here" : "Drop a file here";
@@ -141,7 +141,7 @@ function InitialSetupWizard({
       stageStep === 1
         ? "or click to select an ISO"
         : stageStep === 2
-          ? "or click to select an SD image"
+          ? "or click to select a fresh SD image"
           : "or click to select a folder";
     const busy = selecting || transition !== null || outgoing;
     const motionClass = !transition
