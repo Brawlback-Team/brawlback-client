@@ -3169,6 +3169,14 @@ fn launched_game_files(
                     config.base_disc.join(", ")
                 ));
             }
+            let disc_id = validated_brawl_disc_id(&path)?;
+            if !config.base_disc.contains(&disc_id) {
+                return Err(format!(
+                    "The selected Brawl ISO is {disc_id}, but {} requires one of: {}",
+                    config.name.as_deref().unwrap_or(&config.game_id),
+                    config.base_disc.join(", ")
+                ));
+            }
             Some(path)
         }
         _ => None,
@@ -3188,14 +3196,14 @@ fn launched_game_files(
 #[serde(rename_all = "camelCase")]
 struct GameHashes {
     game_hash: String,
-    /// The game hashes this setup would have with each of its config's known-good discs, which
-    /// matchmaking also pairs it with.
+    /// Alternate hashes accepted for directly booted discs. Launcher-based Brawl mods deliberately
+    /// leave this empty because their validated base-disc dump is not part of queue compatibility.
     accepted_game_hashes: Vec<String>,
 }
 
-/// The queue's view of a game: SHA-256 over the launcher digest (if it boots a launcher) and the
-/// MD5 of the disc it boots or chain-loads. The config's known-good discs stand in for the
-/// player's own to list the other setups this one plays with.
+/// The queue's view of a game. A directly booted disc uses its Dolphin MD5. A launcher-based
+/// Brawl mod uses only the launcher plus SD digest: the base Brawl ISO is validated locally, but
+/// different valid Brawl dumps must not split players into separate matchmaking pools.
 fn game_hashes(
     cache_path: &Path,
     files: &LaunchedGameFiles,
@@ -3208,7 +3216,7 @@ fn game_hashes(
                 &files.game_path,
                 files.sd_card_path.as_deref(),
             )?),
-            files.base_disc_path.as_deref(),
+            None,
         )
     } else {
         (None, Some(files.game_path.as_path()))
@@ -3310,6 +3318,32 @@ mod game_hash_tests {
     }
 
     #[test]
+    fn setup_accepts_brawl_isos_and_rejects_other_discs_or_formats() {
+        let root = test_root("brawl-setup-validation");
+        for disc_id in [b"RSBE01", b"RSBP01", b"RSBJ01", b"RSBK01"] {
+            let iso = root.join(format!("{}.iso", String::from_utf8_lossy(disc_id)));
+            fs::write(&iso, disc_id).expect("write Brawl ISO fixture");
+            assert_eq!(
+                validated_brawl_disc_id(&iso).expect("accept Brawl ISO"),
+                String::from_utf8_lossy(disc_id)
+            );
+        }
+
+        let other_game = root.join("other.iso");
+        fs::write(&other_game, b"GALE01").expect("write non-Brawl fixture");
+        assert!(validate_brawl_iso(&other_game)
+            .unwrap_err()
+            .contains("not Super Smash Bros. Brawl"));
+
+        let compressed = root.join("brawl.rvz");
+        fs::write(&compressed, b"RSBE01").expect("write compressed fixture");
+        assert!(validate_brawl_iso(&compressed)
+            .unwrap_err()
+            .contains("uncompressed"));
+        fs::remove_dir_all(root).expect("remove setup validation fixture");
+    }
+
+    #[test]
     fn discs_hash_as_dolphin_verifies_them_and_ignore_the_sd_card() {
         let root = test_root("disc");
         let cache = root.join("cache.json");
@@ -3329,7 +3363,7 @@ mod game_hash_tests {
     }
 
     #[test]
-    fn launchers_are_salted_with_the_sd_card_and_their_base_disc() {
+    fn launchers_are_salted_with_the_sd_card_but_not_their_validated_base_disc() {
         let root = test_root("launcher");
         let cache = root.join("cache.json");
         let launcher = root.join("Launcher.DOL");
@@ -3355,17 +3389,15 @@ mod game_hash_tests {
             hash(&first_sd, None),
             format!("{:x}", Sha256::digest(&launcher_only))
         );
-        let mut with_disc = launcher_only.clone();
-        with_disc.extend(decode_hex_digest(&fake_disc_md5(&first_disc).unwrap(), 16).unwrap());
         assert_eq!(
             hash(&first_sd, Some(&first_disc)),
-            format!("{:x}", Sha256::digest(&with_disc))
+            format!("{:x}", Sha256::digest(&launcher_only))
         );
         assert_ne!(
             hash(&first_sd, Some(&first_disc)),
             hash(&second_sd, Some(&first_disc))
         );
-        assert_ne!(
+        assert_eq!(
             hash(&first_sd, Some(&first_disc)),
             hash(&first_sd, Some(&second_disc))
         );
@@ -3373,21 +3405,50 @@ mod game_hash_tests {
     }
 
     #[test]
-    fn known_good_discs_list_the_setups_a_player_accepts() {
-        let root = test_root("known-good");
+    fn any_validated_brawl_iso_matches_for_the_same_launcher_and_sd() {
+        let root = test_root("launcher-base-disc-independence");
         let cache = root.join("cache.json");
         let launcher = root.join("Launcher.dol");
         let sd = root.join("sd.raw");
+        let first_disc = root.join("first.iso");
+        let second_disc = root.join("second.iso");
+        fs::write(&launcher, b"shared launcher").expect("write launcher");
+        fs::write(&sd, b"shared sd").expect("write SD");
+        fs::write(&first_disc, b"RSBE01 first valid Brawl dump").expect("write first disc");
+        fs::write(&second_disc, b"RSBE01 completely different valid Brawl dump")
+            .expect("write second disc");
+
+        // This is the same validation performed before resolving a Brawl-mod queue hash.
+        assert_eq!(validated_brawl_disc_id(&first_disc).unwrap(), "RSBE01");
+        assert_eq!(validated_brawl_disc_id(&second_disc).unwrap(), "RSBE01");
+
+        let hash_for = |disc: &Path| {
+            game_hashes(&cache, &files(&launcher, Some(&sd), Some(disc)), |_| {
+                panic!("a launcher-based queue hash must never read or hash the validated base ISO")
+            })
+            .expect("resolve launcher matchmaking hash")
+        };
+        let first = hash_for(&first_disc);
+        let second = hash_for(&second_disc);
+        assert_eq!(first.game_hash, second.game_hash);
+        assert!(first.accepted_game_hashes.is_empty());
+        assert!(second.accepted_game_hashes.is_empty());
+
+        fs::remove_dir_all(root).expect("remove hash fixture");
+    }
+
+    #[test]
+    fn known_good_discs_list_the_setups_a_player_accepts() {
+        let root = test_root("known-good");
+        let cache = root.join("cache.json");
         let rev1 = root.join("rev1.iso");
         let rev2 = root.join("rev2.rvz");
-        fs::write(&launcher, b"launcher code").expect("write launcher");
-        fs::write(&sd, b"sd card").expect("write SD");
         fs::write(&rev1, b"revision one disc").expect("write first disc");
         fs::write(&rev2, b"revision two disc").expect("write second disc");
         let known_good = vec![fake_disc_md5(&rev1).unwrap(), fake_disc_md5(&rev2).unwrap()];
 
         let player = |disc: &Path| {
-            let mut files = files(&launcher, Some(&sd), Some(disc));
+            let mut files = files(disc, None, None);
             files.known_good_hashes = known_good.clone();
             game_hashes(&cache, &files, fake_disc_md5).unwrap()
         };
@@ -3446,6 +3507,8 @@ mod game_hash_tests {
         fs::write(&player_sd, b"player sd").expect("write player SD");
         let brawl_disc = root.join("brawl.iso");
         fs::write(&brawl_disc, b"RSBE01").expect("write Brawl disc");
+        let wrong_region_brawl_disc = root.join("brawl-pal.iso");
+        fs::write(&wrong_region_brawl_disc, b"RSBP01").expect("write PAL Brawl disc");
         let disc = root.join("melee.iso");
         fs::write(&disc, b"GALE01").expect("write disc");
         let catalog = GameConfigCatalog::load(&roots).expect("load catalog");
@@ -3467,6 +3530,17 @@ mod game_hash_tests {
         assert!(launched_game_files(&catalog, "brawl", "", "", "", "", 0)
             .unwrap_err()
             .contains("RSBE01"));
+        assert!(launched_game_files(
+            &catalog,
+            "brawl",
+            "",
+            &wrong_region_brawl_disc.to_string_lossy(),
+            "",
+            "",
+            0,
+        )
+        .unwrap_err()
+        .contains("RSBP01"));
 
         // Project+ uses the player's SD card; this fixture names no base disc.
         let project_plus_files = launched_game_files(
@@ -4072,7 +4146,7 @@ mod game_launch_tests {
     }
 }
 
-fn validate_brawl_iso(path: &Path) -> Result<(), String> {
+fn validated_brawl_disc_id(path: &Path) -> Result<String, String> {
     if !path.is_file() {
         return Err("The selected Brawl ISO does not exist".into());
     }
@@ -4093,7 +4167,12 @@ fn validate_brawl_iso(path: &Path) -> Result<(), String> {
     if !BRAWL_DISC_IDS.contains(&&disc_id) {
         return Err("The selected ISO is not Super Smash Bros. Brawl".into());
     }
-    Ok(())
+    String::from_utf8(disc_id.to_vec())
+        .map_err(|_| "The selected file is not a valid Wii disc image".to_string())
+}
+
+fn validate_brawl_iso(path: &Path) -> Result<(), String> {
+    validated_brawl_disc_id(path).map(|_| ())
 }
 
 #[derive(Deserialize)]
@@ -4311,6 +4390,7 @@ fn ensure_dolphin_file_logging_at(user_directory: &Path) -> Result<(), String> {
         ("Logs", "Audio", "True"),
         ("Logs", "BOOT", "True"),
         ("Logs", "COMMON", "True"),
+        ("Logs", "Controller Interface", "True"),
         ("Logs", "CORE", "True"),
         ("Logs", "CP", "True"),
         ("Logs", "DVD", "True"),
@@ -4556,7 +4636,9 @@ fn save_client_state(mut state: ClientState) -> Result<(), String> {
 fn configure_dolphin(app: tauri::AppHandle, state: State<'_, DolphinProcessState>) -> Result<(), String> {
     let mut active = state.0.lock().map_err(|e| e.to_string())?;
     if active.is_some() { return Err("Dolphin is already running".into()); }
-    let mut child = bundled_dolphin::command(&bundled_dolphin_path()?)?.spawn().map_err(|e| e.to_string())?;
+    let mut command = bundled_dolphin::command(&bundled_dolphin_path()?)?;
+    command.arg("--brawlback-controller-settings");
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
     let stop = Arc::new(AtomicU8::new(STOP_NONE));
     *active = Some(ActiveDolphinProcess { id: "configure".into(), stop_request: stop.clone(),
         lifecycle_log_path: bundled_dolphin::user_directory()?.join("Logs/brawlback-process-lifecycle.log") });
@@ -5522,6 +5604,7 @@ mod data_migration_tests {
         assert!(logger.contains("WriteToFile = True"));
         assert!(logger.contains("NETPLAY = True"));
         assert!(logger.contains("CORE = True"));
+        assert!(logger.contains("Controller Interface = True"));
         fs::remove_dir_all(root).unwrap();
     }
 

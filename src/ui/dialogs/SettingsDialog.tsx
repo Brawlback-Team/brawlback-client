@@ -184,11 +184,6 @@ export function SettingsDialog({
           ) : section === "netplay" ? (
             <>
               <div><h3>Netplay</h3></div>
-              <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}>
-                <Icon name="dolphin" className="settings-action-icon" />
-                <span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong></span>
-                <Icon name="chevron-right" className="settings-action-arrow" />
-              </button>
               {toggle("Save replays", "saveReplays")}
               {toggle("Enable in-game chat", "enableInGameChat")}
               {toggle("Disable Music (Brawl/P+)", "disableProjectPlusMusic")}
@@ -196,6 +191,11 @@ export function SettingsDialog({
           ) : section === "controllers" ? (
             <>
               <div><h3>Controllers</h3></div>
+              <button className="settings-action" disabled={openingDolphin} onClick={() => void configure()}>
+                <Icon name="dolphin" className="settings-action-icon" />
+                <span><strong>{openingDolphin ? <>Opening<AnimatedDots /></> : "Configure Dolphin"}</strong></span>
+                <Icon name="chevron-right" className="settings-action-arrow" />
+              </button>
               <label className="settings-select">
                 <span><strong>Controller type</strong></span>
                 <span className="native-selector">

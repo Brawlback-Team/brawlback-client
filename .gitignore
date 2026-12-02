@@ -4,6 +4,7 @@
 /src-tauri/target/
 /src-tauri/Dolphin/*
 /release-test/
+/release-local/
 
 # Packaged/test installations and local state
 /Dolphin/
