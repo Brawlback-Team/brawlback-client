@@ -50,7 +50,10 @@ fn append_client_log(category: &str, message: &str) {
             })
             .collect::<String>()
     };
-    let Ok(directory) = executable_directory() else {
+    // Installed applications cannot generally write beside their executable on macOS, and an
+    // AppImage executable path is either mounted read-only or temporary. Keep diagnostics with
+    // the rest of Brawlback's writable per-user data instead.
+    let Ok(directory) = client_directory() else {
         return;
     };
     let log_directory = directory.join("Logs");
@@ -534,6 +537,11 @@ struct WorkOSAuthResult {
     code_verifier: String,
 }
 
+enum WorkOSCallback {
+    Ignore,
+    Complete(Result<String, String>),
+}
+
 fn random_url_token(bytes: usize) -> String {
     let mut value = vec![0u8; bytes];
     rand::rng().fill_bytes(&mut value);
@@ -565,6 +573,101 @@ fn workos_authorize_url(
     Ok(authorize)
 }
 
+fn read_loopback_request_target(
+    stream: &mut std::net::TcpStream,
+) -> Result<Option<String>, String> {
+    // A browser may establish the loopback connection before it sends the request. In particular,
+    // Firefox is more likely than Chromium to expose that timing. Read through the complete HTTP
+    // headers instead of treating the first socket read as the complete callback.
+    stream
+        .set_nonblocking(false)
+        .map_err(|error| format!("Could not configure the authentication callback: {error}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|error| format!("Could not configure the authentication callback: {error}"))?;
+
+    let mut request = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => return Ok(None),
+            Ok(count) => {
+                request.extend_from_slice(&chunk[..count]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+                if request.len() >= 16 * 1024 {
+                    return Err("Authentication callback request was too large".into());
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Ok(None)
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Could not read the authentication callback: {error}"
+                ))
+            }
+        }
+    }
+
+    let request_text = String::from_utf8_lossy(&request);
+    let first_line = request_text
+        .lines()
+        .next()
+        .unwrap_or("");
+    let mut fields = first_line.split_whitespace();
+    if fields.next() != Some("GET") {
+        return Ok(None);
+    }
+    Ok(fields.next().map(str::to_owned))
+}
+
+fn parse_workos_callback(target: &str, expected_state: &str) -> WorkOSCallback {
+    let Ok(callback) = url::Url::parse(&format!("http://127.0.0.1{target}")) else {
+        return WorkOSCallback::Ignore;
+    };
+    if callback.path() != "/auth/callback" {
+        return WorkOSCallback::Ignore;
+    }
+    let parameters: HashMap<String, String> = callback.query_pairs().into_owned().collect();
+    if !parameters
+        .get("state")
+        .is_some_and(|value| value == expected_state)
+    {
+        // Do not let a speculative request or an unrelated local process consume the one-time
+        // callback. The matching callback can still arrive before the overall deadline.
+        return WorkOSCallback::Ignore;
+    }
+    if let Some(error) = parameters
+        .get("error_description")
+        .or_else(|| parameters.get("error"))
+    {
+        return WorkOSCallback::Complete(Err(error.clone()));
+    }
+    WorkOSCallback::Complete(
+        parameters
+            .get("code")
+            .cloned()
+            .ok_or_else(|| "Authentication code was missing".to_string()),
+    )
+}
+
+fn write_loopback_response(stream: &mut std::net::TcpStream, status: &str, body: &str) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let _ = stream.write_all(response.as_bytes());
+    let _ = stream.flush();
+}
+
 fn authenticate_with_workos_blocking(mode: &str) -> Result<WorkOSAuthResult, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|error| format!("Could not start the authentication callback: {error}"))?;
@@ -580,6 +683,10 @@ fn authenticate_with_workos_blocking(mode: &str) -> Result<WorkOSAuthResult, Str
     let verifier = random_url_token(48);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let authorize = workos_authorize_url(mode, &redirect_uri, &state, &challenge)?;
+    append_client_log(
+        "auth",
+        &format!("Opening WorkOS {mode} flow with loopback callback port {port}"),
+    );
     open_system_url(authorize.as_str())?;
 
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -589,42 +696,27 @@ fn authenticate_with_workos_blocking(mode: &str) -> Result<WorkOSAuthResult, Str
         }
         match listener.accept() {
             Ok((mut stream, _)) => {
-                let mut request = [0u8; 16 * 1024];
-                let count = stream
-                    .read(&mut request)
-                    .map_err(|error| error.to_string())?;
-                let first_line = String::from_utf8_lossy(&request[..count])
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .to_string();
-                let target = first_line.split_whitespace().nth(1).unwrap_or("");
-                let callback = url::Url::parse(&format!("http://127.0.0.1{target}"))
-                    .map_err(|_| "Invalid authentication callback".to_string())?;
-                let parameters: HashMap<String, String> =
-                    callback.query_pairs().into_owned().collect();
-                let valid_state = parameters.get("state").is_some_and(|value| value == &state);
-                let outcome = if callback.path() != "/auth/callback" || !valid_state {
-                    Err("Authentication callback validation failed".to_string())
-                } else if let Some(error) = parameters
-                    .get("error_description")
-                    .or_else(|| parameters.get("error"))
-                {
-                    Err(error.clone())
-                } else {
-                    parameters
-                        .get("code")
-                        .cloned()
-                        .ok_or_else(|| "Authentication code was missing".to_string())
+                let Some(target) = read_loopback_request_target(&mut stream)? else {
+                    append_client_log("auth", "Ignored an incomplete loopback browser connection");
+                    continue;
                 };
-                let body = if outcome.is_ok() {
-                    "Authentication complete. You can return to Brawlback."
-                } else {
-                    "Authentication failed. You can return to Brawlback."
-                };
-                let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
-                let _ = stream.write_all(response.as_bytes());
-                break outcome?;
+                match parse_workos_callback(&target, &state) {
+                    WorkOSCallback::Ignore => {
+                        append_client_log("auth", "Ignored an unrelated loopback browser request");
+                        write_loopback_response(&mut stream, "404 Not Found", "Not found.");
+                    }
+                    WorkOSCallback::Complete(outcome) => {
+                        let body = if outcome.is_ok() {
+                            append_client_log("auth", "Received a valid WorkOS callback");
+                            "Authentication complete. You can return to Brawlback."
+                        } else {
+                            append_client_log("auth", "WorkOS returned an authentication error");
+                            "Authentication failed. You can return to Brawlback."
+                        };
+                        write_loopback_response(&mut stream, "200 OK", body);
+                        break outcome?;
+                    }
+                }
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(50))
@@ -663,6 +755,49 @@ mod workos_auth_tests {
             query.get("code_challenge_method").map(String::as_str),
             Some("S256")
         );
+    }
+
+    #[test]
+    fn callback_parser_ignores_requests_that_do_not_belong_to_the_auth_flow() {
+        assert!(matches!(
+            parse_workos_callback("/favicon.ico", "expected"),
+            WorkOSCallback::Ignore
+        ));
+        assert!(matches!(
+            parse_workos_callback("/auth/callback?code=wrong&state=other", "expected"),
+            WorkOSCallback::Ignore
+        ));
+    }
+
+    #[test]
+    fn callback_parser_accepts_matching_pkce_state() {
+        match parse_workos_callback(
+            "/auth/callback?code=authorization-code&state=expected",
+            "expected",
+        ) {
+            WorkOSCallback::Complete(Ok(code)) => assert_eq!(code, "authorization-code"),
+            _ => panic!("matching callback was not accepted"),
+        }
+    }
+
+    #[test]
+    fn loopback_reader_waits_for_fragmented_browser_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind callback listener");
+        let address = listener.local_addr().expect("callback address");
+        let writer = thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(address).expect("connect callback");
+            stream.write_all(b"GET /auth/call").expect("first fragment");
+            thread::sleep(Duration::from_millis(20));
+            stream
+                .write_all(b"back?code=test&state=value HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .expect("second fragment");
+        });
+        let (mut stream, _) = listener.accept().expect("accept callback");
+        let target = read_loopback_request_target(&mut stream)
+            .expect("read callback")
+            .expect("callback target");
+        writer.join().expect("writer completed");
+        assert_eq!(target, "/auth/callback?code=test&state=value");
     }
 }
 
@@ -4097,6 +4232,57 @@ fn persist_dolphin_settings(settings: &ClientSettings) -> Result<(), String> {
     persist_dolphin_settings_at(&bundled_dolphin::user_directory()?, settings)
 }
 
+fn ensure_dolphin_file_logging() -> Result<(), String> {
+    ensure_dolphin_file_logging_at(&bundled_dolphin::user_directory()?)
+}
+
+fn ensure_dolphin_file_logging_at(user_directory: &Path) -> Result<(), String> {
+    let config_directory = user_directory.join("Config");
+    fs::create_dir_all(&config_directory)
+        .map_err(|error| format!("Could not create Dolphin's logging settings folder: {error}"))?;
+    let path = config_directory.join("Logger.ini");
+    let contents = if path.exists() {
+        fs::read_to_string(&path)
+            .map_err(|error| format!("Could not read Dolphin's logging settings: {error}"))?
+    } else {
+        String::new()
+    };
+    let mut updated = contents;
+    for (section, key, value) in [
+        ("Options", "Verbosity", "3"),
+        ("Options", "WriteToConsole", "False"),
+        ("Options", "WriteToFile", "True"),
+        ("Options", "WriteToWindow", "False"),
+        ("Logs", "Audio", "True"),
+        ("Logs", "BOOT", "True"),
+        ("Logs", "COMMON", "True"),
+        ("Logs", "CORE", "True"),
+        ("Logs", "CP", "True"),
+        ("Logs", "DVD", "True"),
+        ("Logs", "EXI", "True"),
+        ("Logs", "GP", "True"),
+        ("Logs", "Host GPU", "True"),
+        ("Logs", "IOS", "True"),
+        ("Logs", "IOS_ES", "True"),
+        ("Logs", "IOS_FS", "True"),
+        ("Logs", "IOS_WIIMOTE", "True"),
+        ("Logs", "JIT", "True"),
+        ("Logs", "NETPLAY", "True"),
+        ("Logs", "OSREPORT", "True"),
+        ("Logs", "PE", "True"),
+        ("Logs", "PowerPC", "True"),
+        ("Logs", "SI", "True"),
+        ("Logs", "VI", "True"),
+        ("Logs", "Video", "True"),
+        ("Logs", "WII_IPC", "True"),
+        ("Logs", "Wiimote", "True"),
+    ] {
+        updated = set_ini_value(&updated, section, key, value);
+    }
+    fs::write(&path, updated)
+        .map_err(|error| format!("Could not save Dolphin's logging settings: {error}"))
+}
+
 fn persist_dolphin_settings_at(user_directory: &Path, settings: &ClientSettings) -> Result<(), String> {
     let config_directory = user_directory.join("Config");
     fs::create_dir_all(&config_directory)
@@ -5192,6 +5378,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             bundled_dolphin::initialize()?;
+            ensure_dolphin_file_logging()?;
             if test_player_number_from_args(std::env::args()).is_none() {
                 let legacy = client_directory()?;
                 let data = app.path().app_local_data_dir()?.join("Client");
@@ -5199,6 +5386,9 @@ pub fn run() {
                 let bundled_configs = legacy.join(game_config::BUNDLED_ROOT_NAME);
                 let _ = CLIENT_PATHS.set(ClientPaths { data, bundled_configs });
             }
+            // Create the diagnostic file before the WebView starts. If WebKit itself fails during
+            // initialization, relying on React's first effect would leave no client log at all.
+            append_client_log("app", "native launcher initialized");
             Ok(())
         })
         .manage(DolphinProcessState::default())
@@ -5261,6 +5451,25 @@ use rand::RngCore;
 #[cfg(test)]
 mod data_migration_tests {
     use super::*;
+
+    #[test]
+    fn dolphin_file_logging_is_enabled_for_a_fresh_cross_platform_profile() {
+        let root = std::env::temp_dir().join(format!(
+            "brawlback-logger-settings-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        ensure_dolphin_file_logging_at(&root).unwrap();
+        let logger = fs::read_to_string(root.join("Config/Logger.ini")).unwrap();
+        assert!(logger.contains("WriteToFile = True"));
+        assert!(logger.contains("NETPLAY = True"));
+        assert!(logger.contains("CORE = True"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn migration_preserves_existing_data_and_is_repeatable() {
         let root = std::env::temp_dir().join(format!("brawlback-client-migration-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
