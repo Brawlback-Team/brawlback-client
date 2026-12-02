@@ -293,8 +293,23 @@ export function isAspectRatio(value: unknown): value is AspectRatio {
   return value === 0 || value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
 }
 
-export function isVideoBackend(value: unknown): value is VideoBackend {
-  return value === "D3D" || value === "D3D12" || value === "Vulkan" || value === "OGL";
+/** Returns the Dolphin renderer IDs and labels for the target desktop OS. */
+export function videoBackendOptions(platform = __APP_PLATFORM__):
+    ReadonlyArray<readonly[VideoBackend, string]> {
+  const options: Array<[VideoBackend, string]> = [];
+  if (platform === 'darwin') {
+    options.push(['Metal', 'Metal']);
+  } else if (platform === 'windows') {
+    options.push(['D3D', 'Direct3D 11'], ['D3D12', 'Direct3D 12']);
+  }
+  options.push(['Vulkan', 'Vulkan'], ['OGL', 'OpenGL']);
+  return options;
+}
+
+/** Checks a saved or selected renderer against the options shown on this OS. */
+export function isVideoBackend(
+    value: unknown, platform = __APP_PLATFORM__): value is VideoBackend {
+  return videoBackendOptions(platform).some(([backend]) => backend === value);
 }
 
 export function isInternalResolution(value: unknown): value is number {

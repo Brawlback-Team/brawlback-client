@@ -34,7 +34,10 @@
     "enable_random_inputs": { "type": "boolean" },
     "remote_ram_match": { "type": "boolean" },
     "aspect_ratio": { "type": "integer", "minimum": 0, "maximum": 5 },
-    "video_backend": { "enum": ["D3D", "D3D12", "Vulkan", "OGL"] },
+    "video_backend": {
+      "description": "For Metal on macOS, the client passes --video_backend=Metal to Dolphin and writes D3D here. The V1 reader accepts D3D and leaves the selected renderer active on macOS.",
+      "enum": ["D3D", "D3D12", "Vulkan", "OGL"]
+    },
     "internal_resolution": { "type": "integer", "minimum": 1, "maximum": 12 },
     "frame_boundary": { "type": "integer", "minimum": 0, "maximum": 5 },
     "gecko_codes_path": { "type": "string" },

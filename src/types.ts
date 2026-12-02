@@ -24,7 +24,8 @@ export type Availability = "online" | "away";
 export type LatencyMode = "safe" | "normal" | "aggressive";
 export type FrameBoundary = 0 | 1 | 2 | 3 | 4 | 5;
 export type AspectRatio = 0 | 1 | 2 | 3 | 4 | 5;
-export type VideoBackend = "D3D" | "D3D12" | "Vulkan" | "OGL";
+/** Renderer selected in the client's graphics settings. */
+export type VideoBackend = 'D3D'|'D3D12'|'Metal'|'Vulkan'|'OGL';
 export type ControllerType = "gamecube" | "wiimote";
 export type BrawlControllerAction = 0 | 1 | 2 | 3 | 4 | 5 | 10 | 11 | 12 | 14;
 

@@ -172,13 +172,16 @@ pub(super) enum PlatformRelease<'a> {
     },
 }
 
+fn package_architecture(os: &str, arch: &str) -> Result<&'static str, String> {
+    match (os, arch) {
+        ("macos", "aarch64" | "x86_64") => Ok("universal"),
+        ("windows" | "linux", "x86_64") => Ok("x86_64"),
+        _ => Err(format!("Unsupported update platform: {os}-{arch}")),
+    }
+}
+
 pub(super) fn package_name(version: &str, os: &str, arch: &str) -> Result<String, String> {
-    if arch != "x86_64" {
-        return Err(format!("Launcher updates do not support {arch}"));
-    }
-    if !matches!(os, "windows" | "linux" | "macos") {
-        return Err(format!("Unsupported update platform: {os}"));
-    }
+    let arch = package_architecture(os, arch)?;
     Ok(format!("Brawlback-{version}-{os}-{arch}-portable.zip"))
 }
 
@@ -775,12 +778,105 @@ fn merge_saved_files(
             }
             if source_type.is_symlink() {
                 std::os::unix::fs::symlink(fs::read_link(entry.path())?, &target)?;
-            } else if source_type.is_file() && fs::hard_link(entry.path(), &target).is_err() {
+            } else if source_type.is_file() {
+                #[cfg(target_os = "linux")]
+                if fs::hard_link(entry.path(), &target).is_ok() {
+                    continue;
+                }
                 fs::copy(entry.path(), &target)?;
             }
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn preserve_runtime_data(previous: &Path, staged: &Path) -> Result<(), String> {
+    use crate::bundled_dolphin;
+
+    let incoming = bundled_dolphin::portable_user_directory(staged)?;
+    let existing = bundled_dolphin::package_user_dir(&previous.join("Dolphin"));
+    if existing.is_dir() {
+        let launchers = incoming.join("Launcher");
+        merge_saved_files(&existing, &incoming, &|path| !path.starts_with(&launchers))
+            .map_err(|e| format!("Could not preserve Dolphin/User: {e}"))?;
+    }
+    if previous.join("GameConfigs").is_dir() {
+        merge_saved_files(
+            &previous.join("GameConfigs"),
+            &staged.join("GameConfigs"),
+            &|_| false,
+        )
+        .map_err(|e| format!("Could not preserve GameConfigs: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Installs the signed app's embedded runtime in a writable, stable location.
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_mac_runtime(
+    archive: &Path,
+    data: &Path,
+    legacy: Option<&Path>,
+    version: &str,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    use crate::bundled_dolphin;
+
+    fs::create_dir_all(data)?;
+    let install_lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(data.join("runtime-install.lock"))?;
+    install_lock.lock()?;
+    let runtime = data.join("Runtime");
+    let backup = data.join("Runtime.previous");
+    if !runtime.exists() && backup.is_dir() {
+        fs::rename(&backup, &runtime)?;
+    }
+    let marker = ".brawlback-runtime-version";
+    if fs::read_to_string(runtime.join(marker)).ok().as_deref() == Some(version)
+        && bundled_dolphin::portable_user_directory(&runtime).is_ok()
+        && runtime.join("GameConfigs/vbrawl/vBrawl_V4.raw").is_file()
+    {
+        return Ok(runtime);
+    }
+
+    let running = bundled_dolphin::lock_in(data)?;
+    running
+        .try_lock()
+        .map_err(|_| "Close Dolphin to update the Brawlback runtime.")?;
+    let work = tempfile::tempdir_in(data)?;
+    extract_package(archive, work.path(), "Runtime")?;
+    let staged = work.path().join("Runtime");
+    bundled_dolphin::portable_user_directory(&staged)?;
+    if !staged.join("GameConfigs/vbrawl/vBrawl_V4.raw").is_file() {
+        return Err("The bundled runtime is missing the vBrawl SD image".into());
+    }
+    if runtime.is_dir() {
+        preserve_runtime_data(&runtime, &staged)?;
+    } else if let Some(legacy) = legacy {
+        preserve_runtime_data(legacy, &staged)?;
+    }
+    fs::write(staged.join(marker), version)?;
+    // Keep the previous runtime recoverable across a quit between the two renames.
+    if backup.exists() {
+        fs::remove_dir_all(&backup)?;
+    }
+    if runtime.is_dir() {
+        fs::rename(&runtime, &backup)?;
+    }
+    if let Err(error) = fs::rename(staged, &runtime) {
+        if backup.is_dir() {
+            fs::rename(&backup, &runtime)?;
+        }
+        return Err(error.into());
+    }
+    if backup.is_dir() {
+        let _ = fs::remove_dir_all(backup);
+    }
+    Ok(runtime)
 }
 
 #[cfg(unix)]
@@ -799,21 +895,19 @@ fn install_portable_zip(package: &Prepared, client: &Path) -> Result<(), String>
     .map_err(|e| e.to_string())?;
     if metadata["version"] != package.version
         || metadata["platform"] != std::env::consts::OS
-        || metadata["architecture"] != std::env::consts::ARCH
+        || metadata["architecture"] != package_architecture(std::env::consts::OS, std::env::consts::ARCH)?
     {
         return Err("Update metadata does not match the selected release".into());
     }
-    #[cfg(target_os = "linux")]
-    let client_name = "Brawlback.AppImage";
-    #[cfg(target_os = "linux")]
-    validate_appimage(&staged.join(client_name))?;
-    #[cfg(target_os = "macos")]
-    let client_name = "Brawlback.app";
     #[cfg(target_os = "macos")]
     {
+        let client_name = "Brawlback.app";
         let bundle = staged.join(client_name).join("Contents");
         if !bundle.join("MacOS/brawlback-client").is_file() {
             return Err("The update is missing the client executable".into());
+        }
+        if !bundle.join("Resources/brawlback-runtime.zip").is_file() {
+            return Err("The update is missing the embedded Dolphin runtime".into());
         }
         for (key, expected) in [
             ("CFBundleIdentifier", "gg.brawlback.client"),
@@ -830,28 +924,26 @@ fn install_portable_zip(package: &Prepared, client: &Path) -> Result<(), String>
                 return Err(format!("The app update has an unexpected {key}"));
             }
         }
+        activate_package(work, &[(staged.join(client_name), client.to_owned())])
     }
-    let incoming = crate::bundled_dolphin::portable_user_directory(&staged)?;
-    let existing = crate::bundled_dolphin::portable_user_directory(directory)?;
-    let configs = staged.join("GameConfigs");
-    if !configs.is_dir() {
-        return Err("The update is missing GameConfigs".into());
+    #[cfg(target_os = "linux")]
+    {
+        let app = staged.join("Brawlback.AppImage");
+        validate_appimage(&app)?;
+        crate::bundled_dolphin::portable_user_directory(directory)?;
+        let configs = staged.join("GameConfigs");
+        if !configs.is_dir() {
+            return Err("The update is missing GameConfigs".into());
+        }
+        preserve_runtime_data(directory, &staged)?;
+        let entries = [
+            (staged.join("Dolphin"), directory.join("Dolphin")),
+            (configs, directory.join("GameConfigs")),
+            (staged.join(marker), directory.join(marker)),
+            (app, client.to_owned()),
+        ];
+        activate_package(work, &entries)
     }
-    let launchers = incoming.join("Launcher");
-    merge_saved_files(&existing, &incoming, &|path| !path.starts_with(&launchers))
-        .map_err(|e| format!("Could not preserve Dolphin/User: {e}"))?;
-    if directory.join("GameConfigs").is_dir() {
-        merge_saved_files(&directory.join("GameConfigs"), &configs, &|_| false)
-            .map_err(|e| format!("Could not preserve GameConfigs: {e}"))?;
-    }
-
-    let entries = [
-        (staged.join("Dolphin"), directory.join("Dolphin")),
-        (configs, directory.join("GameConfigs")),
-        (staged.join(marker), directory.join(marker)),
-        (staged.join(client_name), client.to_owned()),
-    ];
-    activate_package(work, &entries)
 }
 
 #[cfg(unix)]
@@ -930,7 +1022,7 @@ mod tests {
         for (os, suffix) in [
             ("windows", "-windows-x86_64-portable.zip"),
             ("linux", "-linux-x86_64-portable.zip"),
-            ("macos", "-macos-x86_64-portable.zip"),
+            ("macos", "-macos-universal-portable.zip"),
         ] {
             let (version, asset, sums) = select(&r, "1.9.0", os, "x86_64").unwrap().unwrap();
             assert_eq!(version, "1.10.0");
@@ -1063,6 +1155,14 @@ mod tests {
             select_for_platform(&r, "1.9.0", "linux", "aarch64"),
             PlatformRelease::Unavailable
         ));
+        for arch in ["aarch64", "x86_64"] {
+            let PlatformRelease::Available { asset, .. } =
+                select_for_platform(&r, "1.9.0", "macos", arch)
+            else {
+                panic!("missing universal update for {arch}");
+            };
+            assert_eq!(asset.name, "Brawlback-1.10.0-macos-universal-portable.zip");
+        }
         // A release missing the current OS's asset is unavailable for that platform.
         r.assets.retain(|a| !a.name.contains("windows"));
         assert!(matches!(
@@ -1212,7 +1312,7 @@ mod tests {
         );
         assert!(!archive.exists(), "successful update must delete its downloaded archive");
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn portable_update_replaces_endpoints_and_keeps_player_files() {
         use zip::{write::SimpleFileOptions, ZipWriter};
@@ -1228,29 +1328,11 @@ mod tests {
             .unwrap();
             zip.write_all(bytes).unwrap();
         };
-        #[cfg(target_os = "linux")]
         let (app, dolphin) = ("Brawlback.AppImage", "Dolphin/Dolphin.AppImage");
-        #[cfg(target_os = "macos")]
-        let (app, dolphin) = (
-            "Brawlback.app",
-            "Dolphin/Dolphin.app/Contents/MacOS/Dolphin",
-        );
-        #[cfg(target_os = "linux")]
         add(app, b"\x7fELF\x02\x01\x01\0AI\x02\0");
-        #[cfg(target_os = "macos")]
-        {
-            add(
-                "Brawlback.app/Contents/MacOS/brawlback-client",
-                b"new client",
-            );
-            add("Brawlback.app/Contents/Info.plist", br#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>gg.brawlback.client</string><key>CFBundleShortVersionString</key><string>2.0.0</string></dict></plist>"#);
-            add(
-                "Dolphin/Dolphin.app/Contents/Resources/Sys/default",
-                b"default",
-            );
-            fs::create_dir_all(install.join("Dolphin/Dolphin.app/Contents/Resources/Sys")).unwrap();
-        }
-        let metadata = serde_json::json!({"version":"2.0.0","platform": std::env::consts::OS,"architecture":std::env::consts::ARCH});
+        let metadata = serde_json::json!({
+            "version": "2.0.0", "platform": "linux", "architecture": "x86_64"
+        });
         add(".brawlback-release.json", metadata.to_string().as_bytes());
         add(dolphin, b"new dolphin");
         let launcher = "Dolphin/User/Launcher/Project+ Netplay Launcher.dol";
@@ -1289,6 +1371,114 @@ mod tests {
         ] {
             assert_eq!(fs::read_to_string(install.join(name)).unwrap(), expected);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn standalone_mac_app_installs_and_updates_its_runtime(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use zip::{write::SimpleFileOptions, ZipWriter};
+
+        fn write_zip(
+            path: &Path,
+            root: &str,
+            files: &[(&str, &[u8])],
+        ) -> zip::result::ZipResult<()> {
+            let mut zip = ZipWriter::new(File::create(path)?);
+            for (name, bytes) in files {
+                zip.start_file(
+                    format!("{root}/{name}"),
+                    SimpleFileOptions::default().unix_permissions(0o755),
+                )?;
+                zip.write_all(bytes)?;
+            }
+            zip.finish()?;
+            Ok(())
+        }
+
+        let temp = tempfile::tempdir()?;
+        let app = temp.path().join("Brawlback.app");
+        let archive = app.join("Contents/Resources/brawlback-runtime.zip");
+        fs::create_dir_all(archive.parent().expect("runtime resource directory"))?;
+        let launcher = "Dolphin/User/Launcher/Project+ Netplay Launcher.dol";
+        let settings = "Dolphin/User/Config/Dolphin.ini";
+        let sd = "GameConfigs/vbrawl/vBrawl_V4.raw";
+        write_zip(
+            &archive,
+            "Runtime",
+            &[
+                ("Dolphin/Dolphin.app/Contents/MacOS/Dolphin", b"dolphin"),
+                (
+                    "Dolphin/Dolphin.app/Contents/Resources/Sys/default",
+                    b"default",
+                ),
+                (launcher, b"shipped launcher"),
+                (settings, b"defaults"),
+                (sd, b"sd"),
+            ],
+        )?;
+        let data = temp.path().join("Application Support");
+        let runtime = prepare_mac_runtime(&archive, &data, None, "1.0.0")?;
+        fs::write(runtime.join(settings), b"player settings")?;
+        fs::write(runtime.join(launcher), b"old launcher")?;
+        fs::write(runtime.join("GameConfigs/personal.raw"), b"personal SD")?;
+        let missing = temp.path().join("missing.zip");
+        assert_eq!(
+            prepare_mac_runtime(&missing, &data, None, "1.0.0")?,
+            runtime
+        );
+        assert!(prepare_mac_runtime(&missing, &data, None, "2.0.0").is_err());
+
+        let payload = fs::read(&archive)?;
+        let update = Prepared {
+            version: "2.0.0".into(),
+            path: temp.path().join("update.zip"),
+            size: 0,
+            sha256: String::new(),
+        };
+        let plist = br#"<plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>gg.brawlback.client</string>
+            <key>CFBundleShortVersionString</key><string>2.0.0</string>
+            </dict></plist>"#;
+        write_zip(
+            &update.path,
+            "Brawlback Client",
+            &[
+                (
+                    ".brawlback-release.json",
+                    br#"{"version":"2.0.0","platform":"macos","architecture":"universal"}"#,
+                ),
+                ("Brawlback.app/Contents/Info.plist", plist),
+                ("Brawlback.app/Contents/MacOS/brawlback-client", b"client"),
+                (
+                    "Brawlback.app/Contents/Resources/brawlback-runtime.zip",
+                    &payload,
+                ),
+            ],
+        )?;
+        install_portable_zip(&update, &app)?;
+        fs::rename(&runtime, data.join("Runtime.previous"))?;
+        assert_eq!(
+            prepare_mac_runtime(&archive, &data, None, "2.0.0")?,
+            runtime
+        );
+        assert_eq!(fs::read(runtime.join(settings))?, b"player settings");
+        assert_eq!(fs::read(runtime.join(launcher))?, b"shipped launcher");
+        assert_eq!(
+            fs::read(runtime.join("GameConfigs/personal.raw"))?,
+            b"personal SD"
+        );
+        assert!(!temp.path().join("Dolphin").exists());
+        let migrated = prepare_mac_runtime(
+            &archive,
+            &temp.path().join("Migrated"),
+            Some(&runtime),
+            "2.0.0",
+        )?;
+        assert_eq!(fs::read(migrated.join(settings))?, b"player settings");
+        fs::write(migrated.join(settings), b"edited after import")?;
+        assert_eq!(fs::read(runtime.join(settings))?, b"player settings");
+        Ok(())
     }
 
     #[cfg(unix)]

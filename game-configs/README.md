@@ -3,13 +3,17 @@
 Every game Brawlback can play, other than a plain disc from Dolphin's game list, is described by a
 game config. Each config is a folder containing `game.json` and its Gecko codes.
 
-Installed clients read the bundled configs from `GameConfigs/` beside the client. Each portable
-ZIP includes the manifests, Gecko codes, saves, and the published vBrawl SD image.
+On Windows and Linux, installed clients read `GameConfigs/` beside the client.
+On macOS the app installs its bundled configs in `Client/Runtime/GameConfigs/`
+under Brawlback's Application Support folder. Each release includes the
+manifests, Gecko codes, saves, and the published vBrawl SD image.
 Configs created or imported in **Settings → Configs** live in `Client/UserGameConfigs` under
 the player's Brawlback application data. A locally installed vBrawl SD image can stay in
 `Client/GameConfigs/vbrawl/vBrawl_V4.raw`.
 
-Portable test clients use `GameConfigs` and `UserGameConfigs` beside the executable.
+On macOS, packaged test clients keep each player's configs under
+`TestPlayers/<number>/` in the same Application Support folder. Windows and
+Linux test clients use `GameConfigs` and `UserGameConfigs` beside the executable.
 Debug builds read the bundled configs directly from this checkout.
 
 ### Player files

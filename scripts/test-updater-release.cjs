@@ -1,17 +1,28 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
-const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = require("node:fs");
+const {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} = require('node:fs');
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
 const { readVersions, validateVersions } = require("./release.cjs");
-const { assemble, checksums, packageName } = require("./updater-release.cjs");
+const {assemble, checksums, packageName, prepareMacRuntime} =
+    require('./updater-release.cjs');
 
 const version = validateVersions(readVersions());
 
-test("the client bundle carries no embedded Dolphin", () => {
+test('only the macOS bundle embeds the runtime', () => {
   const config = JSON.parse(readFileSync(join(__dirname, "../src-tauri/tauri.conf.json"), "utf8"));
+  assert.equal(
+      config.bundle.macOS.files['Resources/brawlback-runtime.zip'],
+      'target/brawlback-runtime.zip');
   assert.ok(!(config.bundle.resources || []).some(resource => resource.includes("Dolphin")));
 });
 
@@ -48,7 +59,7 @@ for (const [platform, clientName, dolphinName] of [
   ["linux", "Brawlback.AppImage", "Dolphin.AppImage"],
   ["macos", "Brawlback.app", "Dolphin.app/Contents/MacOS/Dolphin"],
 ]) {
-  test(`assembles the ${platform} client with its sibling Dolphin and GameConfigs`, (t) => {
+  test(`packages the ${platform} client with Dolphin and GameConfigs`, (t) => {
     const directory = tempDirectory(t);
     const output = join(directory, "assets");
     const client = join(directory, clientName);
@@ -79,36 +90,70 @@ for (const [platform, clientName, dolphinName] of [
       "vBrawl Offline Launcher.dol", "vBrawl Offline Launcher.png", "vBrawl Offline Launcher.xml",
     ];
     mkdirSync(join(directory, "Launcher"));
-    for (const name of launcherNames) writeFileSync(join(directory, "Launcher", name), name);
+    for (const name of launcherNames)
+      writeFileSync(join(directory, 'Launcher', name), name);
     writeFileSync(join(directory, "Launcher", "unrelated.txt"), "unrelated");
     const launchers = join(directory, "launcher.zip");
     execFileSync("cmake", ["-E", "tar", "cf", launchers, "--format=zip", "Launcher"], { cwd: directory });
     const download = join(directory, "dolphin.zip");
     execFileSync("cmake", ["-E", "tar", "cf", download, "--format=zip", "Dolphin"], { cwd: directory });
-    const archive = assemble(client, download, configs, output, platform, launchers);
-    const listing = execFileSync("cmake", ["-E", "tar", "tf", archive], { encoding: "utf8" }).replaceAll("\\", "/");
-    for (const entry of [
-      `Brawlback Client/${clientName}`,
-      `Brawlback Client/Dolphin/${dolphinName}`,
-      "Brawlback Client/Dolphin/User/Launcher/Project+ Netplay Launcher.dol",
-      "Brawlback Client/GameConfigs/README.md",
-      "Brawlback Client/GameConfigs/vbrawl/game.json",
-      "Brawlback Client/GameConfigs/vbrawl/codes.ini",
-      "Brawlback Client/.brawlback-release.json",
-    ]) assert.ok(listing.includes(entry), `missing ${entry}`);
-    assert.ok(!listing.includes("personal.raw"));
-    assert.ok(!listing.includes("unrelated.txt"));
-    execFileSync("cmake", ["-E", "tar", "xf", archive], { cwd: directory });
-    const root = join(directory, "Brawlback Client");
-    assert.equal(readFileSync(join(root, "GameConfigs/vbrawl/vBrawl_V4.raw"), "utf8"), "vBrawl SD");
-    for (const name of launcherNames) {
-      assert.equal(readFileSync(join(root, "Dolphin/User/Launcher", name), "utf8"), name);
+    const runtime = join(client, 'Contents/Resources/brawlback-runtime.zip');
+    if (platform === 'macos') {
+      assert.throws(
+          () => assemble(client, download, configs, output, platform),
+          /Missing embedded macOS runtime/);
+      prepareMacRuntime(download, configs, runtime, launchers);
     }
-    const manifest = JSON.parse(readFileSync(join(output, `${platform}.json`), "utf8"));
-    assert.equal(manifest.file, packageName(version, platform));
-    assert.throws(() => assemble(client, download, configs, output, platform), /Missing vBrawl launcher file/);
+    const archive = assemble(client, download, configs, output, platform, launchers);
+    const root = join(directory, 'Brawlback Client');
+    execFileSync('cmake', ['-E', 'tar', 'xf', archive], {cwd: directory});
+    const manifest =
+        JSON.parse(readFileSync(join(output, `${platform}.json`), 'utf8'));
+    const architecture = platform === 'macos' ? 'universal' : 'x86_64';
+    assert.equal(
+        manifest.file,
+        `Brawlback-${version}-${platform}-${architecture}-portable.zip`);
+    const marker = join(root, '.brawlback-release.json');
+    assert.deepEqual(
+        JSON.parse(readFileSync(marker, 'utf8')),
+        {version, platform, architecture});
+    let payload = root;
+    assert.ok(existsSync(join(root, clientName)));
+    if (platform === 'macos') {
+      assert.ok(!existsSync(join(root, 'Dolphin')));
+      assert.ok(!existsSync(join(root, 'GameConfigs')));
+      const embedded =
+          join(root, clientName, 'Contents/Resources/brawlback-runtime.zip');
+      execFileSync('cmake', ['-E', 'tar', 'xf', embedded], {cwd: directory});
+      payload = join(directory, 'Runtime');
+    }
+    const files = [
+      `Dolphin/${dolphinName}`,
+      'Dolphin/User/Launcher/Project+ Netplay Launcher.dol',
+      'GameConfigs/README.md',
+      'GameConfigs/vbrawl/game.json',
+      'GameConfigs/vbrawl/codes.ini',
+    ];
+    for (const file of files) {
+      assert.ok(existsSync(join(payload, file)), `missing ${file}`);
+    }
+    assert.ok(!existsSync(join(payload, 'GameConfigs/custom/personal.raw')));
+    assert.ok(
+        !existsSync(join(payload, 'Dolphin/User/Launcher/unrelated.txt')));
+    assert.equal(
+        readFileSync(join(payload, 'GameConfigs/vbrawl/vBrawl_V4.raw'), 'utf8'),
+        'vBrawl SD');
+    for (const name of launcherNames) {
+      assert.equal(
+          readFileSync(join(payload, 'Dolphin/User/Launcher', name), 'utf8'),
+          name);
+    }
+    const build = (launcher) => platform === 'macos' ?
+        prepareMacRuntime(download, configs, runtime, launcher) :
+        assemble(client, download, configs, output, platform, launcher);
+    assert.throws(() => build(), /Missing vBrawl launcher file/);
     rmSync(join(configs, "vbrawl", "vBrawl_V4.raw"));
-    assert.throws(() => assemble(client, download, configs, output, platform, launchers), /Missing vBrawl SD image/);
+    assert.throws(() => build(launchers), /Missing vBrawl SD image/);
   });
 }
 

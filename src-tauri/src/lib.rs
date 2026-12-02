@@ -23,6 +23,7 @@ mod bundled_dolphin;
 mod updater;
 mod vps_release;
 
+use bundled_dolphin::VideoBackend;
 use game_config::{
     validate_game_config_identity, GameConfigCatalog, GameConfigCatalogView, GameConfigDocument,
     GameConfigRoots, GameConfigSource, GameConfigUserFile, ResolvedGameConfig, ResolvedSdCard,
@@ -50,7 +51,11 @@ fn append_client_log(category: &str, message: &str) {
             })
             .collect::<String>()
     };
-    let Ok(directory) = executable_directory() else {
+    #[cfg(target_os = "macos")]
+    let directory = client_directory();
+    #[cfg(not(target_os = "macos"))]
+    let directory = executable_directory();
+    let Ok(directory) = directory else {
         return;
     };
     let log_directory = directory.join("Logs");
@@ -985,7 +990,7 @@ struct ManagedLaunchTicketV1 {
     enable_random_inputs: bool,
     remote_ram_match: bool,
     aspect_ratio: u8,
-    video_backend: String,
+    video_backend: VideoBackend,
     internal_resolution: u8,
     frame_boundary: u8,
     gecko_codes_path: String,
@@ -1066,7 +1071,7 @@ impl From<MatchAssignmentV1> for ManagedLaunchTicketV1 {
             enable_random_inputs: false,
             remote_ram_match: false,
             aspect_ratio: default_aspect_ratio(),
-            video_backend: default_video_backend(),
+            video_backend: VideoBackend::Vulkan,
             internal_resolution: default_internal_resolution(),
             frame_boundary: assignment.frame_boundary,
             disable_project_plus_music: false,
@@ -1291,10 +1296,6 @@ fn finalize_managed_launch_ticket(ticket: &mut ManagedLaunchTicketV1) -> Result<
     if ticket.aspect_ratio > 5
         || !(1..=12).contains(&ticket.internal_resolution)
         || ticket.frame_boundary > 5
-        || !matches!(
-            ticket.video_backend.as_str(),
-            "D3D" | "D3D12" | "Vulkan" | "OGL"
-        )
         || ticket.input_delay_override.is_some_and(|value| value > 60)
         || ticket
             .rollback_window_override
@@ -1618,6 +1619,12 @@ mod managed_contract_tests {
         first.rollback_window_override = Some(5);
         first.input_delay_override = Some(1);
         let first_hash = managed_session_fingerprint(&first).expect("first fingerprint");
+
+        first.video_backend = VideoBackend::OpenGl;
+        assert_eq!(
+            managed_session_fingerprint(&first).expect("local-renderer fingerprint"),
+            first_hash
+        );
 
         first.input_delay_override = Some(4);
         assert_eq!(
@@ -2065,7 +2072,7 @@ struct ManagedReplayLaunchTicketV1 {
     replay_path: String,
     status_path: String,
     aspect_ratio: u8,
-    video_backend: String,
+    video_backend: VideoBackend,
     internal_resolution: u8,
     disable_project_plus_music: bool,
     start_fullscreen: bool,
@@ -2082,7 +2089,7 @@ struct ReplayTicketRequest {
     status_path: String,
     start_fullscreen: bool,
     aspect_ratio: u8,
-    video_backend: String,
+    video_backend: VideoBackend,
     internal_resolution: u8,
     disable_project_plus_music: bool,
     controller_tag: String,
@@ -2168,10 +2175,7 @@ fn validate_replay_launch_ticket(ticket: &ManagedReplayLaunchTicketV1) -> Result
     }
     if ticket.aspect_ratio > 5
         || !(1..=12).contains(&ticket.internal_resolution)
-        || !matches!(
-            ticket.video_backend.as_str(),
-            "D3D" | "D3D12" | "Vulkan" | "OGL"
-        )
+        || !ticket.video_backend.is_supported()
     {
         return Err("The managed replay launch settings are outside their supported ranges".into());
     }
@@ -2198,7 +2202,7 @@ struct OfflineLaunchRequest {
     game: String,
     start_fullscreen: bool,
     aspect_ratio: u8,
-    video_backend: String,
+    video_backend: VideoBackend,
     internal_resolution: u8,
     controller_type: ControllerType,
     disable_project_plus_music: bool,
@@ -2234,7 +2238,7 @@ struct ManagedOfflineLaunchTicketV1 {
     controller_profile: String,
     status_path: String,
     aspect_ratio: u8,
-    video_backend: String,
+    video_backend: VideoBackend,
     internal_resolution: u8,
     controller_type: ControllerType,
     /// Offline play has no peer to wait for, so it never adds input delay.
@@ -2331,10 +2335,7 @@ fn validate_offline_launch_ticket(ticket: &ManagedOfflineLaunchTicketV1) -> Resu
     }
     if ticket.aspect_ratio > 5
         || !(1..=12).contains(&ticket.internal_resolution)
-        || !matches!(
-            ticket.video_backend.as_str(),
-            "D3D" | "D3D12" | "Vulkan" | "OGL"
-        )
+        || !ticket.video_backend.is_supported()
     {
         return Err(
             "The managed offline launch settings are outside their supported ranges".into(),
@@ -3406,7 +3407,7 @@ mod game_launch_tests {
             controller_profile: "001122".into(),
             status_path: "offline.status.json".into(),
             aspect_ratio: 5,
-            video_backend: "Vulkan".into(),
+            video_backend: VideoBackend::Vulkan,
             internal_resolution: 1,
             controller_type: ControllerType::Gamecube,
             input_delay_override: 0,
@@ -3608,7 +3609,7 @@ mod game_launch_tests {
             status_path: "tickets/replay-test.status.json".into(),
             start_fullscreen: false,
             aspect_ratio: 5,
-            video_backend: "Vulkan".into(),
+            video_backend: VideoBackend::Vulkan,
             internal_resolution: 1,
             disable_project_plus_music: true,
             controller_tag: "P1".into(),
@@ -3687,7 +3688,7 @@ mod game_launch_tests {
             game: "brawl".into(),
             start_fullscreen: false,
             aspect_ratio: 5,
-            video_backend: "Vulkan".into(),
+            video_backend: VideoBackend::Vulkan,
             internal_resolution: 1,
             controller_type: ControllerType::Gamecube,
             disable_project_plus_music: false,
@@ -4013,7 +4014,45 @@ pub(crate) fn executable_directory() -> Result<PathBuf, String> {
 }
 
 pub fn initialize_command_line_bundle() -> Result<(), String> {
-    bundled_dolphin::initialize()
+    initialize_runtime(&app_context().config().identifier)
+}
+
+fn initialize_runtime(_identifier: &str) -> Result<(), String> {
+    let directory = executable_directory()?;
+    #[cfg(target_os = "macos")]
+    {
+        let client = bundled_dolphin::client_path()?;
+        if client.extension().is_some_and(|ext| ext == "app") {
+            let support = std::env::home_dir()
+                .ok_or("Could not locate the user's Application Support directory")?
+                .join("Library/Application Support")
+                .join(_identifier);
+            let data = match test_player_number_from_args(std::env::args()) {
+                Some(player) => support.join("TestPlayers").join(player.to_string()),
+                None => support.join("Client"),
+            };
+            let legacy = (directory.join(".brawlback-release.json").is_file()
+                && directory.join("Dolphin").is_dir())
+            .then_some(directory.as_path());
+            let archive = client.join("Contents/Resources/brawlback-runtime.zip");
+            let runtime =
+                updater::prepare_mac_runtime(&archive, &data, legacy, env!("CARGO_PKG_VERSION"))
+                    .map_err(|error| {
+                        format!("Could not prepare the bundled Dolphin runtime: {error}")
+                    })?;
+            if let Some(legacy) = legacy {
+                migrate_client_data(legacy, &data)?;
+            }
+            bundled_dolphin::initialize(&runtime, &data)?;
+            return CLIENT_PATHS
+                .set(ClientPaths {
+                    bundled_configs: runtime.join(game_config::BUNDLED_ROOT_NAME),
+                    data,
+                })
+                .map_err(|_| "Client paths were already initialized".into());
+        }
+    }
+    bundled_dolphin::initialize(&directory, &directory)
 }
 
 pub(crate) fn configured_server_url() -> Option<String> {
@@ -4434,7 +4473,7 @@ struct ManagedLaunchRequest {
     disable_project_plus_music: bool,
     start_fullscreen: bool,
     aspect_ratio: u8,
-    video_backend: String,
+    video_backend: VideoBackend,
     internal_resolution: u8,
     latency_override_enabled: bool,
     latency_override_delay: u32,
@@ -4497,7 +4536,7 @@ fn prepare_managed_launch_ticket(
     if aspect_ratio > 5 {
         return Err("The selected aspect ratio is invalid".into());
     }
-    if !matches!(video_backend.as_str(), "D3D" | "D3D12" | "Vulkan" | "OGL") {
+    if !video_backend.is_supported() {
         return Err("The selected video backend is invalid".into());
     }
     if !(1..=12).contains(&internal_resolution) {
@@ -4662,11 +4701,8 @@ fn launch_dolphin(
         ),
     );
 
-    let mut command = bundled_dolphin::command(&executable)?;
-    command.arg("--batch");
-    let mut child = command
-        .arg("--brawlback-ticket")
-        .arg(ticket_path)
+    let mut child = bundled_dolphin::command(&executable)?
+        .with_ticket(&ticket_path, ticket.video_backend)
         .spawn()
         .map_err(|error| format!("Could not launch Dolphin: {error}"))?;
     append_dolphin_lifecycle_log(
@@ -4965,7 +5001,7 @@ fn launch_offline_game(
     spawn_ticketed_dolphin(
         app,
         active,
-        &executable,
+        bundled_dolphin::command(&executable)?.with_ticket(&ticket_path, ticket.video_backend),
         "offline",
         launch_id.clone(),
         ticket_path,
@@ -4982,7 +5018,7 @@ fn launch_replay(
     game: String,
     start_fullscreen: bool,
     aspect_ratio: u8,
-    video_backend: String,
+    video_backend: VideoBackend,
     internal_resolution: u8,
     disable_project_plus_music: bool,
     base_disc_path: String,
@@ -5005,7 +5041,7 @@ fn launch_replay(
     if aspect_ratio > 5 {
         return Err("The selected aspect ratio is invalid".into());
     }
-    if !matches!(video_backend.as_str(), "D3D" | "D3D12" | "Vulkan" | "OGL") {
+    if !video_backend.is_supported() {
         return Err("The selected video backend is invalid".into());
     }
     if !(1..=12).contains(&internal_resolution) {
@@ -5066,7 +5102,7 @@ fn launch_replay(
             status_path: status_path_text,
             start_fullscreen,
             aspect_ratio,
-            video_backend: video_backend.clone(),
+            video_backend,
             internal_resolution,
             disable_project_plus_music,
             controller_tag,
@@ -5082,7 +5118,7 @@ fn launch_replay(
     spawn_ticketed_dolphin(
         app,
         active,
-        &executable,
+        bundled_dolphin::command(&executable)?.with_ticket(&ticket_path, ticket.video_backend),
         "replay",
         launch_id,
         ticket_path,
@@ -5095,7 +5131,7 @@ fn launch_replay(
 fn spawn_ticketed_dolphin(
     app: tauri::AppHandle,
     mut active: std::sync::MutexGuard<'_, Option<ActiveDolphinProcess>>,
-    executable: &Path,
+    mut command: bundled_dolphin::DolphinCommand,
     kind: &str,
     launch_id: String,
     ticket_path: PathBuf,
@@ -5107,16 +5143,10 @@ fn spawn_ticketed_dolphin(
         &lifecycle_log,
         &format!("{kind} launch requested id={launch_id}"),
     );
-    let mut command = bundled_dolphin::command(&executable)?;
-    command.arg("--batch");
-    let mut child = command
-        .arg("--brawlback-ticket")
-        .arg(&ticket_path)
-        .spawn()
-        .map_err(|error| {
-            let _ = fs::remove_file(&ticket_path);
-            format!("Could not launch Dolphin: {error}")
-        })?;
+    let mut child = command.spawn().map_err(|error| {
+        let _ = fs::remove_file(&ticket_path);
+        format!("Could not launch Dolphin: {error}")
+    })?;
     append_dolphin_lifecycle_log(
         &lifecycle_log,
         &format!("{kind} process spawned id={launch_id} pid={}", child.id()),
@@ -5188,11 +5218,28 @@ fn app_context() -> tauri::Context<tauri::Wry> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+    let mut context = app_context();
+    let dolphin = initialize_runtime(&context.config().identifier);
+    if dolphin.is_err() {
+        context.config_mut().app.windows.clear();
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            bundled_dolphin::initialize()?;
-            if test_player_number_from_args(std::env::args()).is_none() {
+        .setup(move |app| {
+            if let Err(message) = dolphin {
+                let handle = app.handle().clone();
+                app.dialog()
+                    .message(message)
+                    .title("Brawlback could not start")
+                    .kind(MessageDialogKind::Error)
+                    .show(move |_| handle.exit(1));
+                return Ok(());
+            }
+            if CLIENT_PATHS.get().is_none()
+                && test_player_number_from_args(std::env::args()).is_none()
+            {
                 let legacy = client_directory()?;
                 let data = app.path().app_local_data_dir()?.join("Client");
                 migrate_client_data(&legacy, &data)?;
@@ -5246,7 +5293,7 @@ pub fn run() {
             write_client_log,
             detect_connection_type
         ])
-        .build(app_context())
+        .build(context)
         .expect("error while building Brawlback client");
     app.run(|app, event| {
         if let tauri::RunEvent::ExitRequested { code, api, .. } = event {

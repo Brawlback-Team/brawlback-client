@@ -2,11 +2,31 @@
 
 Desktop matchmaking and Dolphin launcher for Brawlback, built with Tauri, React, and TypeScript.
 
-Download the portable ZIP for your OS and extract the entire `Brawlback Client` folder to a writable location. Run `Brawlback Client.exe` on Windows, `Brawlback.AppImage` on Linux, or `Brawlback.app` on macOS. Keep the launcher, `Dolphin/`, and `GameConfigs/` together when moving the folder.
+On macOS, extract the universal ZIP and open `Brawlback.app`. The same app runs
+natively on Intel and Apple Silicon. On first launch it installs its included
+Dolphin and GameConfigs in your Application Support folder. You can move the
+app on its own. The bundled Dolphin emulator uses Rosetta on Apple Silicon.
 
-On all three platforms the client starts the adjacent Dolphin and stores Dolphin settings, saves, and logs in `Dolphin/User/`. **Settings → Open Dolphin user folder** opens the active profile. Client updates download the next portable ZIP and update the launcher, Dolphin, and packaged GameConfigs together, preserving player data. Each ZIP includes the vBrawl SD image and its netplay and offline launchers. Supply your own game disc and, for Project+, your own Project+ SD image.
+On Windows and Linux, extract the entire `Brawlback Client` folder to a writable
+location. Run `Brawlback Client.exe` on Windows or `Brawlback.AppImage` on Linux.
+Keep the launcher, `Dolphin/`, and `GameConfigs/` together.
 
-To switch from v0.1.43 or an earlier native build, open its Dolphin user folder from Settings before closing it. Extract the new release into a fresh folder. Copy your saves, settings, and other personal files into its `Dolphin/User/`, keeping the newly shipped launcher files in `Dolphin/User/Launcher/`. Copy personal SD images and custom GameConfigs you stored beside the old launcher. Keep the previous installation until you have checked your saves.
+**Settings → Open Dolphin user folder** opens the active profile on every
+platform. Client updates include Dolphin and the packaged GameConfigs. Each
+release includes the vBrawl SD image and its netplay and offline launchers.
+Supply your own game disc and, for Project+, your own Project+ SD image.
+
+To switch from the Intel-only Mac launcher, download the universal ZIP once.
+If the previous portable installation is visible beside the app on first
+launch, Brawlback imports its player data automatically.
+
+To switch from v0.1.43 or an earlier native build, open its Dolphin user folder
+from Settings before closing it. Extract the new release into a fresh folder
+and open its Dolphin user folder from Settings too. Copy your saves, settings,
+and other personal files into the new profile, keeping the shipped files in
+`Launcher/`. Import custom GameConfigs in **Settings → Configs**. Select your
+Project+ SD image in **Settings → Game Files**. Keep the old installation
+until you have checked your saves.
 
 ## Commands
 
@@ -38,9 +58,14 @@ local test installations. It does not bump a version or deploy anything.
 
 CI uses the following release sequence:
 
-1. Build the platform client, then run Rust tests against the same release target.
-2. Download stable Dolphin and package the client, Dolphin, and GameConfigs into one ZIP per OS.
-3. On a stable release, publish the three tested ZIPs from the tagged commit and upload `SHA256SUMS` last.
+1.  Fetch stable Dolphin, the vBrawl launchers, and the GameConfigs.
+2.  Build and test each platform, including both slices of the universal macOS
+    launcher. Package one ZIP per OS.
+3.  Publish the three tested ZIPs from the tagged commit and upload
+    `SHA256SUMS` last.
+
+See the [macOS build instructions](release/README.md#build-a-universal-macos-app) for a local
+universal build.
 
 Public Dolphin releases support anonymous downloads. For private releases, add
 `CI_PAT` to the client repository's Actions secrets. Use a fine-grained

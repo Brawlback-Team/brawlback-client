@@ -33,7 +33,8 @@ jobs:
 
           - platform: macos
             runner: macos-latest
-            target: x86_64-apple-darwin
+            target: universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
 
     steps:
       - name: Check out source
@@ -48,7 +49,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.rust_targets || matrix.target }}
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -76,16 +77,6 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install p7zip
 
-      - name: Build application
-        run: npm run tauri -- build --target "${{ matrix.target }}" -- --locked
-
-      - name: Test Rust
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "10.13"
-        run: >-
-          cargo test --locked --release --target "${{ matrix.target }}"
-          --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml -- --test-threads=1
-
       - name: Fetch vBrawl GameConfig and launchers
         env:
           GH_TOKEN: ${{ github.token }}
@@ -102,6 +93,40 @@ jobs:
           DOLPHIN_RELEASE_TAG: ${{ vars.DOLPHIN_RELEASE_TAG || 'stable' }}
           CI_PAT: ${{ secrets.CI_PAT }}
         run: node scripts/fetch-dolphin-release.cjs "${{ matrix.platform }}" dolphin-download
+
+      - name: Prepare the embedded macOS runtime
+        if: runner.os == 'macOS'
+        run: >-
+          node scripts/updater-release.cjs macos-runtime
+          "${{ steps.dolphin.outputs.archive }}" game-configs
+          src-tauri/target/brawlback-runtime.zip vbrawl-release/launcher.zip
+
+      - name: Build application
+        run: npm run tauri -- build --target "${{ matrix.target }}" -- --locked
+
+      - name: Test Rust
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          RUST_TARGETS: ${{ matrix.rust_targets || matrix.target }}
+        run: |
+          IFS=',' read -r -a targets <<< "${RUST_TARGETS}"
+          for target in "${targets[@]}"; do
+            cargo test --locked --release --target "${target}" \
+              --features tauri/custom-protocol \
+              --manifest-path src-tauri/Cargo.toml -- --test-threads=1
+          done
+
+      - name: Test both slices of the standalone Mac app
+        if: runner.os == 'macOS'
+        run: |
+          bundle=src-tauri/target/universal-apple-darwin/release/bundle/macos
+          client="${bundle}/Brawlback.app/Contents/MacOS/brawlback-client"
+          for cpu in arm64 x86_64; do
+            arch "-${cpu}" "${client}" --build-brawlback-ticket \
+              protocol/testdata/managed-launch-v1.json "${RUNNER_TEMP}/${cpu}.json"
+          done
+          cmp "${RUNNER_TEMP}/arm64.json" "${RUNNER_TEMP}/x86_64.json"
 
       - name: Package client and Dolphin
         run: >-

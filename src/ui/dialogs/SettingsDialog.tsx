@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import type { DolphinGame, GameConfigCatalog, SetupKind } from "../../app-model";
-import { internalResolutionLabel, normalizeBrawlTag } from "../../app-model";
-import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, User, VideoBackend } from "../../types";
+import {internalResolutionLabel, isVideoBackend, normalizeBrawlTag, videoBackendOptions} from '../../app-model';
+import type {AspectRatio, BrawlControllerAction, ClientSettings, ControllerType, User} from '../../types';
 import { countries } from "../../countries";
 import { GameConfigSettings, type GameConfigCallbacks } from "../GameConfigSettings";
 import { Modal, ModalHeader, useClosingTransition } from "./ModalBase";
@@ -215,11 +215,15 @@ export function SettingsDialog({
               <label className="settings-select">
                 <span><strong>Video backend</strong></span>
                 <span className="native-selector">
-                  <select value={settings.videoBackend} onChange={(event) => onChange({ ...settings, videoBackend: event.target.value as VideoBackend })}>
-                    <option value="D3D">Direct3D 11</option>
-                    <option value="D3D12">Direct3D 12</option>
-                    <option value="Vulkan">Vulkan</option>
-                    <option value="OGL">OpenGL</option>
+                  <select value={settings.videoBackend} onChange={(event) => {
+                    const videoBackend = event.currentTarget.value;
+                    if (isVideoBackend(videoBackend)) {
+                      onChange({...settings, videoBackend});
+                    }
+                  }}>
+                    {videoBackendOptions().map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
                   </select>
                   <Icon name="chevron-down" />
                 </span>
