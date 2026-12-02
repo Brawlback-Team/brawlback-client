@@ -1,5 +1,6 @@
-//! Dolphin is distributed beside the client on every platform.
+//! Resolves Dolphin and its writable user profile in the installed runtime.
 
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     path::{Path, PathBuf},
@@ -77,7 +78,7 @@ struct RuntimePaths {
 
 static PATHS: OnceLock<RuntimePaths> = OnceLock::new();
 
-fn package_user_dir(package: &Path) -> PathBuf {
+pub(crate) fn package_user_dir(package: &Path) -> PathBuf {
     let upper = package.join("User");
     if upper.is_dir() {
         return upper;
@@ -116,8 +117,9 @@ fn portable_paths(directory: &Path, platform: Platform) -> Result<RuntimePaths, 
     })
 }
 
-pub fn initialize() -> Result<(), String> {
-    let paths = portable_paths(&super::executable_directory()?, Platform::current()?)?;
+pub fn initialize(directory: &Path, lock_root: &Path) -> Result<(), String> {
+    let mut paths = portable_paths(directory, Platform::current()?)?;
+    paths.lock_root = lock_root.to_owned();
     PATHS
         .set(paths)
         .map_err(|_| "Dolphin was already initialized".to_string())
@@ -168,6 +170,29 @@ pub struct DolphinCommand {
     inner: Command,
 }
 
+/// A client renderer selection encoded for a Managed Launch V1 ticket.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) enum VideoBackend {
+    #[serde(rename = "D3D")]
+    Direct3D11,
+    #[serde(rename = "D3D12")]
+    Direct3D12,
+    // Dolphin 49df249 accepts D3D in V1 tickets. Since macOS has no D3D renderer,
+    // it keeps the Metal renderer selected on the command line.
+    #[cfg(target_os = "macos")]
+    #[serde(rename(serialize = "D3D"))]
+    Metal,
+    Vulkan,
+    #[serde(rename = "OGL")]
+    OpenGl,
+}
+
+impl VideoBackend {
+    pub(crate) fn is_supported(self) -> bool {
+        cfg!(target_os = "windows") || !matches!(self, Self::Direct3D11 | Self::Direct3D12)
+    }
+}
+
 pub struct DolphinChild {
     inner: std::process::Child,
     _lock: LockFile,
@@ -202,6 +227,17 @@ impl std::ops::DerefMut for DolphinChild {
 }
 
 impl DolphinCommand {
+    pub(crate) fn with_ticket(mut self, path: &Path, backend: VideoBackend) -> Self {
+        debug_assert!(backend.is_supported());
+        self.arg("--batch");
+        #[cfg(target_os = "macos")]
+        if backend == VideoBackend::Metal {
+            self.arg("--video_backend=Metal");
+        }
+        self.arg("--brawlback-ticket").arg(path);
+        self
+    }
+
     pub fn arg(&mut self, arg: impl AsRef<std::ffi::OsStr>) -> &mut Self {
         self.inner.arg(arg);
         self
@@ -223,7 +259,10 @@ impl DolphinCommand {
 }
 
 fn runtime_lock() -> std::io::Result<LockFile> {
-    let root = &paths().map_err(std::io::Error::other)?.lock_root;
+    lock_in(&paths().map_err(std::io::Error::other)?.lock_root)
+}
+
+pub(crate) fn lock_in(root: &Path) -> std::io::Result<LockFile> {
     fs::create_dir_all(root)?;
     OpenOptions::new()
         .create(true)
@@ -273,6 +312,31 @@ pub(crate) fn copy_missing(source: &Path, destination: &Path) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn macos_renderer_selection_matches_the_ticket_and_command_line() {
+        let ticket = Path::new("launch ticket.json");
+        for (selection, wire_id, extra_arg) in [
+            ("Metal", "D3D", Some("--video_backend=Metal")),
+            ("Vulkan", "Vulkan", None),
+            ("OGL", "OGL", None),
+        ] {
+            let backend: VideoBackend = serde_json::from_value(selection.into()).unwrap();
+            assert!(backend.is_supported());
+            assert_eq!(serde_json::to_value(backend).unwrap(), wire_id);
+            let command = DolphinCommand {
+                inner: Command::new("Dolphin"),
+            }
+            .with_ticket(ticket, backend);
+            let mut expected = vec!["--batch"];
+            expected.extend(extra_arg);
+            expected.extend(["--brawlback-ticket", "launch ticket.json"]);
+            assert!(command.inner.get_args().eq(expected));
+        }
+        assert!(!VideoBackend::Direct3D11.is_supported());
+        assert!(!VideoBackend::Direct3D12.is_supported());
+    }
 
     fn package(root: &Path, platform: Platform) {
         let executable = root.join(platform.executable());

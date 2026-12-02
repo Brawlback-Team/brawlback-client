@@ -13,9 +13,13 @@ Client CI downloads the matching platform package and assembles:
 
 - `Brawlback-<version>-windows-x86_64-portable.zip`
 - `Brawlback-<version>-linux-x86_64-portable.zip`
-- `Brawlback-<version>-macos-x86_64-portable.zip`
+- `Brawlback-<version>-macos-universal-portable.zip`
 
-Each ZIP extracts to one `Brawlback Client/` folder containing the client application, `Dolphin/`, `GameConfigs/`, and `.brawlback-release.json`. First-time setup and automatic updates use the same ZIP. Release assets target x86_64.
+Each ZIP contains the client and `.brawlback-release.json`. Windows and Linux
+ship `Dolphin/` and `GameConfigs/` beside the launcher. The universal Mac app
+carries both inside a signed bundle resource. First launch installs that
+resource in `~/Library/Application Support/gg.brawlback.client/Client/Runtime/`.
+Later releases refresh the runtime and preserve the player's Dolphin profile.
 
 For the Windows fallback, serve the same Windows ZIP and list its version, download URL, size, and SHA-256 in `/v1/client/latest`. The client verifies and applies the ZIP in place from either source.
 
@@ -30,3 +34,26 @@ and pass the matching `-LauncherArchive path/to/launcher.zip` to `scripts/Test-C
 Dolphin CI produces all three platform artifacts without changing `stable`. After testing a build,
 manually run the Dolphin repository's `Publish Brawlback Dolphin Stable` workflow for that commit.
 Client builds continue using the previous stable release until that promotion completes.
+
+## Build a universal macOS app
+
+On a Mac with Xcode Command Line Tools, Node.js, CMake, and Rust, run these
+commands from the client repository. Use the clean `Dolphin/` and `GameConfigs/`
+from an extracted Mac release. They include the required vBrawl launchers and
+SD image.
+
+```sh
+npm ci
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+release_dir="/path/to/Brawlback Client"
+node scripts/updater-release.cjs macos-runtime \
+  "${release_dir}/Dolphin" "${release_dir}/GameConfigs" \
+  src-tauri/target/brawlback-runtime.zip
+npm run tauri -- build --target universal-apple-darwin --bundles app -- --locked
+```
+
+Open `src-tauri/target/universal-apple-darwin/release/bundle/macos/Brawlback.app`.
+For a release that already contains the embedded runtime, use
+`mkdir -p src-tauri/target` and copy
+`Brawlback.app/Contents/Resources/brawlback-runtime.zip` into that directory
+in place of the `macos-runtime` command.

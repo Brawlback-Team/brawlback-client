@@ -23,6 +23,18 @@ const [{ parseServerEvent }, matchmaking, launchContract, appModel] = await Prom
 ]);
 
 assert.equal(appModel.defaultSettings.videoBackend, "Vulkan");
+const supportedBackends = {
+  darwin: ['Metal', 'Vulkan', 'OGL'],
+  windows: ['D3D', 'D3D12', 'Vulkan', 'OGL'],
+  linux: ['Vulkan', 'OGL'],
+};
+for (const [platform, expected] of Object.entries(supportedBackends)) {
+  assert.deepEqual(
+      appModel.videoBackendOptions(platform).map(([id]) => id), expected);
+  for (const id of ['Metal', 'D3D', 'D3D12', 'Vulkan', 'OGL', 'unknown']) {
+    assert.equal(appModel.isVideoBackend(id, platform), expected.includes(id));
+  }
+}
 assert.equal(appModel.defaultLobbyName("Nyx The Shield"), "Nyx The Shield's Lobby");
 assert.equal(appModel.defaultLobbyName("A".repeat(40)).length, 32);
 assert.equal(appModel.internalResolutionLabel(1), "Native (640x528)");
@@ -109,7 +121,7 @@ const settings = {
   remoteRamMatch: false,
   startFullscreen: false,
   aspectRatio: 5,
-  videoBackend: "D3D",
+  videoBackend: 'Metal',
   internalResolution: 1,
   latencyOverrideEnabled: false,
   latencyOverrideDelay: 1,
@@ -117,6 +129,7 @@ const settings = {
   projectPlusSdPath: "fixture.raw",
 };
 const launchRequest = launchContract.buildManagedLaunchRequest(matchFound, settings);
+assert.equal(launchRequest.videoBackend, 'Metal');
 assert.equal(launchRequest.assignment.frame_boundary, 1);
 assert.equal(launchRequest.assignment.contract_version, 1);
 assert.equal(Object.hasOwn(launchRequest.assignment, "disable_project_plus_music"), false);

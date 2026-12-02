@@ -28,6 +28,13 @@
   "bundle": {
     "active": true,
     "targets": ["appimage", "app"],
+    "macOS": {
+      "files": {
+        "Resources/brawlback-runtime.zip": "target/brawlback-runtime.zip"
+      },
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    },
     "linux": {
       "appimage": {
         "bundleMediaFramework": true

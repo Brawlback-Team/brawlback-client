@@ -12,6 +12,8 @@ use std::{
 };
 use tauri::{Emitter, Manager, State};
 mod package;
+#[cfg(target_os = "macos")]
+pub(crate) use package::prepare_mac_runtime;
 use package::{PlatformRelease, Prepared};
 
 #[derive(Default)]
