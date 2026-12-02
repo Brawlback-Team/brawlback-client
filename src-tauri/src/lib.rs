@@ -1329,22 +1329,41 @@ fn unique_launch_suffix() -> Result<String, String> {
     Ok(format!("{}-{nanos}", std::process::id()))
 }
 
+fn hash_managed_asset(path: &str, normalize_crlf: bool) -> Result<Option<String>, String> {
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let metadata = fs::metadata(path)
+        .map_err(|error| format!("Could not fingerprint managed asset {path}: {error}"))?;
+    if metadata.len() > 64 * 1024 * 1024 {
+        return Err(format!(
+            "Managed metadata asset is unexpectedly large: {path}"
+        ));
+    }
+    let contents = fs::read(path)
+        .map_err(|error| format!("Could not fingerprint managed asset {path}: {error}"))?;
+    if !normalize_crlf || !contents.windows(2).any(|pair| pair == b"\r\n") {
+        return Ok(Some(format!("{:x}", Sha256::digest(contents))));
+    }
+
+    // Git may check text files out with CRLF on Windows and LF on Linux/macOS. Dolphin parses
+    // both forms identically, so the managed-session identity must not distinguish them. Only
+    // CRLF pairs are canonicalized; every other byte remains significant.
+    let mut canonical = Vec::with_capacity(contents.len());
+    let mut index = 0;
+    while index < contents.len() {
+        if contents[index] == b'\r' && contents.get(index + 1).is_some_and(|byte| *byte == b'\n') {
+            canonical.push(b'\n');
+            index += 2;
+        } else {
+            canonical.push(contents[index]);
+            index += 1;
+        }
+    }
+    Ok(Some(format!("{:x}", Sha256::digest(canonical))))
+}
+
 fn managed_session_fingerprint(ticket: &ManagedLaunchTicketV1) -> Result<String, String> {
-    let hash_small_file = |path: &str| -> Result<Option<String>, String> {
-        if path.is_empty() {
-            return Ok(None);
-        }
-        let metadata = fs::metadata(path)
-            .map_err(|error| format!("Could not fingerprint managed asset {path}: {error}"))?;
-        if metadata.len() > 64 * 1024 * 1024 {
-            return Err(format!(
-                "Managed metadata asset is unexpectedly large: {path}"
-            ));
-        }
-        let contents = fs::read(path)
-            .map_err(|error| format!("Could not fingerprint managed asset {path}: {error}"))?;
-        Ok(Some(format!("{:x}", Sha256::digest(contents))))
-    };
     let sd_size = if ticket.sd_card_path.is_empty() {
         None
     } else {
@@ -1369,8 +1388,8 @@ fn managed_session_fingerprint(ticket: &ManagedLaunchTicketV1) -> Result<String,
         "input_delay_mode": ticket.input_delay_mode,
         "rollback_window_override": ticket.rollback_window_override,
         "frame_boundary": ticket.frame_boundary,
-        "gecko_codes_sha256": hash_small_file(&ticket.gecko_codes_path)?,
-        "wii_save_sha256": hash_small_file(&ticket.wii_save_data_bin_path)?,
+        "gecko_codes_sha256": hash_managed_asset(&ticket.gecko_codes_path, true)?,
+        "wii_save_sha256": hash_managed_asset(&ticket.wii_save_data_bin_path, false)?,
         "sd_size": sd_size,
         "project_plus_sd_sha256": ticket.sd_card_identity,
         "save_mode": if !ticket.gamecube_memory_card_path.is_empty() {
@@ -1772,6 +1791,42 @@ mod managed_contract_tests {
             managed_session_fingerprint(&first).expect("rollback fingerprint"),
             first_hash
         );
+    }
+
+    #[test]
+    fn session_fingerprint_canonicalizes_gecko_code_line_endings() {
+        let directory = std::env::temp_dir().join(format!(
+            "brawlback-managed-code-fingerprint-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("create fingerprint test directory");
+        let lf_path = directory.join("codes-lf.ini");
+        let crlf_path = directory.join("codes-crlf.ini");
+        let changed_path = directory.join("codes-changed.ini");
+        fs::write(&lf_path, b"[Gecko]\n$Test\n04000000 60000000\n").expect("write LF codes");
+        fs::write(&crlf_path, b"[Gecko]\r\n$Test\r\n04000000 60000000\r\n")
+            .expect("write CRLF codes");
+        fs::write(&changed_path, b"[Gecko]\n$Test\n04000000 60000001\n")
+            .expect("write changed codes");
+
+        let assignment: MatchAssignmentV1 =
+            serde_json::from_value(assignment_json()).expect("valid assignment");
+        let mut ticket = ManagedLaunchTicketV1::from(assignment);
+        ticket.gecko_codes_path = lf_path.to_string_lossy().into_owned();
+        let lf_hash = managed_session_fingerprint(&ticket).expect("LF fingerprint");
+        ticket.gecko_codes_path = crlf_path.to_string_lossy().into_owned();
+        assert_eq!(
+            managed_session_fingerprint(&ticket).expect("CRLF fingerprint"),
+            lf_hash
+        );
+        ticket.gecko_codes_path = changed_path.to_string_lossy().into_owned();
+        assert_ne!(
+            managed_session_fingerprint(&ticket).expect("changed-code fingerprint"),
+            lf_hash
+        );
+
+        fs::remove_dir_all(directory).expect("remove fingerprint test directory");
     }
 }
 
