@@ -91,8 +91,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release download --repo djpvstv/vBrawl --pattern gameconfig.7z --pattern launcher.zip --dir vbrawl-release
+          gh release download --repo djpvstv/vBrawl --pattern gameconfig.7z --pattern Launcher.7z --dir vbrawl-release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath vbrawl-release/gameconfig.7z -PathType Leaf)) {
+            throw 'The vBrawl release is missing gameconfig.7z'
+          }
+          if (!(Test-Path -LiteralPath vbrawl-release/Launcher.7z -PathType Leaf)) {
+            throw 'The vBrawl release is missing Launcher.7z'
+          }
           ./scripts/Sync-VBrawlNetplayGameConfig.ps1 -ArchivePath vbrawl-release/gameconfig.7z
 
       - name: Download stable Dolphin release
@@ -108,7 +114,7 @@ jobs:
           node scripts/updater-release.cjs package
           "src-tauri/target/${{ matrix.target }}/release"
           "${{ steps.dolphin.outputs.archive }}" artifacts "${{ matrix.platform }}"
-          vbrawl-release/launcher.zip
+          vbrawl-release/Launcher.7z
 
       - name: Upload packages
         uses: actions/upload-artifact@v7
