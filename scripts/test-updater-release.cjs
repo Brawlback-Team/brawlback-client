@@ -21,6 +21,30 @@ function tempDirectory(t) {
   return directory;
 }
 
+function zipUnixMode(archive, target) {
+  const data = readFileSync(archive);
+  let eocd = -1;
+  for (let offset = data.length - 22; offset >= Math.max(0, data.length - 22 - 0xffff); --offset) {
+    if (data.readUInt32LE(offset) === 0x06054b50) {
+      eocd = offset;
+      break;
+    }
+  }
+  assert.notEqual(eocd, -1, "ZIP end-of-central-directory record is missing");
+  const entryCount = data.readUInt16LE(eocd + 10);
+  let offset = data.readUInt32LE(eocd + 16);
+  for (let index = 0; index < entryCount; ++index) {
+    assert.equal(data.readUInt32LE(offset), 0x02014b50, "invalid ZIP central-directory entry");
+    const nameLength = data.readUInt16LE(offset + 28);
+    const extraLength = data.readUInt16LE(offset + 30);
+    const commentLength = data.readUInt16LE(offset + 32);
+    const name = data.subarray(offset + 46, offset + 46 + nameLength).toString("utf8").replaceAll("\\", "/");
+    if (name === target) return (data.readUInt32LE(offset + 38) >>> 16) & 0xffff;
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  assert.fail(`ZIP entry is missing: ${target}`);
+}
+
 function fixture(t) {
   const directory = tempDirectory(t);
   for (const platform of ["windows", "linux", "macos"]) {
@@ -65,6 +89,12 @@ for (const [platform, clientName, dolphinName] of [
     mkdirSync(join(dolphin, "Sys"), { recursive: true });
     writeFileSync(join(dolphin, dolphinName), "dolphin");
     writeFileSync(join(dolphin, "User", "Launcher", "Project+ Netplay Launcher.dol"), "launcher");
+    mkdirSync(join(dolphin, "User", "Config"), { recursive: true });
+    writeFileSync(join(dolphin, "User", "Config", "Logger.ini"), "release default");
+    writeFileSync(join(dolphin, "User", "Config", "Dolphin.ini"), "build machine state");
+    writeFileSync(join(dolphin, "User", "Config", "GCPadNew.ini"), "build machine controller");
+    mkdirSync(join(dolphin, "User", "Cache"), { recursive: true });
+    writeFileSync(join(dolphin, "User", "Cache", "runtime.bin"), "build machine cache");
     mkdirSync(configs, { recursive: true });
     writeFileSync(join(configs, "README.md"), "configs");
     mkdirSync(join(configs, "vbrawl"), { recursive: true });
@@ -96,11 +126,19 @@ for (const [platform, clientName, dolphinName] of [
       "Brawlback Client/GameConfigs/vbrawl/codes.ini",
       "Brawlback Client/.brawlback-release.json",
     ]) assert.ok(listing.includes(entry), `missing ${entry}`);
+    if (platform === "linux") {
+      assert.equal(zipUnixMode(archive, "Brawlback Client/Brawlback.AppImage"), 0o100755);
+      assert.equal(zipUnixMode(archive, "Brawlback Client/Dolphin/Dolphin.AppImage"), 0o100755);
+    }
+    assert.ok(!listing.includes("vBrawl_V4.raw"));
     assert.ok(!listing.includes("personal.raw"));
     assert.ok(!listing.includes("unrelated.txt"));
     execFileSync("cmake", ["-E", "tar", "xf", archive], { cwd: directory });
     const root = join(directory, "Brawlback Client");
-    assert.equal(readFileSync(join(root, "GameConfigs/vbrawl/vBrawl_V4.raw"), "utf8"), "vBrawl SD");
+    assert.equal(readFileSync(join(root, "Dolphin/User/Config/Logger.ini"), "utf8"), "release default");
+    assert.ok(!listing.includes("Dolphin/User/Config/Dolphin.ini"));
+    assert.ok(!listing.includes("Dolphin/User/Config/GCPadNew.ini"));
+    assert.ok(!listing.includes("Dolphin/User/Cache/runtime.bin"));
     for (const name of launcherNames) {
       assert.equal(readFileSync(join(root, "Dolphin/User/Launcher", name), "utf8"), name);
     }
@@ -108,7 +146,10 @@ for (const [platform, clientName, dolphinName] of [
     assert.equal(manifest.file, packageName(version, platform));
     assert.throws(() => assemble(client, download, configs, output, platform), /Missing vBrawl launcher file/);
     rmSync(join(configs, "vbrawl", "vBrawl_V4.raw"));
-    assert.throws(() => assemble(client, download, configs, output, platform, launchers), /Missing vBrawl SD image/);
+    const archiveWithoutSd = assemble(client, download, configs, join(directory, "assets-without-sd"), platform, launchers);
+    const listingWithoutSd = execFileSync("cmake", ["-E", "tar", "tf", archiveWithoutSd], { encoding: "utf8" }).replaceAll("\\", "/");
+    assert.ok(listingWithoutSd.includes("Brawlback Client/GameConfigs/vbrawl/game.json"));
+    assert.ok(!listingWithoutSd.includes("vBrawl_V4.raw"));
   });
 }
 

@@ -16,6 +16,51 @@ function sha256(file) {
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
+// ZIP stores Unix permissions in each central-directory entry. Archives assembled on Windows
+// otherwise record AppImages as ordinary 0644 files, so Linux can unpack the client but cannot
+// execute either the launcher or Dolphin. Patch only the two known AppImage entries after CMake
+// creates the archive; this keeps local cross-platform packages equivalent to Linux CI output.
+function markZipEntriesExecutable(archive, entries) {
+  const data = fs.readFileSync(archive);
+  const targets = new Set(entries.map(entry => entry.replaceAll("\\", "/")));
+  const minimumEocdSize = 22;
+  const maximumCommentSize = 0xffff;
+  let eocd = -1;
+  for (let offset = data.length - minimumEocdSize;
+       offset >= Math.max(0, data.length - minimumEocdSize - maximumCommentSize);
+       --offset) {
+    if (data.readUInt32LE(offset) === 0x06054b50) {
+      eocd = offset;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error(`Could not find ZIP central directory: ${archive}`);
+
+  const entryCount = data.readUInt16LE(eocd + 10);
+  let offset = data.readUInt32LE(eocd + 16);
+  const found = new Set();
+  for (let index = 0; index < entryCount; ++index) {
+    if (data.readUInt32LE(offset) !== 0x02014b50) {
+      throw new Error(`Invalid ZIP central-directory entry in ${archive}`);
+    }
+    const nameLength = data.readUInt16LE(offset + 28);
+    const extraLength = data.readUInt16LE(offset + 30);
+    const commentLength = data.readUInt16LE(offset + 32);
+    const name = data.subarray(offset + 46, offset + 46 + nameLength).toString("utf8").replaceAll("\\", "/");
+    if (targets.has(name)) {
+      const madeBy = data.readUInt16LE(offset + 4);
+      data.writeUInt16LE((madeBy & 0xff) | (3 << 8), offset + 4); // Unix host system.
+      data.writeUInt32LE((0o100755 << 16) >>> 0, offset + 38);
+      found.add(name);
+    }
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  for (const target of targets) {
+    if (!found.has(target)) throw new Error(`Could not mark ZIP entry executable: ${target}`);
+  }
+  fs.writeFileSync(archive, data);
+}
+
 function requirePath(value, kind, description) {
   let stat;
   try { stat = fs.statSync(value); } catch { throw new Error(`Missing ${description}: ${value}`); }
@@ -25,8 +70,6 @@ function requirePath(value, kind, description) {
 }
 
 function copyGameConfigs(source, destination) {
-  const vbrawlSd = path.resolve(source, "vbrawl", "vBrawl_V4.raw");
-  requirePath(vbrawlSd, "file", "vBrawl SD image");
   const sdImages = new Set();
   for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
@@ -39,7 +82,7 @@ function copyGameConfigs(source, destination) {
     if (!image.startsWith(configDirectory + path.sep)) {
       throw new Error(`GameConfig ${entry.name} has an SD card path outside its directory`);
     }
-    if (image !== vbrawlSd) sdImages.add(image);
+    sdImages.add(image);
   }
   fs.cpSync(source, destination, {
     recursive: true,
@@ -55,6 +98,21 @@ function installVbrawlLaunchers(userDirectory, archive) {
     execFileSync("cmake", ["-E", "tar", "xf", path.resolve(archive), ...files], { cwd: userDirectory });
   }
   for (const file of files) requirePath(path.join(userDirectory, file), "file", "vBrawl launcher file");
+}
+
+function removeRuntimeDolphinState(dolphinDirectory) {
+  const userDirectory = ["User", "user"]
+    .map(name => path.join(dolphinDirectory, name))
+    .find(candidate => fs.existsSync(candidate));
+  if (!userDirectory) throw new Error("Dolphin package has no User directory");
+  for (const directory of ["Cache", "Dump", "Logs", "ScreenShots", "StateSaves", "ShaderCache"]) {
+    fs.rmSync(path.join(userDirectory, directory), { recursive: true, force: true });
+  }
+  const configDirectory = path.join(userDirectory, "Config");
+  for (const file of [
+    "Dolphin.ini", "FreeLook.ini", "GBA.ini", "GCPadNew.ini", "GFX.ini", "Hotkeys.ini",
+    "Qt.ini", "WiimoteNew.ini",
+  ]) fs.rmSync(path.join(configDirectory, file), { force: true });
 }
 
 function assemble(client, dolphin, gameConfigs, output, platform, launcherArchive) {
@@ -83,6 +141,7 @@ function assemble(client, dolphin, gameConfigs, output, platform, launcherArchiv
     } else {
       execFileSync("cmake", ["-E", "tar", "xf", path.resolve(dolphin)], { cwd: root });
     }
+    removeRuntimeDolphinState(packagedDolphin);
     const emulator = path.join(packagedDolphin, dolphinExecutable);
     requirePath(emulator, "file", "Dolphin executable");
     requirePath(path.join(packagedDolphin, "User", "Launcher", "Project+ Netplay Launcher.dol"), "file", "Project+ launcher");
@@ -105,6 +164,12 @@ function assemble(client, dolphin, gameConfigs, output, platform, launcherArchiv
       cwd: work,
       stdio: "inherit",
     });
+    if (platform === "linux") {
+      markZipEntriesExecutable(archive, [
+        "Brawlback Client/Brawlback.AppImage",
+        "Brawlback Client/Dolphin/Dolphin.AppImage",
+      ]);
+    }
     fs.writeFileSync(path.join(output, `${platform}.json`), JSON.stringify({ version, platform, file: filename, sha256: sha256(archive) }));
     return archive;
   } finally {
