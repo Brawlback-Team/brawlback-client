@@ -10,6 +10,9 @@ export interface SetupCallbacks {
   selectOtherGamesFolder: () => Promise<string | null>;
   validateFile: (kind: SetupKind, path: string) => Promise<string>;
   subscribeFileDrop: (onPath: (path: string) => void) => Promise<() => void>;
+  loadBrawlSd: () => Promise<string | null>;
+  selectBrawlSd: () => Promise<string | null>;
+  importBrawlSd: (path: string) => Promise<string>;
 }
 
 export interface GameSetupProps {
@@ -23,7 +26,45 @@ export function GameSetup(props: GameSetupProps) {
   return <InitialSetupWizard {...props} />;
 }
 
-type SetupStep = 1 | 2 | 3;
+type SetupStepKind = SetupKind | "brawl-sd" | "other-games";
+
+interface SetupStepSpec {
+  kind: SetupStepKind;
+  title: string;
+  description: string;
+  selectLabel: string;
+}
+
+const setupSteps: ReadonlyArray<SetupStepSpec> = [
+  {
+    kind: "brawl",
+    title: "Choose your Brawl ISO",
+    description: "Select your Super Smash Bros. Brawl ISO.",
+    selectLabel: "or click to select an ISO",
+  },
+  {
+    kind: "brawl-sd",
+    title: "Choose a fresh Brawl SD card",
+    description: "Select a fresh Brawl SD card image, such as vBrawl_V4.raw.",
+    selectLabel: "or click to select a fresh SD image",
+  },
+  {
+    kind: "project-plus",
+    title: "Choose a fresh Project+ SD card",
+    description: "Select a fresh Project+ SD card image.",
+    selectLabel: "or click to select a fresh SD image",
+  },
+  {
+    kind: "other-games",
+    title: "Choose your other games folder",
+    description: "Select the folder containing your other games.",
+    selectLabel: "or click to select a folder",
+  },
+];
+
+/** Which entry in setupSteps we're on. */
+type SetupStep = number;
+const lastStep: SetupStep = setupSteps.length - 1;
 
 function InitialSetupWizard({
   settings,
@@ -31,9 +72,10 @@ function InitialSetupWizard({
   onClose,
   files,
 }: GameSetupProps) {
-  const [step, setStep] = useState<SetupStep>(() =>
-    !settings.brawlIsoPath ? 1 : !settings.projectPlusSdPath ? 2 : 3,
-  );
+  // The Brawl SD card isn't saved in settings, we have to go look for it on disk. So we wait
+  // for that before picking which step to start on.
+  const [brawlSdPath, setBrawlSdPath] = useState<string | null>(null);
+  const [step, setStep] = useState<SetupStep | null>(null);
   const [transition, setTransition] = useState<{ from: SetupStep } | null>(
     null,
   );
@@ -41,11 +83,37 @@ function InitialSetupWizard({
   const [setupError, setSetupError] = useState("");
   const titleId = useId();
   const dropzone = useRef<HTMLButtonElement>(null);
-  const kind =
-    step === 1 ? "brawl" : step === 2 ? "project-plus" : "other-games";
+  const kind = step === null ? null : setupSteps[step].kind;
+
+  useEffect(() => {
+    let current = true;
+    const start = (installed: string) => {
+      if (!current) return;
+      setBrawlSdPath(installed);
+      setStep(
+        !settings.brawlIsoPath ? 0
+          : !installed ? 1
+            : !settings.projectPlusSdPath ? 2
+              : 3,
+      );
+    };
+    files.loadBrawlSd()
+      .then((path) => start(path ?? ""))
+      .catch(() => start(""));
+    return () => { current = false; };
+  }, []);
+
+  function selectedPath(stepKind: SetupStepKind) {
+    switch (stepKind) {
+      case "brawl": return settings.brawlIsoPath;
+      case "brawl-sd": return brawlSdPath ?? "";
+      case "project-plus": return settings.projectPlusSdPath;
+      case "other-games": return settings.otherGamesPath;
+    }
+  }
 
   function goToStep(next: SetupStep) {
-    if (next === step || transition) return;
+    if (step === null || next === step || transition) return;
     setSetupError("");
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setStep(next);
@@ -56,22 +124,23 @@ function InitialSetupWizard({
   }
 
   async function applyPath(path: string, alreadyValidated = false) {
+    if (step === null || kind === null) return;
     setSelecting(true);
     setSetupError("");
     try {
-      const validated =
-        kind === "other-games" || alreadyValidated
-          ? path
-          : await files.validateFile(kind, path);
-      if (kind === "brawl") {
-        onChange({ ...settings, brawlIsoPath: validated });
-        goToStep(2);
-      } else if (kind === "project-plus") {
-        onChange({ ...settings, projectPlusSdPath: validated });
-        goToStep(3);
-      } else {
-        onChange({ ...settings, otherGamesPath: validated });
+      if (kind === "other-games") {
+        onChange({ ...settings, otherGamesPath: path });
+        return;
       }
+      if (kind === "brawl-sd") {
+        setBrawlSdPath(alreadyValidated ? path : await files.importBrawlSd(path));
+      } else {
+        const validated = alreadyValidated ? path : await files.validateFile(kind, path);
+        onChange(kind === "brawl"
+          ? { ...settings, brawlIsoPath: validated }
+          : { ...settings, projectPlusSdPath: validated });
+      }
+      goToStep(step + 1);
     } catch (reason) {
       setSetupError(String(reason));
     } finally {
@@ -80,13 +149,14 @@ function InitialSetupWizard({
   }
 
   async function browse() {
+    if (kind === null) return;
     setSelecting(true);
     setSetupError("");
     try {
       const validated =
-        kind === "other-games"
-          ? await files.selectOtherGamesFolder()
-          : await files.selectFile(kind);
+        kind === "other-games" ? await files.selectOtherGamesFolder()
+          : kind === "brawl-sd" ? await files.selectBrawlSd()
+            : await files.selectFile(kind);
       if (validated) await applyPath(validated, true);
     } catch (reason) {
       setSetupError(String(reason));
@@ -96,6 +166,7 @@ function InitialSetupWizard({
   }
 
   useEffect(() => {
+    if (kind === null) return;
     let unlisten: (() => void) | undefined;
     void files
       .subscribeFileDrop((path) => void applyPath(path))
@@ -117,32 +188,10 @@ function InitialSetupWizard({
   }
 
   function renderStep(stageStep: SetupStep, outgoing = false) {
-    const selectedPath =
-      stageStep === 1
-        ? settings.brawlIsoPath
-        : stageStep === 2
-          ? settings.projectPlusSdPath
-          : settings.otherGamesPath;
-    const title =
-      stageStep === 1
-        ? "Choose your Brawl ISO"
-        : stageStep === 2
-          ? "Choose a fresh Project+ SD card"
-          : "Choose your other games folder";
-    const description =
-      stageStep === 1
-        ? "Select your Super Smash Bros. Brawl ISO."
-        : stageStep === 2
-          ? "Select a fresh Project+ SD card image."
-          : "Select the folder containing your other games.";
+    const spec = setupSteps[stageStep];
+    const path = selectedPath(spec.kind);
     const emptyLabel =
-      stageStep === 3 ? "Drop a folder here" : "Drop a file here";
-    const selectLabel =
-      stageStep === 1
-        ? "or click to select an ISO"
-        : stageStep === 2
-          ? "or click to select a fresh SD image"
-          : "or click to select a folder";
+      spec.kind === "other-games" ? "Drop a folder here" : "Drop a file here";
     const busy = selecting || transition !== null || outgoing;
     const motionClass = !transition
       ? ""
@@ -161,32 +210,32 @@ function InitialSetupWizard({
         }}
       >
         <header className="setup-header">
-          <span className="setup-progress">Step {stageStep} of 3</span>
-          <h2 id={outgoing ? undefined : titleId}>{title}</h2>
+          <span className="setup-progress">Step {stageStep + 1} of {setupSteps.length}</span>
+          <h2 id={outgoing ? undefined : titleId}>{spec.title}</h2>
         </header>
         <div className="setup-steps" aria-hidden="true">
-          {([1, 2, 3] as const).map((marker) => (
+          {setupSteps.map((marker, index) => (
             <span
-              className={stageStep >= marker ? "active" : ""}
-              key={marker}
+              className={stageStep >= index ? "active" : ""}
+              key={marker.kind}
             />
           ))}
         </div>
         <div className="setup-body">
-          <p>{description}</p>
+          <p>{spec.description}</p>
           <button
             ref={outgoing ? undefined : dropzone}
             type="button"
-            className={`setup-dropzone ${selectedPath ? "selected" : ""}`}
+            className={`setup-dropzone ${path ? "selected" : ""}`}
             disabled={busy}
             onClick={() => void browse()}
           >
             <span className="setup-drop-icon">
-              <Icon name={selectedPath ? "check" : "plus"} />
+              <Icon name={path ? "check" : "plus"} />
             </span>
             <strong>
-              {selectedPath ? (
-                setupFileName(selectedPath)
+              {path ? (
+                setupFileName(path)
               ) : selecting && !outgoing ? (
                 <>
                   Checking
@@ -196,7 +245,7 @@ function InitialSetupWizard({
                 emptyLabel
               )}
             </strong>
-            <small>{selectedPath || selectLabel}</small>
+            <small>{path || spec.selectLabel}</small>
           </button>
           {!outgoing && setupError && (
             <p className="error" role="alert">
@@ -205,30 +254,30 @@ function InitialSetupWizard({
           )}
         </div>
         <footer className="setup-footer">
-          {stageStep > 1 && (
+          {stageStep > 0 && (
             <button
               className="text-button"
               disabled={busy}
-              onClick={() => goToStep((stageStep - 1) as SetupStep)}
+              onClick={() => goToStep(stageStep - 1)}
             >
               Back
             </button>
           )}
-          {stageStep < 3 && (
+          {stageStep < lastStep && (
             <button className="text-button" disabled={busy} onClick={finish}>
               Skip
             </button>
           )}
-          {stageStep < 3 && selectedPath && (
+          {stageStep < lastStep && path && (
             <button
               className="primary"
               disabled={busy}
-              onClick={() => goToStep((stageStep + 1) as SetupStep)}
+              onClick={() => goToStep(stageStep + 1)}
             >
               Next
             </button>
           )}
-          {stageStep === 3 && (
+          {stageStep === lastStep && (
             <button className="primary" disabled={busy} onClick={finish}>
               Done
             </button>
@@ -237,6 +286,8 @@ function InitialSetupWizard({
       </div>
     );
   }
+
+  if (step === null) return null;
 
   return (
     <Modal
