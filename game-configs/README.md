@@ -132,12 +132,20 @@ Optional fields for every config:
   `vi_pre_new_field`, or `vi_pre_si_poll`. If omitted, the default is `vi_pre_si_poll`.
 - `gecko_codes`: a Dolphin-style INI containing a `[Gecko]` section. Every code in the file is enabled
   and the host synchronizes that exact code set to every peer.
-- `save`: one save override. Its `type` is `gamecube_memory_card` for a memory-card file, `wii_nand` for
-  a NAND directory, or `wii_data_bin` for an exported Wii `data.bin`. Its `path` is a player file. A
-  `wii_data_bin` is imported into an isolated per-game NAND before NetPlay save
-  synchronization. A launcher without a `save` also plays from an empty isolated per-game NAND, so
-  every peer starts from Dolphin's bundled Brawl save rather than the save in the player's own
-  NAND, which the offline launchers create and change.
+- `save`: one save. Its `type` is `gamecube_memory_card` for a memory-card file, `wii_nand` for
+  a NAND directory, or `wii_data_bin` for an exported Wii `data.bin`. Its `path` is a player file.
+  - For a **game**, the save is imported into Dolphin's own save folder when the config is saved or
+    imported, and again whenever the player picks a different save. Only this game's save is replaced;
+    the previous one is moved to `GameData/<id>-r<rev>/Backup/`. Offline play and opening the game in
+    Dolphin directly share that writable save.
+  - Online matches, and replays of them, never read Dolphin's folder. They play from a fixed copy in
+    `GameData/<id>-r<rev>/Online/`, or from a blank save when the config names none or the disc has no
+    config. A `wii_data_bin` is imported into that copy's NAND before every match. Nothing is written
+    back after a match.
+  - For a **Brawl mod**, the save is used online only. A `wii_data_bin` is imported into an isolated
+    per-game NAND before NetPlay save synchronization. A launcher without a `save` also plays from an
+    empty isolated per-game NAND, so every peer starts from Dolphin's bundled Brawl save rather than
+    the save in the player's own NAND, which the offline launchers create and change.
 - `known_good_hashes`: up to 32 disc MD5s (32 lowercase hex characters, see below) that play
   together with this config: the disc a game config boots, or the base disc a launcher loads, so a
   launcher needs `base_disc` to use them. Exported configs keep them.

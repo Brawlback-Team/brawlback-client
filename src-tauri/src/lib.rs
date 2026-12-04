@@ -18,6 +18,7 @@ use std::{
 use tauri::{Emitter, Manager, State};
 
 mod game_config;
+mod game_saves;
 mod game_titles;
 mod bundled_dolphin;
 mod updater;
@@ -2489,8 +2490,8 @@ struct OfflineLaunchRequest {
     controller_profile: String,
 }
 
-/// A game played alone, outside matchmaking. It boots on the player's own Dolphin save, so it never
-/// touches the deterministic saves matches and replays start from.
+/// A game played alone, outside matchmaking. It boots on Dolphin's own save folder, which a game
+/// config's save is seeded into, and never touches the fixed saves matches and replays start from.
 #[derive(Serialize)]
 struct ManagedOfflineLaunchTicketV1 {
     schema_version: u8,
@@ -2575,7 +2576,8 @@ fn prepare_offline_launch_ticket(
         sd_card_path: paths.sd_card_path,
         base_disc_path: paths.base_disc_path,
         gecko_codes_path: paths.gecko_codes_path,
-        // A data.bin save is the deterministic match save, so it stays out of offline play too.
+        // A game config's save is seeded into Dolphin's own folder before launch, and that folder is
+        // the save offline, so no override is sent.
         wii_save_data_bin_path: String::new(),
         replay_game_name: paths.replay_game_name,
         controller_tag: request.controller_tag,
@@ -2634,16 +2636,12 @@ fn validate_offline_launch_ticket(ticket: &ManagedOfflineLaunchTicketV1) -> Resu
     Ok(())
 }
 
+fn game_data_root() -> Result<PathBuf, String> {
+    Ok(client_directory()?.join("GameData"))
+}
+
 fn game_data_nand_path(game_id: &str, revision: u16) -> Result<PathBuf, String> {
-    let encoded_id = game_id
-        .as_bytes()
-        .iter()
-        .map(|byte| format!("{byte:02X}"))
-        .collect::<String>();
-    let path = client_directory()?
-        .join("GameData")
-        .join(format!("{encoded_id}-r{revision}"))
-        .join("NAND");
+    let path = game_saves::game_directory(&game_data_root()?, game_id, revision).join("NAND");
     fs::create_dir_all(&path).map_err(|error| {
         format!(
             "Could not create the isolated game NAND {}: {error}",
@@ -2807,6 +2805,13 @@ fn config_launch_paths(
         validate_base_disc(Path::new(base_disc_path), &config.base_disc)?;
         paths.base_disc_path = base_disc_path.into();
     }
+    if let Some(path) = &config.wii_save_data_bin_path {
+        paths.wii_save_data_bin_path = path_string(path);
+    }
+    // Other games play online from their save's fixed online copy; see `apply_online_game_save`.
+    if config.category != game_config::GameConfigType::BrawlMod {
+        return Ok(paths);
+    }
     if let Some(path) = &config.gamecube_memory_card_path {
         *gamecube_memory_card_path = path_string(path);
         wii_nand_path.clear();
@@ -2815,8 +2820,7 @@ fn config_launch_paths(
         *wii_nand_path = path_string(path);
         gamecube_memory_card_path.clear();
     }
-    if let Some(path) = &config.wii_save_data_bin_path {
-        paths.wii_save_data_bin_path = path_string(path);
+    if config.wii_save_data_bin_path.is_some() {
         *wii_nand_path = path_string(&game_data_nand_path(&config.game_id, config.revision)?);
         gamecube_memory_card_path.clear();
     }
@@ -2832,6 +2836,112 @@ fn config_launch_paths(
         gamecube_memory_card_path.clear();
     }
     Ok(paths)
+}
+
+/// Online matches and their replays never play a non-Brawl game from Dolphin's own save folder,
+/// which offline play changes. They use the fixed online copy of the config's save, or a blank
+/// save. `platform` is the disc's Dolphin platform. Brawl mods keep their config's paths.
+fn apply_online_game_save(
+    launch: &LaunchGame,
+    platform: u8,
+    gamecube_memory_card_path: &mut String,
+    wii_nand_path: &mut String,
+) -> Result<(), String> {
+    let config = launch.config.as_ref();
+    if config.is_some_and(|config| config.category == game_config::GameConfigType::BrawlMod) {
+        return Ok(());
+    }
+    let save = game_saves::online_save(
+        &game_data_root()?,
+        &launch.game_id,
+        launch.revision,
+        config,
+        platform,
+    )?;
+    *gamecube_memory_card_path = save.gamecube_memory_card_path;
+    *wii_nand_path = save.wii_nand_path;
+    Ok(())
+}
+
+/// Runs the bundled Dolphin to replace one game's save in its own user folder.
+fn dolphin_import_save(request: &game_saves::ImportRequest) -> Result<(), String> {
+    let output_path = std::env::temp_dir().join(format!(
+        "brawlback-import-save-{}-{}.json",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos())
+    ));
+    let kind = match request.kind {
+        game_config::GameConfigSaveType::GamecubeMemoryCard => "gamecube_memory_card",
+        game_config::GameConfigSaveType::WiiNand => "wii_nand",
+        game_config::GameConfigSaveType::WiiDataBin => "wii_data_bin",
+    };
+    let status = bundled_dolphin::command(&bundled_dolphin_path()?)?
+        .arg("--brawlback-import-save")
+        .arg(request.source)
+        .arg("--brawlback-import-save-type")
+        .arg(kind)
+        .arg("--brawlback-import-game-id")
+        .arg(request.game_id)
+        .arg("--brawlback-import-backup")
+        .arg(request.backup_directory)
+        .arg("--brawlback-import-save-output")
+        .arg(&output_path)
+        .status()
+        .map_err(|error| format!("Could not start Dolphin to import the save: {error}"))?;
+    let result = fs::read(&output_path);
+    let _ = fs::remove_file(&output_path);
+
+    #[derive(Deserialize)]
+    struct ImportSaveResult {
+        error: Option<String>,
+    }
+    let result: Option<ImportSaveResult> = result
+        .ok()
+        .and_then(|encoded| serde_json::from_slice(&encoded).ok());
+    match result {
+        Some(ImportSaveResult { error: None }) if status.success() => Ok(()),
+        Some(ImportSaveResult {
+            error: Some(error),
+        }) => Err(format!("Could not import the save into Dolphin: {error}")),
+        _ => Err(format!(
+            "Dolphin could not import the save (exit code {})",
+            status
+                .code()
+                .map_or_else(|| "unknown".into(), |code| code.to_string())
+        )),
+    }
+}
+
+/// Seeds the save of the config a launch uses into Dolphin's folder, if it changed.
+fn seed_launch_game_save(launch: &LaunchGame) -> Result<(), String> {
+    match &launch.config {
+        Some(config) => {
+            game_saves::seed(&game_data_root()?, config, &dolphin_import_save).map(|_| ())
+        }
+        None => Ok(()),
+    }
+}
+
+/// Seeds every non-Brawl config whose save changed. One config's failure does not stop the rest.
+fn seed_all_game_saves() -> Result<(), String> {
+    let root = game_data_root()?;
+    let errors: Vec<String> = load_game_configs()?
+        .entries
+        .iter()
+        .filter_map(|entry| entry.resolved.as_ref().ok().map(|config| (entry, config)))
+        .filter_map(|(entry, config)| {
+            game_saves::seed(&root, config, &dolphin_import_save)
+                .err()
+                .map(|error| format!("{}: {error}", entry.label()))
+        })
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -2880,10 +2990,34 @@ async fn read_game_config(
     .map_err(|error| format!("Game-config read failed: {error}"))?
 }
 
+fn dolphin_is_running(process_state: &DolphinProcessState) -> bool {
+    process_state
+        .0
+        .lock()
+        .map_or(true, |active| active.is_some())
+}
+
+/// A save imported with a config is seeded into Dolphin's folder right away. While Dolphin runs it
+/// is left for the next launch, which seeds it before Dolphin starts.
+fn seed_after_config_change(dolphin_running: bool) -> Result<(), String> {
+    if dolphin_running {
+        return Ok(());
+    }
+    seed_all_game_saves().map_err(|error| {
+        format!("The config was saved, but its save could not be imported into Dolphin.\n{error}")
+    })
+}
+
 #[tauri::command]
-async fn save_game_config(request: SaveGameConfigRequest) -> Result<String, String> {
+async fn save_game_config(
+    process_state: State<'_, DolphinProcessState>,
+    request: SaveGameConfigRequest,
+) -> Result<String, String> {
+    let dolphin_running = dolphin_is_running(&process_state);
     tauri::async_runtime::spawn_blocking(move || {
-        game_config::save_user_config(&game_config_roots()?, &request)
+        let folder = game_config::save_user_config(&game_config_roots()?, &request)?;
+        seed_after_config_change(dolphin_running)?;
+        Ok(folder)
     })
     .await
     .map_err(|error| format!("Game-config save failed: {error}"))?
@@ -2899,9 +3033,15 @@ async fn delete_game_config(folder: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn import_game_config(path: String) -> Result<String, String> {
+async fn import_game_config(
+    process_state: State<'_, DolphinProcessState>,
+    path: String,
+) -> Result<String, String> {
+    let dolphin_running = dolphin_is_running(&process_state);
     tauri::async_runtime::spawn_blocking(move || {
-        game_config::import_user_config(&game_config_roots()?, Path::new(path.trim()))
+        let folder = game_config::import_user_config(&game_config_roots()?, Path::new(path.trim()))?;
+        seed_after_config_change(dolphin_running)?;
+        Ok(folder)
     })
     .await
     .map_err(|error| format!("Game-config import failed: {error}"))?
@@ -3967,6 +4107,75 @@ mod game_launch_tests {
         )
         .is_err());
         fs::remove_dir_all(root).expect("remove fixture");
+    }
+
+    #[test]
+    fn other_games_play_online_from_a_fixed_save_and_never_dolphins_own() {
+        let card = std::env::temp_dir().join(format!(
+            "brawlback-online-save-{}.raw",
+            std::process::id()
+        ));
+        fs::write(&card, b"card").expect("write card");
+        let game = ResolvedGameConfig {
+            category: game_config::GameConfigType::Game,
+            key: None,
+            name: None,
+            game_id: "GZZE8P".into(),
+            revision: 0,
+            launcher_path: None,
+            offline_launcher_path: None,
+            base_disc: Vec::new(),
+            frame_boundary: None,
+            gecko_codes_path: None,
+            sd_card: None,
+            gamecube_memory_card_path: Some(card.clone()),
+            wii_nand_path: None,
+            wii_save_data_bin_path: None,
+            replay_folder: None,
+            known_good_hashes: Vec::new(),
+        };
+
+        // The config's own card is never handed to a match.
+        let mut memory_card = String::new();
+        let mut nand = String::new();
+        config_launch_paths(&game, "", "", &mut memory_card, &mut nand).expect("apply config");
+        assert!(memory_card.is_empty() && nand.is_empty());
+
+        // Until the save is seeded there is no online copy to play from.
+        let launch = LaunchGame {
+            game_path: PathBuf::from("game.iso"),
+            game_id: game.game_id.clone(),
+            revision: 0,
+            config: Some(game.clone()),
+        };
+        let unseeded = game_saves::game_directory(&game_data_root().unwrap(), "GZZE8P", 0);
+        let _ = fs::remove_dir_all(&unseeded);
+        assert!(apply_online_game_save(&launch, 0, &mut memory_card, &mut nand).is_err());
+
+        game_saves::seed(&game_data_root().unwrap(), &game, &|_| Ok(())).expect("seed");
+        apply_online_game_save(&launch, 0, &mut memory_card, &mut nand).expect("online save");
+        assert!(Path::new(&memory_card).starts_with(&unseeded));
+        assert_eq!(fs::read(&memory_card).unwrap(), b"card");
+        assert!(nand.is_empty());
+
+        // A disc with no config plays online from a blank NAND.
+        let plain = LaunchGame {
+            game_path: PathBuf::from("wii.iso"),
+            game_id: "RZZE8P".into(),
+            revision: 0,
+            config: None,
+        };
+        apply_online_game_save(&plain, 2, &mut memory_card, &mut nand).expect("blank save");
+        assert!(memory_card.is_empty());
+        assert_eq!(fs::read_dir(&nand).unwrap().count(), 0);
+
+        let _ = fs::remove_dir_all(unseeded);
+        let _ = fs::remove_dir_all(game_saves::game_directory(
+            &game_data_root().unwrap(),
+            "RZZE8P",
+            0,
+        ));
+        let _ = fs::remove_file(card);
     }
 
     #[test]
@@ -5049,7 +5258,7 @@ fn prepare_managed_launch_ticket(
         ticket.game_platform = custom_game_platform;
     }
     ticket.game_path = launch.game_path.to_string_lossy().into_owned();
-    ticket.game_id = launch.game_id;
+    ticket.game_id = launch.game_id.clone();
     ticket.game_revision = launch.revision;
     if let Some(config) = &launch.config {
         let paths = config_launch_paths(
@@ -5066,6 +5275,12 @@ fn prepare_managed_launch_ticket(
         ticket.replay_game_name = paths.replay_game_name;
         ticket.sd_card_identity = paths.sd_card_identity;
     }
+    apply_online_game_save(
+        &launch,
+        ticket.game_platform,
+        &mut gamecube_memory_card_path,
+        &mut wii_nand_path,
+    )?;
     if !gamecube_memory_card_path.is_empty() {
         validate_save_path("gamecube".into(), gamecube_memory_card_path.clone())?;
     }
@@ -5141,6 +5356,13 @@ fn launch_dolphin(
         match_id, player_id
     ));
     let replay_output_path = replay_root()?;
+    seed_launch_game_save(&resolve_launch_game(
+        &load_game_configs()?,
+        &request.assignment.game,
+        &request.custom_game_path,
+        &request.custom_game_id,
+        request.custom_game_revision,
+    )?)?;
     let ticket = prepare_managed_launch_ticket(request, &status_path, &replay_output_path)?;
     let _ = fs::remove_file(&status_path);
     publish_launch_ticket(&ticket_path, &ticket)?;
@@ -5440,7 +5662,9 @@ fn launch_offline_game(
         &request.custom_game_id,
         request.custom_game_revision,
     )?;
-    // Saves stay the player's own offline, so the save paths a match would use are dropped.
+    // Offline play uses Dolphin's own save folder, so a game config's save must be seeded there.
+    seed_launch_game_save(&launch)?;
+    // That folder is the save offline, so the save paths a match would use are dropped.
     let paths = match &launch.config {
         Some(config) if config.category == game_config::GameConfigType::BrawlMod => {
             config_launch_paths(
@@ -5501,6 +5725,7 @@ fn launch_replay(
     custom_game_path: String,
     custom_game_id: String,
     custom_game_revision: u16,
+    custom_game_platform: u8,
     controller_tag: String,
     controller_profile: String,
 ) -> Result<(), String> {
@@ -5541,6 +5766,19 @@ fn launch_replay(
         )?,
         None => ConfigLaunchPaths::default(),
     };
+    // A replay starts from the save its match did: the online copy, never Dolphin's own folder.
+    seed_launch_game_save(&launch)?;
+    let platform = if game.starts_with("dolphin:") {
+        custom_game_platform
+    } else {
+        default_wii_platform()
+    };
+    apply_online_game_save(
+        &launch,
+        platform,
+        &mut gamecube_memory_card_path,
+        &mut wii_nand_path,
+    )?;
 
     let root = replay_root()?
         .canonicalize()
