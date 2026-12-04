@@ -3292,6 +3292,24 @@ async fn hash_disc(path: String) -> Result<String, String> {
 mod game_hash_tests {
     use super::*;
 
+    #[test]
+    fn brawl_sd_manifest_matches_the_vbrawl_release() {
+        let manifest = brawl_sd_manifest().expect("Brawl SD manifest");
+        assert_eq!(manifest.size_bytes, 702_545_920);
+        assert_eq!(
+            manifest.sha256,
+            "be74fb2f56744f1795e5c604ca444f4b1e7e689233541ea2d0d8deef031b61f0"
+        );
+
+        // A file that isn't the right size gets turned away before we bother hashing it.
+        let root = test_root("brawl-sd");
+        let wrong = root.join("vBrawl_V4.raw");
+        fs::write(&wrong, b"not an SD card").unwrap();
+        let error = check_sd_card_matches(&wrong, &manifest).unwrap_err();
+        assert!(error.contains("unexpected file size"), "{error}");
+        fs::remove_dir_all(root).expect("remove fixture");
+    }
+
     fn test_root(name: &str) -> PathBuf {
         let root =
             std::env::temp_dir().join(format!("brawlback-game-hash-{name}-{}", std::process::id()));
@@ -4175,16 +4193,24 @@ fn validate_brawl_iso(path: &Path) -> Result<(), String> {
     validated_brawl_disc_id(path).map(|_| ())
 }
 
+/// The SD card we expect a player to bring, so we can tell them right away if theirs is wrong.
 #[derive(Deserialize)]
-struct ProjectPlusSdManifest {
+struct SdCardManifest {
     name: String,
     size_bytes: u64,
     sha256: String,
 }
 
-fn project_plus_sd_manifest() -> Result<ProjectPlusSdManifest, String> {
+fn project_plus_sd_manifest() -> Result<SdCardManifest, String> {
     serde_json::from_str(include_str!("../resources/project-plus-sd.json"))
         .map_err(|error| format!("The bundled Project+ SD manifest is invalid: {error}"))
+}
+
+/// The vBrawl release we ship against. When vBrawl puts out a new SD card, update this file
+/// with the vBrawl_V4.raw size and SHA-256 from the release page.
+fn brawl_sd_manifest() -> Result<SdCardManifest, String> {
+    serde_json::from_str(include_str!("../resources/brawl-sd.json"))
+        .map_err(|error| format!("The bundled Brawl SD manifest is invalid: {error}"))
 }
 
 fn validate_project_plus_sd_path(path: &Path) -> Result<(), String> {
@@ -4205,7 +4231,11 @@ fn validate_project_plus_sd_path(path: &Path) -> Result<(), String> {
 
 fn validate_project_plus_sd(path: &Path) -> Result<(), String> {
     validate_project_plus_sd_path(path)?;
-    let manifest = project_plus_sd_manifest()?;
+    check_sd_card_matches(path, &project_plus_sd_manifest()?)
+}
+
+/// Checks the size first since that's quick, then the full SHA-256.
+fn check_sd_card_matches(path: &Path, manifest: &SdCardManifest) -> Result<(), String> {
     let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
     if metadata.len() != manifest.size_bytes {
         return Err(format!(
@@ -4231,6 +4261,82 @@ fn validate_setup_file(kind: String, path: String) -> Result<String, String> {
         _ => return Err("Unknown setup file type".into()),
     }
     Ok(selected.to_string_lossy().into_owned())
+}
+
+const BRAWL_CONFIG_KEY: &str = "brawl";
+
+/// Gets the Brawl SD card the client is using right now, if there is one.
+#[tauri::command]
+async fn brawl_sd_card_path() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let slot = game_config_roots()?.bundled_sd_card(BRAWL_CONFIG_KEY)?;
+        Ok(slot.current.map(|path| path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| format!("Brawl SD card lookup failed: {error}"))?
+}
+
+/// Takes a Brawl SD card the player picked (like a vBrawl_V4.raw from an older release) and
+/// copies it to where the brawl config looks for it, renamed to what the config expects.
+#[tauri::command]
+async fn import_brawl_sd_card(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = PathBuf::from(path.trim());
+        if !source.is_file() {
+            return Err("The selected Brawl SD card image does not exist".to_string());
+        }
+        if !has_sd_image_extension(&source) {
+            return Err("Select a Brawl .raw or .img SD card image".into());
+        }
+        // Make sure it's the real vBrawl SD card before we copy anything.
+        check_sd_card_matches(&source, &brawl_sd_manifest()?)?;
+        let slot = game_config_roots()?.bundled_sd_card(BRAWL_CONFIG_KEY)?;
+        install_sd_image(&source, &slot.import_target)?;
+        let current = game_config_roots()?
+            .bundled_sd_card(BRAWL_CONFIG_KEY)?
+            .current
+            .ok_or("The imported Brawl SD card image could not be found")?;
+        if current != slot.import_target {
+            return Err(format!(
+                "This client already includes a Brawl SD card image at {}",
+                current.display()
+            ));
+        }
+        Ok(current.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|error| format!("Brawl SD card import failed: {error}"))?
+}
+
+fn has_sd_image_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("raw") || value.eq_ignore_ascii_case("img"))
+}
+
+/// We copy to a temp file first so a failed copy doesn't leave half an SD card behind.
+fn install_sd_image(source: &Path, target: &Path) -> Result<(), String> {
+    if source
+        .canonicalize()
+        .ok()
+        .is_some_and(|source| target.canonicalize().ok().as_ref() == Some(&source))
+    {
+        return Ok(());
+    }
+    let directory = target
+        .parent()
+        .ok_or("The SD card destination has no parent folder")?;
+    fs::create_dir_all(directory)
+        .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
+    let temporary = directory.join(".sd-card-importing");
+    fs::copy(source, &temporary).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        format!("Could not copy the SD card image: {error}")
+    })?;
+    fs::rename(&temporary, target).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        format!("Could not install the SD card image at {}: {error}", target.display())
+    })
 }
 
 #[tauri::command]
@@ -5543,6 +5649,8 @@ pub fn run() {
             test_player_number,
             save_client_state,
             validate_setup_file,
+            brawl_sd_card_path,
+            import_brawl_sd_card,
             validate_save_path,
             configure_dolphin,
             refresh_dolphin_game_list,

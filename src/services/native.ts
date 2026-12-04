@@ -275,6 +275,28 @@ export async function selectSetupFile(kind: SetupKind): Promise<string | null> {
   return validateSetupFile(kind, selected);
 }
 
+/** Gets the Brawl SD card the client is using right now, or null if there isn't one. */
+export function brawlSdCardPath(): Promise<string | null> {
+  return invoke<string | null>("brawl_sd_card_path");
+}
+
+/** Copies a Brawl SD card (like vBrawl_V4.raw) to where the brawl config looks for it. */
+export function importBrawlSdCard(path: string): Promise<string> {
+  return invoke<string>("import_brawl_sd_card", { path });
+}
+
+/** Lets the player pick a Brawl SD card and copies it in. Returns null if they cancel. */
+export async function selectBrawlSdCard(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title: "Select a fresh Brawl SD card image",
+    filters: [{ name: "Brawl SD card image", extensions: ["raw", "img"] }],
+  });
+  if (typeof selected !== "string") return null;
+  return importBrawlSdCard(selected);
+}
+
 export function listGameConfigs(): Promise<GameConfigCatalog> {
   return invoke<GameConfigCatalog>("list_game_configs");
 }
