@@ -3292,6 +3292,24 @@ async fn hash_disc(path: String) -> Result<String, String> {
 mod game_hash_tests {
     use super::*;
 
+    #[test]
+    fn brawl_sd_manifest_matches_the_vbrawl_release() {
+        let manifest = brawl_sd_manifest().expect("Brawl SD manifest");
+        assert_eq!(manifest.size_bytes, 702_545_920);
+        assert_eq!(
+            manifest.sha256,
+            "be74fb2f56744f1795e5c604ca444f4b1e7e689233541ea2d0d8deef031b61f0"
+        );
+
+        // A file that isn't the right size gets turned away before we bother hashing it.
+        let root = test_root("brawl-sd");
+        let wrong = root.join("vBrawl_V4.raw");
+        fs::write(&wrong, b"not an SD card").unwrap();
+        let error = check_sd_card_matches(&wrong, &manifest).unwrap_err();
+        assert!(error.contains("unexpected file size"), "{error}");
+        fs::remove_dir_all(root).expect("remove fixture");
+    }
+
     fn test_root(name: &str) -> PathBuf {
         let root =
             std::env::temp_dir().join(format!("brawlback-game-hash-{name}-{}", std::process::id()));
@@ -4175,16 +4193,24 @@ fn validate_brawl_iso(path: &Path) -> Result<(), String> {
     validated_brawl_disc_id(path).map(|_| ())
 }
 
+/// The SD card we expect a player to bring, so we can tell them right away if theirs is wrong.
 #[derive(Deserialize)]
-struct ProjectPlusSdManifest {
+struct SdCardManifest {
     name: String,
     size_bytes: u64,
     sha256: String,
 }
 
-fn project_plus_sd_manifest() -> Result<ProjectPlusSdManifest, String> {
+fn project_plus_sd_manifest() -> Result<SdCardManifest, String> {
     serde_json::from_str(include_str!("../resources/project-plus-sd.json"))
         .map_err(|error| format!("The bundled Project+ SD manifest is invalid: {error}"))
+}
+
+/// The vBrawl release we ship against. When vBrawl puts out a new SD card, update this file
+/// with the vBrawl_V4.raw size and SHA-256 from the release page.
+fn brawl_sd_manifest() -> Result<SdCardManifest, String> {
+    serde_json::from_str(include_str!("../resources/brawl-sd.json"))
+        .map_err(|error| format!("The bundled Brawl SD manifest is invalid: {error}"))
 }
 
 fn validate_project_plus_sd_path(path: &Path) -> Result<(), String> {
@@ -4205,7 +4231,11 @@ fn validate_project_plus_sd_path(path: &Path) -> Result<(), String> {
 
 fn validate_project_plus_sd(path: &Path) -> Result<(), String> {
     validate_project_plus_sd_path(path)?;
-    let manifest = project_plus_sd_manifest()?;
+    check_sd_card_matches(path, &project_plus_sd_manifest()?)
+}
+
+/// Checks the size first since that's quick, then the full SHA-256.
+fn check_sd_card_matches(path: &Path, manifest: &SdCardManifest) -> Result<(), String> {
     let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
     if metadata.len() != manifest.size_bytes {
         return Err(format!(
@@ -4258,6 +4288,8 @@ async fn import_brawl_sd_card(path: String) -> Result<String, String> {
         if !has_sd_image_extension(&source) {
             return Err("Select a Brawl .raw or .img SD card image".into());
         }
+        // Make sure it's the real vBrawl SD card before we copy anything.
+        check_sd_card_matches(&source, &brawl_sd_manifest()?)?;
         let slot = game_config_roots()?.bundled_sd_card(BRAWL_CONFIG_KEY)?;
         install_sd_image(&source, &slot.import_target)?;
         let current = game_config_roots()?
