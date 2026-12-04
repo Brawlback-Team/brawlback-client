@@ -13,6 +13,9 @@ use std::{
 };
 
 pub const GAMETDB_URL: &str = "https://www.gametdb.com/wiitdb.txt";
+const DOLPHIN_TITLE_DATABASE_URL: &str =
+    "https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Data/Sys/wiitdb-en.txt";
+const TITLE_DATABASE_URLS: [&str; 2] = [GAMETDB_URL, DOLPHIN_TITLE_DATABASE_URL];
 pub const CACHE_DIRECTORY: &str = "GameTDB";
 pub const CACHE_FILE: &str = "wiitdb.txt";
 const REFRESH_AFTER: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -162,6 +165,23 @@ pub fn load_titles(
     }
 }
 
+fn download_titles_from(
+    mut download: impl FnMut(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut failures = Vec::new();
+    for url in TITLE_DATABASE_URLS {
+        match download(url).and_then(|text| {
+            // Reject HTML error pages and truncated responses before selecting a source. The
+            // caller parses the accepted response again before replacing its cache.
+            parse_titles(&text).map(|_| text)
+        }) {
+            Ok(text) => return Ok(text),
+            Err(error) => failures.push(format!("{url}: {error}")),
+        }
+    }
+    Err(failures.join("; "))
+}
+
 pub fn download_titles() -> Result<String, String> {
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -169,16 +189,18 @@ pub fn download_titles() -> Result<String, String> {
         .user_agent(concat!("Brawlback/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|error| error.to_string())?;
-    let bytes = client
-        .get(GAMETDB_URL)
-        .send()
-        .and_then(reqwest::blocking::Response::error_for_status)
-        .and_then(reqwest::blocking::Response::bytes)
-        .map_err(|error| error.to_string())?;
-    if bytes.len() > MAX_DOWNLOAD_BYTES {
-        return Err("GameTDB returned an unexpectedly large title list".into());
-    }
-    String::from_utf8(bytes.to_vec()).map_err(|_| "GameTDB returned invalid text".to_string())
+    download_titles_from(|url| {
+        let bytes = client
+            .get(url)
+            .send()
+            .and_then(reqwest::blocking::Response::error_for_status)
+            .and_then(reqwest::blocking::Response::bytes)
+            .map_err(|error| error.to_string())?;
+        if bytes.len() > MAX_DOWNLOAD_BYTES {
+            return Err("the response was unexpectedly large".into());
+        }
+        String::from_utf8(bytes.to_vec()).map_err(|_| "the response was not valid UTF-8".into())
+    })
 }
 
 static TITLES: OnceLock<Mutex<Option<Vec<GameTitle>>>> = OnceLock::new();
@@ -224,6 +246,43 @@ mod tests {
         let titles = parse_titles(&download_titles().expect("download GameTDB list")).unwrap();
         for id in ["RSBE01", "GALE01"] {
             assert!(titles.iter().any(|title| title.id == id), "{id} is missing");
+        }
+    }
+
+    #[test]
+    fn download_falls_back_after_http_or_format_failure() {
+        let mut requested = Vec::new();
+        let text = download_titles_from(|url| {
+            requested.push(url.to_string());
+            if url == GAMETDB_URL {
+                Err("502 Bad Gateway".into())
+            } else {
+                Ok(FIXTURE.into())
+            }
+        })
+        .expect("fallback title database");
+        assert_eq!(text, FIXTURE);
+        assert_eq!(requested, TITLE_DATABASE_URLS);
+
+        let mut requested = Vec::new();
+        let text = download_titles_from(|url| {
+            requested.push(url.to_string());
+            if url == GAMETDB_URL {
+                Ok("<html>temporary error</html>".into())
+            } else {
+                Ok(FIXTURE.into())
+            }
+        })
+        .expect("fallback after invalid response");
+        assert_eq!(text, FIXTURE);
+        assert_eq!(requested, TITLE_DATABASE_URLS);
+    }
+
+    #[test]
+    fn download_reports_every_source_failure() {
+        let error = download_titles_from(|url| Err(format!("{url} unavailable"))).unwrap_err();
+        for url in TITLE_DATABASE_URLS {
+            assert!(error.contains(url));
         }
     }
 

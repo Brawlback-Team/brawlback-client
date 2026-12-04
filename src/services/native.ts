@@ -189,10 +189,9 @@ export function resolveMatchSessionConfig(game: string, customGame?: DolphinGame
 }
 
 /**
- * The queue's hash for `game`: SHA-256 over its launcher (salted with the SD card) and the MD5
- * Dolphin computes for the disc it boots or chain-loads, plus the hashes the same setup would
- * have with each of its config's known-good discs. The server matches two queued players when
- * each one's accepted hashes include the other's game hash.
+ * The queue's hash for `game`: directly booted discs use Dolphin's MD5. The global Brawl ISO was
+ * validated when selected, so launcher-based Brawl mods hash only the launcher salted with the SD
+ * card. Direct-disc configs may also advertise accepted known-good hashes.
  */
 export function resolveGameHash(game: string, settings: ClientSettings, { customGame, baseDiscPath }: LaunchGameFiles): Promise<GameHashes> {
   return invoke<GameHashes>("resolve_game_hash", {

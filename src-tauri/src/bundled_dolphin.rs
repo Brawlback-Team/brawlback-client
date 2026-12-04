@@ -154,7 +154,7 @@ pub fn open_dolphin_user_directory() -> Result<(), String> {
         Platform::Mac => "open",
         Platform::Linux => "xdg-open",
     };
-    let mut child = Command::new(opener)
+    let mut child = super::host_command(opener)
         .arg(&directory)
         .spawn()
         .map_err(|error| format!("Could not open Dolphin's user folder: {error}"))?;
