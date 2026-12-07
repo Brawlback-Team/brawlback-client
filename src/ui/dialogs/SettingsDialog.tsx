@@ -39,7 +39,7 @@ export interface SettingsDialogProps {
   gameConfigs: GameConfigSettingsProps;
 }
 
-type ToggleSetting = "saveReplays" | "enableInGameChat" | "disableProjectPlusMusic" | "enableDeepLogging" | "startFullscreen" | "enableNetplayReplays" | "enableRandomInputs" | "remoteRamMatch";
+type ToggleSetting = "saveReplays" | "enableInGameChat" | "enableDiscordRichPresence" | "disableProjectPlusMusic" | "enableDeepLogging" | "startFullscreen" | "enableNetplayReplays" | "enableRandomInputs" | "remoteRamMatch";
 
 const settingsMenu: ReadonlyArray<readonly [SettingsSection, string, IconName]> = [
   ["netplay", "Netplay", "gamepad"],
@@ -186,6 +186,7 @@ export function SettingsDialog({
               <div><h3>Netplay</h3></div>
               {toggle("Save replays", "saveReplays")}
               {toggle("Enable in-game chat", "enableInGameChat")}
+              {toggle("Discord Rich Presence", "enableDiscordRichPresence")}
               {toggle("Disable Music (Brawl/P+)", "disableProjectPlusMusic")}
             </>
           ) : section === "controllers" ? (

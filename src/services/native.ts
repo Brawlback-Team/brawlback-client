@@ -87,6 +87,22 @@ export function writeClientLog(category: string, message: string): void {
   void invoke("write_client_log", { category, message }).catch(() => undefined);
 }
 
+export function setDiscordIpc(details: string, state: string, startedAt: number): Promise<void> {
+  return invoke("set_discord_ipc", { details, activityState: state, startedAt })
+    .then(() => undefined)
+    .catch((reason) => {
+      writeClientLog("discord", `Could not update Rich Presence: ${String(reason)}`);
+    });
+}
+
+export function clearDiscordIpc(): Promise<void> {
+  return invoke("clear_discord_ipc")
+    .then(() => undefined)
+    .catch((reason) => {
+      writeClientLog("discord", `Could not clear Rich Presence: ${String(reason)}`);
+    });
+}
+
 export async function requestChallengeAttention(): Promise<void> {
   const currentWindow = getCurrentWindow();
   if (!(await currentWindow.isFocused())) {
