@@ -2728,6 +2728,11 @@ dialog.modal-backdrop::backdrop {
   line-height: 1.5;
 }
 
+/* Room for two lines, so the wizard keeps its height between steps with longer descriptions. */
+.setup-body > p:not(.error) {
+  min-height: 3em;
+}
+
 .setup-file-control {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

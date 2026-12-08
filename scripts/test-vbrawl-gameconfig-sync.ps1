@@ -74,6 +74,25 @@ try {
         throw 'Synchronization invented an SD image that was absent from both the release and target.'
     }
 
+    # The checked-in expected SD card is compared with the size and digest GitHub publishes for
+    # the release; a difference only warns and never rewrites the file.
+    $sdScript = Join-Path $PSScriptRoot 'Test-BrawlSdManifest.ps1'
+    $releaseJson = Join-Path $temporaryRoot 'release.json'
+    $sdManifest = Join-Path $temporaryRoot 'brawl-sd.json'
+    $sha = 'be74fb2f56744f1795e5c604ca444f4b1e7e689233541ea2d0d8deef031b61f0'
+    $expectedSd = '{"name":"the vBrawl v0.0.7 SD card","size_bytes":702545920,"sha256":"' + $sha + '"}'
+    Write-TestFile $sdManifest $expectedSd
+    $release = '{"tag_name":"v0.0.7","assets":[{"name":"gameconfig.7z","size":1,"digest":"sha256:' + ('0' * 64) + '"},{"name":"vBrawl_V4.raw","size":702545920,"digest":"sha256:' + $sha + '"}]}'
+    Write-TestFile $releaseJson $release
+    if ((& $sdScript -ReleaseJsonPath $releaseJson -ManifestPath $sdManifest) -ne $true) { throw 'A matching SD card was reported as different.' }
+
+    Write-TestFile $releaseJson $release.Replace('v0.0.7', 'v0.0.8').Replace($sha, ('a' * 64))
+    if ((& $sdScript -ReleaseJsonPath $releaseJson -ManifestPath $sdManifest -WarningAction SilentlyContinue) -ne $false) { throw 'A newer SD card was not reported.' }
+    Assert-Value $sdManifest $expectedSd
+
+    Write-TestFile $releaseJson '{"tag_name":"v0.0.8","assets":[{"name":"vBrawl_V4.raw","size":702545920,"digest":null}]}'
+    if ((& $sdScript -ReleaseJsonPath $releaseJson -ManifestPath $sdManifest -WarningAction SilentlyContinue) -ne $false) { throw 'A release without an SD card digest was reported as matching.' }
+
     Write-Host 'vBrawl Netplay GameConfig synchronization test passed.'
 }
 finally {

@@ -45,13 +45,13 @@ const setupSteps: ReadonlyArray<SetupStepSpec> = [
   {
     kind: "brawl-sd",
     title: "Choose a fresh Brawl SD card",
-    description: "Select a fresh Brawl SD card image, such as vBrawl_V4.raw.",
+    description: "Select a fresh Brawl SD card image, such as vBrawl_V4.raw. You need this one, the Project+ SD card, or both.",
     selectLabel: "or click to select a fresh SD image",
   },
   {
     kind: "project-plus",
     title: "Choose a fresh Project+ SD card",
-    description: "Select a fresh Project+ SD card image.",
+    description: "Select a fresh Project+ SD card image. You need this one, the Brawl SD card, or both.",
     selectLabel: "or click to select a fresh SD image",
   },
   {
@@ -110,6 +110,13 @@ function InitialSetupWizard({
       case "project-plus": return settings.projectPlusSdPath;
       case "other-games": return settings.otherGamesPath;
     }
+  }
+
+  /** Whether Next may leave this step without a file: only one of the two SD cards is needed. */
+  function canLeaveEmpty(stepKind: SetupStepKind) {
+    if (stepKind === "brawl-sd") return true; // The Project+ SD card comes next.
+    if (stepKind === "project-plus") return Boolean(brawlSdPath);
+    return false;
   }
 
   function goToStep(next: SetupStep) {
@@ -265,16 +272,16 @@ function InitialSetupWizard({
           )}
           {stageStep < lastStep && (
             <button className="text-button" disabled={busy} onClick={finish}>
-              Skip
+              Skip setup
             </button>
           )}
-          {stageStep < lastStep && path && (
+          {stageStep < lastStep && (path || canLeaveEmpty(spec.kind)) && (
             <button
-              className="primary"
+              className={path ? "primary" : "text-button"}
               disabled={busy}
               onClick={() => goToStep(stageStep + 1)}
             >
-              Next
+              {path ? "Next" : "Skip this step"}
             </button>
           )}
           {stageStep === lastStep && (
