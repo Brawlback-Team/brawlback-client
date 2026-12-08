@@ -4510,6 +4510,42 @@ fn open_client_data_directory() -> Result<(), String> {
     open_system_directory(&directory, "Brawlback user data")
 }
 
+#[tauri::command]
+async fn export_client_logs(destination: String, include_dolphin_logs: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let mut sources = vec![("Brawlback client log", client_directory()?.join("Logs/brawlback-client.log"))];
+        if include_dolphin_logs {
+            let dolphin_logs = bundled_dolphin::user_directory()?.join("Logs");
+            sources.push(("Dolphin log", dolphin_logs.join("dolphin.log")));
+            sources.push(("Dolphin process lifecycle log", dolphin_logs.join("brawlback-process-lifecycle.log")));
+        }
+        let mut report = format!(
+            "Brawlback client {}\nPlatform: {}\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS
+        )
+        .into_bytes();
+        for (label, path) in sources {
+            report.extend_from_slice(format!("\n===== {label} ({}) =====\n", path.display()).as_bytes());
+            match fs::read(&path) {
+                Ok(contents) => report.extend_from_slice(&contents),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    report.extend_from_slice(b"(no file)\n");
+                }
+                Err(error) => {
+                    report.extend_from_slice(format!("(could not read: {error})\n").as_bytes());
+                }
+            }
+        }
+        let destination = PathBuf::from(destination.trim());
+        fs::write(&destination, report).map_err(|error| {
+            format!("Could not write the log export to {}: {error}", destination.display())
+        })
+    })
+    .await
+    .map_err(|error| format!("Log export failed: {error}"))?
+}
+
 fn set_ini_value(contents: &str, section: &str, key: &str, value: &str) -> String {
     let newline = if contents.contains("\r\n") {
         "\r\n"
@@ -5759,6 +5795,7 @@ pub fn run() {
             start_peer_ping,
             client_runtime_info,
             write_client_log,
+            export_client_logs,
             detect_connection_type
         ])
         .build(app_context())
