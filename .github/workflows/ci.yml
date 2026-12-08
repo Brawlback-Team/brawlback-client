@@ -92,6 +92,8 @@ jobs:
       - name: Test Rust
         env:
           MACOSX_DEPLOYMENT_TARGET: "10.13"
+          # A Rust test checks brawl-sd.json against whatever is pinned, not the latest on the brawl repo
+          GH_TOKEN: ${{ github.token }}
         run: >-
           cargo test --locked --release --target "${{ matrix.target }}"
           --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml -- --test-threads=1

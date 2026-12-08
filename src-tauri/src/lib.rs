@@ -3293,8 +3293,58 @@ mod game_hash_tests {
     use super::*;
 
     #[test]
+    fn brawl_sd_manifest_matches_its_pinned_vbrawl_release() {
+        // brawl-sd.json says which vBrawl release players get their SD card from. We ask GitHub
+        // for that exact release and make sure the size and SHA-256 we check imports against are
+        // the ones it actually publishes. This needs internet, which CI always has.
+        let manifest = brawl_sd_manifest().expect("Brawl SD manifest");
+        // I don't want this to live in some random folder we need to update, but want a fix for now.
+        // This should ideally live in the gameconfig, as it isn't brawl-specific
+        let raw: serde_json::Value =
+            serde_json::from_str(include_str!("../resources/brawl-sd.json")).unwrap();
+        let release = raw["release"].as_str().expect("brawl-sd.json needs a release link");
+        let file = raw["file"].as_str().expect("brawl-sd.json needs the SD card's file name");
+        let (repository, tag) = release
+            .strip_prefix("https://github.com/")
+            .and_then(|rest| rest.split_once("/releases/tag/"))
+            .expect("the release link should look like https://github.com/owner/repo/releases/tag/v1");
+
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .user_agent(concat!("Brawlback/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .unwrap();
+        let mut request = client
+            .get(format!("https://api.github.com/repos/{repository}/releases/tags/{tag}"))
+            .header("Accept", "application/vnd.github+json");
+        // A token isn't needed for a public repo, but it keeps CI clear of the anonymous rate limit.
+        if let Ok(token) = std::env::var("GH_TOKEN").or_else(|_| std::env::var("GITHUB_TOKEN")) {
+            request = request.bearer_auth(token);
+        }
+        let published: serde_json::Value = request
+            .send()
+            .and_then(reqwest::blocking::Response::error_for_status)
+            .and_then(reqwest::blocking::Response::json)
+            .unwrap_or_else(|error| panic!("couldn't read the {repository} {tag} release: {error}"));
+
+        let asset = published["assets"]
+            .as_array()
+            .and_then(|assets| assets.iter().find(|asset| asset["name"] == file))
+            .unwrap_or_else(|| panic!("the {tag} release has no {file}"));
+        assert_eq!(
+            asset["size"].as_u64(),
+            Some(manifest.size_bytes),
+            "{file} in {tag} is a different size than brawl-sd.json says"
+        );
+        assert_eq!(
+            asset["digest"].as_str(),
+            Some(format!("sha256:{}", manifest.sha256).as_str()),
+            "{file} in {tag} has a different SHA-256 than brawl-sd.json says"
+        );
+    }
+
+    #[test]
     fn brawl_sd_manifest_is_well_formed() {
-        // CI compares the values with the vBrawl release, so only check their shape here.
         let manifest = brawl_sd_manifest().expect("Brawl SD manifest");
         assert!(manifest.size_bytes > 0);
         assert_eq!(manifest.sha256.len(), 64);

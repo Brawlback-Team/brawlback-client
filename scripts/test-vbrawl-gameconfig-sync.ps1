@@ -74,6 +74,9 @@ try {
         throw 'Synchronization invented an SD image that was absent from both the release and target.'
     }
 
+    # If this is failing and the vbrawl sd.raw is on v0.0.8 or newer, probably remove the test.
+    # I added a rust test for this to check the SHA - DJ
+
     # The checked-in expected SD card is compared with the size and digest GitHub publishes for
     # the release; a difference only warns and never rewrites the file.
     $sdScript = Join-Path $PSScriptRoot 'Test-BrawlSdManifest.ps1'
