@@ -87,6 +87,20 @@ export function writeClientLog(category: string, message: string): void {
   void invoke("write_client_log", { category, message }).catch(() => undefined);
 }
 
+/** Asks where to save the logs export; resolves to the path, or null if cancelled. */
+export async function chooseClientLogExportPath(): Promise<string | null> {
+  const destination = await save({
+    defaultPath: `brawlback-logs-${new Date().toISOString().slice(0, 10)}.log`,
+    filters: [{ name: "Log", extensions: ["log"] }],
+  });
+  if (!destination) return null;
+  return destination.toLowerCase().endsWith(".log") ? destination : `${destination}.log`;
+}
+
+export function exportClientLogs(destination: string, includeDolphinLogs: boolean): Promise<void> {
+  return invoke("export_client_logs", { destination, includeDolphinLogs });
+}
+
 export async function requestChallengeAttention(): Promise<void> {
   const currentWindow = getCurrentWindow();
   if (!(await currentWindow.isFocused())) {
@@ -189,10 +203,9 @@ export function resolveMatchSessionConfig(game: string, customGame?: DolphinGame
 }
 
 /**
- * The queue's hash for `game`: SHA-256 over its launcher (salted with the SD card) and the MD5
- * Dolphin computes for the disc it boots or chain-loads, plus the hashes the same setup would
- * have with each of its config's known-good discs. The server matches two queued players when
- * each one's accepted hashes include the other's game hash.
+ * The queue's hash for `game`: directly booted discs use Dolphin's MD5. The global Brawl ISO was
+ * validated when selected, so launcher-based Brawl mods hash only the launcher salted with the SD
+ * card. Direct-disc configs may also advertise accepted known-good hashes.
  */
 export function resolveGameHash(game: string, settings: ClientSettings, { customGame, baseDiscPath }: LaunchGameFiles): Promise<GameHashes> {
   return invoke<GameHashes>("resolve_game_hash", {

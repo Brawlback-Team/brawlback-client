@@ -273,7 +273,25 @@ export function DesignGallery() {
 
   const auth = scenario === "sign-in" || scenario === "register";
   const dialogs = <>
-    {(scenario === "settings" || scenario === "settings-configs") && <SettingsDialog onOpenClientDataFolder={async () => undefined} onOpenDolphinUserFolder={async () => undefined} key={scenario} user={self} initialSection={scenario === "settings-configs" ? "configs" : "netplay"} settings={settings} gameConfigs={gameConfigs} onChange={setSettings} onUpdateProfile={async () => undefined} onOpenGravatar={async () => undefined} onClose={() => choose("play")} onConfigureDolphin={async () => undefined} onSelectOtherGamesFolder={async () => "C:\\Games"} files={setupFiles} />}
+    {(scenario === "settings" || scenario === "settings-configs") && (
+      <SettingsDialog
+        onOpenClientDataFolder={async () => undefined}
+        onOpenDolphinUserFolder={async () => undefined}
+        onExportLogs={async () => undefined}
+        key={scenario}
+        user={self}
+        initialSection={scenario === "settings-configs" ? "configs" : "netplay"}
+        settings={settings}
+        gameConfigs={gameConfigs}
+        onChange={setSettings}
+        onUpdateProfile={async () => undefined}
+        onOpenGravatar={async () => undefined}
+        onClose={() => choose("play")}
+        onConfigureDolphin={async () => undefined}
+        onSelectOtherGamesFolder={async () => "C:\\Games"}
+        files={setupFiles}
+      />
+    )}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-brawl-sd" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={{ ...setupFiles, loadBrawlSd: async () => null }} />}
     {scenario === "setup-sd" && <GameSetup settings={{ ...settings, projectPlusSdPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}

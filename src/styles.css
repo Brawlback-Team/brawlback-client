@@ -2540,6 +2540,13 @@ dialog.modal-backdrop::backdrop {
   min-height: 44px;
 }
 
+.export-logs-dialog > footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
 .update-download {
   display: grid;
   gap: var(--space-xs);

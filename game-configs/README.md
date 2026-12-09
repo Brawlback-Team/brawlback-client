@@ -4,7 +4,8 @@ Every game Brawlback can play, other than a plain disc from Dolphin's game list,
 game config. Each config is a folder containing `game.json` and its Gecko codes.
 
 Installed clients read the bundled configs from `GameConfigs/` beside the client. Each portable
-ZIP includes the manifests, Gecko codes, saves, and the published vBrawl SD image.
+ZIP includes the manifests, Gecko codes, and saves. SD card images are player files and are never
+included in a release package.
 Configs created or imported in **Settings → Configs** live in `Client/UserGameConfigs` under
 the player's Brawlback application data. A locally installed vBrawl SD image can stay in
 `Client/GameConfigs/vbrawl/vBrawl_V4.raw`.
@@ -58,7 +59,6 @@ GameConfigs/
   vbrawl/
     game.json
     codes.ini
-    vBrawl_V4.raw
     nand/
 ```
 
@@ -180,17 +180,18 @@ Random matchmaking checks each player's game hash, built from two parts:
 - **The launcher:** for a `.dol` or `.elf`, the SHA-256 of the launcher with the SHA-256 of its
   `sd_card` prepended as a salt, so a launcher with a modified SD card hashes differently.
 
-The game hash is the SHA-256 of the launcher digest (if any) followed by the disc MD5 (the booted
-disc, or the launcher's base disc). Digests are cached in `brawlback-file-hashes.json` beside the
-client and recomputed when a file's size or modification time changes; the first hash of a
-dual-layer disc reads the whole image.
+For a directly booted disc, the game hash is the SHA-256 of its MD5. When a player chooses the
+global Brawl ISO during setup or in Settings, it must match the built-in known-good Brawl
+allowlist. Matchmaking does not hash that base ISO again: a launcher-based Brawl mod uses the
+launcher digest plus its SD-card salt. This keeps approved Brawl revisions in one pool.
+Digests are cached in `brawlback-file-hashes.json` beside the client and recomputed when a file's
+size or modification time changes; the first hash of a dual-layer disc reads the whole image.
 
-The client also sends, for each of the config's `known_good_hashes`, the game hash this setup would
-have with that disc. Two players are paired when each one's accepted hashes include the other's
-game hash, so players with the same launcher and SD card and any known-good disc match, and a
-config without the list only matches identical discs. In the editor, **Add my disc** adds the
-MD5 of the disc a saved config uses on this computer, so it needs that disc in Dolphin's game
-list; hashes of other discs, such as Redump's, can be pasted in.
+For directly booted discs, the client also sends the game hash corresponding to each of the
+config's `known_good_hashes`. Two players are paired when each one's accepted hashes include the
+other's game hash. In the editor, **Add my disc** adds the MD5 of the disc a saved config uses on
+this computer, so it needs that disc in Dolphin's game list; hashes of other discs, such as
+Redump's, can be pasted in.
 
 The known-good Brawl ISOs below are NTSC (`RSBE01`) discs. The editor lists them for any Brawl mod
 that boots or chain-loads `RSBE01` and fills them in when it saves; hashes for other regions' discs

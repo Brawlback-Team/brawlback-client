@@ -96,14 +96,18 @@ struct ClientRuntimeInfo {
     previous_update_error: Option<String>,
 }
 
-#[tauri::command]
-fn client_runtime_info() -> Result<ClientRuntimeInfo, String> {
+fn update_error_path() -> Result<PathBuf, String> {
     let executable = bundled_dolphin::client_path()?;
     let install_directory = executable
         .parent()
         .ok_or_else(|| "Could not locate the client installation directory".to_string())?;
-    let update_error_path = install_directory.join(".brawlback-update-error.txt");
-    let previous_update_error = fs::read_to_string(&update_error_path)
+    Ok(install_directory.join(".brawlback-update-error.txt"))
+}
+
+#[tauri::command]
+fn client_runtime_info() -> Result<ClientRuntimeInfo, String> {
+    let executable = bundled_dolphin::client_path()?;
+    let previous_update_error = fs::read_to_string(update_error_path()?)
         .ok()
         .and_then(|error| {
             error
@@ -508,16 +512,36 @@ fn open_external_url(url: String) -> Result<(), String> {
     open_system_url(url)
 }
 
+/// Starts a program from the host desktop rather than from Brawlback's AppImage runtime.
+///
+/// linuxdeploy AppImages prepend their bundled libraries to `LD_LIBRARY_PATH`. That environment is
+/// correct for Brawlback itself, but passing it to `xdg-open` can make a host or Flatpak browser load
+/// incompatible libraries and fail before opening a window.
+pub(crate) fn host_command(program: &str) -> Command {
+    let command = Command::new(program);
+    #[cfg(target_os = "linux")]
+    {
+        let mut command = command;
+        command.env_remove("LD_LIBRARY_PATH");
+        command.env_remove("LD_PRELOAD");
+        command
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        command
+    }
+}
+
 fn open_system_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    let result = Command::new("rundll32.exe")
+    let result = host_command("rundll32.exe")
         .arg("url.dll,FileProtocolHandler")
         .arg(url)
         .spawn();
     #[cfg(target_os = "macos")]
-    let result = Command::new("open").arg(url).spawn();
+    let result = host_command("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let result = Command::new("xdg-open").arg(url).spawn();
+    let result = host_command("xdg-open").arg(url).spawn();
 
     result
         .map(|_| ())
@@ -734,6 +758,18 @@ fn authenticate_with_workos_blocking(mode: &str) -> Result<WorkOSAuthResult, Str
 #[cfg(test)]
 mod workos_auth_tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn host_programs_do_not_inherit_appimage_loader_overrides() {
+        let command = host_command("xdg-open");
+        let overrides = command
+            .get_envs()
+            .map(|(name, value)| (name.to_string_lossy().into_owned(), value.is_none()))
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(overrides.get("LD_LIBRARY_PATH"), Some(&true));
+        assert_eq!(overrides.get("LD_PRELOAD"), Some(&true));
+    }
 
     #[test]
     fn authorization_requires_fresh_interactive_authentication() {
@@ -1329,7 +1365,7 @@ fn unique_launch_suffix() -> Result<String, String> {
     Ok(format!("{}-{nanos}", std::process::id()))
 }
 
-fn hash_managed_asset(path: &str, normalize_crlf: bool) -> Result<Option<String>, String> {
+fn hash_managed_asset(path: &str, normalize_gecko_text: bool) -> Result<Option<String>, String> {
     if path.is_empty() {
         return Ok(None);
     }
@@ -1342,13 +1378,12 @@ fn hash_managed_asset(path: &str, normalize_crlf: bool) -> Result<Option<String>
     }
     let contents = fs::read(path)
         .map_err(|error| format!("Could not fingerprint managed asset {path}: {error}"))?;
-    if !normalize_crlf || !contents.windows(2).any(|pair| pair == b"\r\n") {
+    if !normalize_gecko_text {
         return Ok(Some(format!("{:x}", Sha256::digest(contents))));
     }
 
     // Git may check text files out with CRLF on Windows and LF on Linux/macOS. Dolphin parses
-    // both forms identically, so the managed-session identity must not distinguish them. Only
-    // CRLF pairs are canonicalized; every other byte remains significant.
+    // both forms identically, so the managed-session identity must not distinguish them.
     let mut canonical = Vec::with_capacity(contents.len());
     let mut index = 0;
     while index < contents.len() {
@@ -1359,6 +1394,41 @@ fn hash_managed_asset(path: &str, normalize_crlf: bool) -> Result<Option<String>
             canonical.push(contents[index]);
             index += 1;
         }
+    }
+
+    // Older Brawlback releases wrote "$[project] Code name". Dolphin's canonical syntax is
+    // "$Code name [creator]", but the compatibility parser treats both forms identically. Hash
+    // them identically too, otherwise an updated existing install cannot match a fresh install.
+    if let Ok(text) = std::str::from_utf8(&canonical) {
+        let mut normalized = String::with_capacity(text.len());
+        for line in text.split_inclusive('\n') {
+            let (body, newline) = line
+                .strip_suffix('\n')
+                .map_or((line, ""), |body| (body, "\n"));
+            let (enabled, header) = body
+                .strip_prefix("+$[")
+                .map(|header| ("+", header))
+                .or_else(|| body.strip_prefix("$[").map(|header| ("", header)))
+                .unwrap_or(("", ""));
+            if !header.is_empty() {
+                if let Some((legacy_creator, name)) = header.split_once(']') {
+                    let name = name.trim_start();
+                    normalized.push_str(enabled);
+                    normalized.push('$');
+                    normalized.push_str(name);
+                    if !name.ends_with(']') {
+                        normalized.push_str(" [");
+                        normalized.push_str(legacy_creator);
+                        normalized.push(']');
+                    }
+                    normalized.push_str(newline);
+                    continue;
+                }
+            }
+            normalized.push_str(body);
+            normalized.push_str(newline);
+        }
+        canonical = normalized.into_bytes();
     }
     Ok(Some(format!("{:x}", Sha256::digest(canonical))))
 }
@@ -1803,12 +1873,29 @@ mod managed_contract_tests {
         fs::create_dir_all(&directory).expect("create fingerprint test directory");
         let lf_path = directory.join("codes-lf.ini");
         let crlf_path = directory.join("codes-crlf.ini");
+        let legacy_path = directory.join("codes-legacy.ini");
         let changed_path = directory.join("codes-changed.ini");
-        fs::write(&lf_path, b"[Gecko]\n$Test\n04000000 60000000\n").expect("write LF codes");
-        fs::write(&crlf_path, b"[Gecko]\r\n$Test\r\n04000000 60000000\r\n")
-            .expect("write CRLF codes");
-        fs::write(&changed_path, b"[Gecko]\n$Test\n04000000 60000001\n")
-            .expect("write changed codes");
+        let canonical_codes = b"[Gecko]\n$Test [Brawlback]\n04000000 60000000\n\
+$Disable Challenger Approaches [ds22]\n04000004 60000000\n";
+        fs::write(&lf_path, canonical_codes).expect("write LF codes");
+        fs::write(
+            &crlf_path,
+            b"[Gecko]\r\n$Test [Brawlback]\r\n04000000 60000000\r\n\
+$Disable Challenger Approaches [ds22]\r\n04000004 60000000\r\n",
+        )
+        .expect("write CRLF codes");
+        fs::write(
+            &legacy_path,
+            b"[Gecko]\n$[Brawlback] Test\n04000000 60000000\n\
+$[vBrawl] Disable Challenger Approaches [ds22]\n04000004 60000000\n",
+        )
+        .expect("write legacy-title codes");
+        fs::write(
+            &changed_path,
+            b"[Gecko]\n$Test [Brawlback]\n04000000 60000001\n\
+$Disable Challenger Approaches [ds22]\n04000004 60000000\n",
+        )
+        .expect("write changed codes");
 
         let assignment: MatchAssignmentV1 =
             serde_json::from_value(assignment_json()).expect("valid assignment");
@@ -1818,6 +1905,11 @@ mod managed_contract_tests {
         ticket.gecko_codes_path = crlf_path.to_string_lossy().into_owned();
         assert_eq!(
             managed_session_fingerprint(&ticket).expect("CRLF fingerprint"),
+            lf_hash
+        );
+        ticket.gecko_codes_path = legacy_path.to_string_lossy().into_owned();
+        assert_eq!(
+            managed_session_fingerprint(&ticket).expect("legacy-title fingerprint"),
             lf_hash
         );
         ticket.gecko_codes_path = changed_path.to_string_lossy().into_owned();
@@ -2187,6 +2279,21 @@ mod replay_tests {
     fn maps_project_plus_character_ids() {
         assert_eq!(character_name(0x32), Some("Roy"));
         assert_eq!(character_name(0x35), Some("Knuckles"));
+    }
+
+    #[test]
+    fn export_sections_copy_present_files_and_mark_missing_ones() {
+        let root = tempfile::tempdir().unwrap();
+        let present = root.path().join("present.log");
+        fs::write(&present, "first line\nsecond line\n").unwrap();
+        let mut report = Vec::new();
+        write_export_section(&mut report, "Present", &present).unwrap();
+        write_export_section(&mut report, "Missing", &root.path().join("absent.log")).unwrap();
+        let text = String::from_utf8(report).unwrap();
+        assert!(text.contains("===== Present ("));
+        assert!(text.contains("first line\nsecond line\n"));
+        assert!(text.contains("===== Missing ("));
+        assert!(text.contains("(no file)"));
     }
 
     #[test]
@@ -3169,6 +3276,9 @@ fn launched_game_files(
                     config.base_disc.join(", ")
                 ));
             }
+            // The complete ISO was verified when the player selected it. Matchmaking only checks
+            // its cheap disc identity here; launcher compatibility fingerprints the launcher and
+            // SD card without rereading the multi-gigabyte base ISO.
             let disc_id = validated_brawl_disc_id(&path)?;
             if !config.base_disc.contains(&disc_id) {
                 return Err(format!(
@@ -3377,6 +3487,10 @@ mod game_hash_tests {
         ))
     }
 
+    fn known_good_brawl_hash(index: usize) -> String {
+        brawl_known_good_md5s().expect("bundled Brawl ISO allowlist")[index].clone()
+    }
+
     fn files(game: &Path, sd: Option<&Path>, disc: Option<&Path>) -> LaunchedGameFiles {
         LaunchedGameFiles {
             game_path: game.to_path_buf(),
@@ -3387,29 +3501,70 @@ mod game_hash_tests {
     }
 
     #[test]
-    fn setup_accepts_brawl_isos_and_rejects_other_discs_or_formats() {
+    fn setup_accepts_only_known_good_brawl_isos() {
         let root = test_root("brawl-setup-validation");
         for disc_id in [b"RSBE01", b"RSBP01", b"RSBJ01", b"RSBK01"] {
             let iso = root.join(format!("{}.iso", String::from_utf8_lossy(disc_id)));
             fs::write(&iso, disc_id).expect("write Brawl ISO fixture");
             assert_eq!(
-                validated_brawl_disc_id(&iso).expect("accept Brawl ISO"),
-                String::from_utf8_lossy(disc_id)
+                PathBuf::from(
+                    validate_setup_file_with_brawl_validator(
+                        "brawl",
+                        &iso.to_string_lossy(),
+                        |path| validate_brawl_iso_with(path, |_| Ok(known_good_brawl_hash(0))),
+                    )
+                    .expect("accept known-good Brawl ISO")
+                ),
+                iso
             );
         }
 
+        let unknown_dump = root.join("unknown-brawl.iso");
+        fs::write(&unknown_dump, b"RSBE01 unknown Brawl dump")
+            .expect("write unknown Brawl fixture");
+        let unknown_hash = "5c418285fc4498ccb1f05b8bfa9c7216";
+        let error = validate_setup_file_with_brawl_validator(
+            "brawl",
+            &unknown_dump.to_string_lossy(),
+            |path| validate_brawl_iso_with(path, |_| Ok(unknown_hash.into())),
+        )
+        .expect_err("reject a Brawl ID with an unknown disc hash");
+        assert!(error.contains("not a verified known-good dump"));
+        assert!(error.contains(unknown_hash));
+
         let other_game = root.join("other.iso");
         fs::write(&other_game, b"GALE01").expect("write non-Brawl fixture");
-        assert!(validate_brawl_iso(&other_game)
-            .unwrap_err()
-            .contains("not Super Smash Bros. Brawl"));
+        assert!(validate_setup_file_with_brawl_validator(
+            "brawl",
+            &other_game.to_string_lossy(),
+            |path| validate_brawl_iso_with(path, |_| panic!("must reject before hashing")),
+        )
+        .unwrap_err()
+        .contains("not Super Smash Bros. Brawl"));
 
         let compressed = root.join("brawl.rvz");
         fs::write(&compressed, b"RSBE01").expect("write compressed fixture");
-        assert!(validate_brawl_iso(&compressed)
-            .unwrap_err()
-            .contains("uncompressed"));
+        assert!(validate_setup_file_with_brawl_validator(
+            "brawl",
+            &compressed.to_string_lossy(),
+            |path| validate_brawl_iso_with(path, |_| panic!("must reject before hashing")),
+        )
+        .unwrap_err()
+        .contains("uncompressed"));
         fs::remove_dir_all(root).expect("remove setup validation fixture");
+    }
+
+    #[test]
+    fn bundled_brawl_configs_use_the_setup_allowlist() {
+        let allowlist = brawl_known_good_md5s().expect("bundled Brawl ISO allowlist");
+        for encoded in [
+            include_str!("../../game-configs/project-plus/game.json"),
+            include_str!("../../game-configs/vbrawl/game.json"),
+        ] {
+            let manifest: game_config::GameConfigManifest =
+                serde_json::from_str(encoded).expect("parse bundled Brawl config");
+            assert_eq!(manifest.known_good_hashes, allowlist);
+        }
     }
 
     #[test]
@@ -3474,7 +3629,7 @@ mod game_hash_tests {
     }
 
     #[test]
-    fn any_validated_brawl_iso_matches_for_the_same_launcher_and_sd() {
+    fn any_known_good_brawl_iso_matches_for_the_same_launcher_and_sd() {
         let root = test_root("launcher-base-disc-independence");
         let cache = root.join("cache.json");
         let launcher = root.join("Launcher.dol");
@@ -3487,9 +3642,16 @@ mod game_hash_tests {
         fs::write(&second_disc, b"RSBE01 completely different valid Brawl dump")
             .expect("write second disc");
 
-        // This is the same validation performed before resolving a Brawl-mod queue hash.
-        assert_eq!(validated_brawl_disc_id(&first_disc).unwrap(), "RSBE01");
-        assert_eq!(validated_brawl_disc_id(&second_disc).unwrap(), "RSBE01");
+        // This is the same ID + known-good-hash validation performed before resolving a
+        // Brawl-mod queue hash. Different approved revisions remain in one matchmaking pool.
+        assert_eq!(
+            validate_brawl_iso_with(&first_disc, |_| Ok(known_good_brawl_hash(0))).unwrap(),
+            "RSBE01"
+        );
+        assert_eq!(
+            validate_brawl_iso_with(&second_disc, |_| Ok(known_good_brawl_hash(3))).unwrap(),
+            "RSBE01"
+        );
 
         let hash_for = |disc: &Path| {
             game_hashes(&cache, &files(&launcher, Some(&sd), Some(disc)), |_| {
@@ -4215,6 +4377,15 @@ mod game_launch_tests {
     }
 }
 
+const BRAWL_DISC_IDS: [&[u8; 6]; 4] = [b"RSBE01", b"RSBP01", b"RSBJ01", b"RSBK01"];
+
+fn brawl_known_good_md5s() -> Result<Vec<String>, String> {
+    let manifest: game_config::GameConfigManifest =
+        serde_json::from_str(include_str!("../../game-configs/project-plus/game.json"))
+            .map_err(|error| format!("The bundled Brawl ISO allowlist is invalid: {error}"))?;
+    Ok(manifest.known_good_hashes)
+}
+
 fn validated_brawl_disc_id(path: &Path) -> Result<String, String> {
     if !path.is_file() {
         return Err("The selected Brawl ISO does not exist".into());
@@ -4232,7 +4403,6 @@ fn validated_brawl_disc_id(path: &Path) -> Result<String, String> {
     let mut disc_id = [0_u8; 6];
     file.read_exact(&mut disc_id)
         .map_err(|_| "The selected file is not a valid Wii disc image".to_string())?;
-    const BRAWL_DISC_IDS: [&[u8; 6]; 4] = [b"RSBE01", b"RSBP01", b"RSBJ01", b"RSBK01"];
     if !BRAWL_DISC_IDS.contains(&&disc_id) {
         return Err("The selected ISO is not Super Smash Bros. Brawl".into());
     }
@@ -4240,8 +4410,31 @@ fn validated_brawl_disc_id(path: &Path) -> Result<String, String> {
         .map_err(|_| "The selected file is not a valid Wii disc image".to_string())
 }
 
-fn validate_brawl_iso(path: &Path) -> Result<(), String> {
-    validated_brawl_disc_id(path).map(|_| ())
+fn validate_brawl_iso_with(
+    path: &Path,
+    disc_md5: impl FnOnce(&Path) -> Result<String, String>,
+) -> Result<String, String> {
+    let disc_id = validated_brawl_disc_id(path)?;
+    let hash = disc_md5(path)?.to_ascii_lowercase();
+    if !brawl_known_good_md5s()?.contains(&hash) {
+        return Err(format!(
+            "The selected Brawl ISO is not a verified known-good dump (MD5: {hash})"
+        ));
+    }
+    Ok(disc_id)
+}
+
+/// Validates the exact raw disc Dolphin reconstructs, not merely its six-byte game ID. The cached
+/// digest makes subsequent setup, queue, replay, and offline-launch checks inexpensive.
+fn validate_brawl_iso(path: &Path) -> Result<String, String> {
+    validate_brawl_iso_with(path, |path| {
+        cached_file_digest(
+            &file_hash_cache_path()?,
+            path,
+            FileDigest::DiscMd5,
+            dolphin_disc_md5,
+        )
+    })
 }
 
 /// The SD card we expect a player to bring, so we can tell them right away if theirs is wrong.
@@ -4304,11 +4497,16 @@ fn check_sd_card_matches(path: &Path, manifest: &SdCardManifest) -> Result<(), S
     Ok(())
 }
 
-#[tauri::command]
-fn validate_setup_file(kind: String, path: String) -> Result<String, String> {
+fn validate_setup_file_with_brawl_validator(
+    kind: &str,
+    path: &str,
+    validate_brawl: impl FnOnce(&Path) -> Result<String, String>,
+) -> Result<String, String> {
     let selected = PathBuf::from(path.trim());
-    match kind.as_str() {
-        "brawl" => validate_brawl_iso(&selected)?,
+    match kind {
+        "brawl" => {
+            validate_brawl(&selected)?;
+        }
         "project-plus" => validate_project_plus_sd(&selected)?,
         _ => return Err("Unknown setup file type".into()),
     }
@@ -4399,6 +4597,15 @@ fn install_sd_image(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn validate_setup_file(kind: String, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        validate_setup_file_with_brawl_validator(&kind, &path, validate_brawl_iso)
+    })
+    .await
+    .map_err(|error| format!("Setup file validation failed: {error}"))?
+}
+
+#[tauri::command]
 fn validate_save_path(kind: String, path: String) -> Result<String, String> {
     let selected = PathBuf::from(path.trim());
     match kind.as_str() {
@@ -4468,11 +4675,11 @@ fn open_system_directory(directory: &Path, label: &str) -> Result<(), String> {
         .map_err(|error| format!("Could not create the {label} folder: {error}"))?;
 
     #[cfg(target_os = "windows")]
-    let child = Command::new("explorer.exe").arg(directory).spawn();
+    let child = host_command("explorer.exe").arg(directory).spawn();
     #[cfg(target_os = "macos")]
-    let child = Command::new("open").arg(directory).spawn();
+    let child = host_command("open").arg(directory).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let child = Command::new("xdg-open").arg(directory).spawn();
+    let child = host_command("xdg-open").arg(directory).spawn();
 
     let mut child = child.map_err(|error| format!("Could not open the {label} folder: {error}"))?;
     thread::spawn(move || {
@@ -4485,6 +4692,67 @@ fn open_system_directory(directory: &Path, label: &str) -> Result<(), String> {
 fn open_client_data_directory() -> Result<(), String> {
     let directory = client_directory()?;
     open_system_directory(&directory, "Brawlback user data")
+}
+
+fn write_export_section(report: &mut impl Write, label: &str, path: &Path) -> std::io::Result<()> {
+    writeln!(report, "\n===== {label} ({}) =====", path.display())?;
+    match fs::File::open(path) {
+        Ok(mut file) => {
+            std::io::copy(&mut file, report)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => writeln!(report, "(no file)")?,
+        Err(error) => writeln!(report, "(could not read: {error})")?,
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn export_client_logs(destination: String, include_dolphin_logs: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let mut sources = vec![(
+            "Brawlback client log".to_string(),
+            client_directory()?.join("Logs/brawlback-client.log"),
+        )];
+        let update_error = update_error_path()?;
+        if update_error.is_file() {
+            let modified = fs::metadata(&update_error)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|since_epoch| since_epoch.as_millis().to_string())
+                .unwrap_or_else(|| "unknown".to_string());
+            sources.push((
+                format!("Previous update error, last modified {modified} (unix ms)"),
+                update_error,
+            ));
+        }
+        if include_dolphin_logs {
+            let dolphin_logs = bundled_dolphin::user_directory()?.join("Logs");
+            sources.push(("Dolphin log".to_string(), dolphin_logs.join("dolphin.log")));
+            sources.push((
+                "Dolphin process lifecycle log".to_string(),
+                dolphin_logs.join("brawlback-process-lifecycle.log"),
+            ));
+        }
+        let destination = PathBuf::from(destination.trim());
+        let export_error = |error: std::io::Error| {
+            format!("Could not export logs to {}: {error}", destination.display())
+        };
+        let mut report = fs::File::create(&destination).map_err(&export_error)?;
+        writeln!(
+            report,
+            "Brawlback client {}\nPlatform: {}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS
+        )
+        .map_err(&export_error)?;
+        for (label, path) in &sources {
+            write_export_section(&mut report, label, path).map_err(&export_error)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("Log export failed: {error}"))?
 }
 
 fn set_ini_value(contents: &str, section: &str, key: &str, value: &str) -> String {
@@ -4715,7 +4983,7 @@ fn load_client_state() -> Result<ClientState, String> {
     }
     state.settings.latency_mode = LatencyMode::Safe;
     if !state.settings.brawl_iso_path.is_empty()
-        && validate_brawl_iso(Path::new(&state.settings.brawl_iso_path)).is_err()
+        && validated_brawl_disc_id(Path::new(&state.settings.brawl_iso_path)).is_err()
     {
         state.settings.brawl_iso_path.clear();
     }
@@ -5738,6 +6006,7 @@ pub fn run() {
             start_peer_ping,
             client_runtime_info,
             write_client_log,
+            export_client_logs,
             detect_connection_type
         ])
         .build(app_context())
