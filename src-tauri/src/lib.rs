@@ -96,14 +96,18 @@ struct ClientRuntimeInfo {
     previous_update_error: Option<String>,
 }
 
-#[tauri::command]
-fn client_runtime_info() -> Result<ClientRuntimeInfo, String> {
+fn update_error_path() -> Result<PathBuf, String> {
     let executable = bundled_dolphin::client_path()?;
     let install_directory = executable
         .parent()
         .ok_or_else(|| "Could not locate the client installation directory".to_string())?;
-    let update_error_path = install_directory.join(".brawlback-update-error.txt");
-    let previous_update_error = fs::read_to_string(&update_error_path)
+    Ok(install_directory.join(".brawlback-update-error.txt"))
+}
+
+#[tauri::command]
+fn client_runtime_info() -> Result<ClientRuntimeInfo, String> {
+    let executable = bundled_dolphin::client_path()?;
+    let previous_update_error = fs::read_to_string(update_error_path()?)
         .ok()
         .and_then(|error| {
             error
@@ -2275,6 +2279,21 @@ mod replay_tests {
     fn maps_project_plus_character_ids() {
         assert_eq!(character_name(0x32), Some("Roy"));
         assert_eq!(character_name(0x35), Some("Knuckles"));
+    }
+
+    #[test]
+    fn export_sections_copy_present_files_and_mark_missing_ones() {
+        let root = tempfile::tempdir().unwrap();
+        let present = root.path().join("present.log");
+        fs::write(&present, "first line\nsecond line\n").unwrap();
+        let mut report = Vec::new();
+        write_export_section(&mut report, "Present", &present).unwrap();
+        write_export_section(&mut report, "Missing", &root.path().join("absent.log")).unwrap();
+        let text = String::from_utf8(report).unwrap();
+        assert!(text.contains("===== Present ("));
+        assert!(text.contains("first line\nsecond line\n"));
+        assert!(text.contains("===== Missing ("));
+        assert!(text.contains("(no file)"));
     }
 
     #[test]
@@ -4510,37 +4529,62 @@ fn open_client_data_directory() -> Result<(), String> {
     open_system_directory(&directory, "Brawlback user data")
 }
 
+fn write_export_section(report: &mut impl Write, label: &str, path: &Path) -> std::io::Result<()> {
+    writeln!(report, "\n===== {label} ({}) =====", path.display())?;
+    match fs::File::open(path) {
+        Ok(mut file) => {
+            std::io::copy(&mut file, report)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => writeln!(report, "(no file)")?,
+        Err(error) => writeln!(report, "(could not read: {error})")?,
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn export_client_logs(destination: String, include_dolphin_logs: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        let mut sources = vec![("Brawlback client log", client_directory()?.join("Logs/brawlback-client.log"))];
+        let mut sources = vec![(
+            "Brawlback client log".to_string(),
+            client_directory()?.join("Logs/brawlback-client.log"),
+        )];
+        let update_error = update_error_path()?;
+        if update_error.is_file() {
+            let modified = fs::metadata(&update_error)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|since_epoch| since_epoch.as_millis().to_string())
+                .unwrap_or_else(|| "unknown".to_string());
+            sources.push((
+                format!("Previous update error, last modified {modified} (unix ms)"),
+                update_error,
+            ));
+        }
         if include_dolphin_logs {
             let dolphin_logs = bundled_dolphin::user_directory()?.join("Logs");
-            sources.push(("Dolphin log", dolphin_logs.join("dolphin.log")));
-            sources.push(("Dolphin process lifecycle log", dolphin_logs.join("brawlback-process-lifecycle.log")));
+            sources.push(("Dolphin log".to_string(), dolphin_logs.join("dolphin.log")));
+            sources.push((
+                "Dolphin process lifecycle log".to_string(),
+                dolphin_logs.join("brawlback-process-lifecycle.log"),
+            ));
         }
-        let mut report = format!(
-            "Brawlback client {}\nPlatform: {}\n",
+        let destination = PathBuf::from(destination.trim());
+        let export_error = |error: std::io::Error| {
+            format!("Could not export logs to {}: {error}", destination.display())
+        };
+        let mut report = fs::File::create(&destination).map_err(&export_error)?;
+        writeln!(
+            report,
+            "Brawlback client {}\nPlatform: {}",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS
         )
-        .into_bytes();
-        for (label, path) in sources {
-            report.extend_from_slice(format!("\n===== {label} ({}) =====\n", path.display()).as_bytes());
-            match fs::read(&path) {
-                Ok(contents) => report.extend_from_slice(&contents),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    report.extend_from_slice(b"(no file)\n");
-                }
-                Err(error) => {
-                    report.extend_from_slice(format!("(could not read: {error})\n").as_bytes());
-                }
-            }
+        .map_err(&export_error)?;
+        for (label, path) in &sources {
+            write_export_section(&mut report, label, path).map_err(&export_error)?;
         }
-        let destination = PathBuf::from(destination.trim());
-        fs::write(&destination, report).map_err(|error| {
-            format!("Could not write the log export to {}: {error}", destination.display())
-        })
+        Ok(())
     })
     .await
     .map_err(|error| format!("Log export failed: {error}"))?
