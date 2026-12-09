@@ -41,6 +41,16 @@ static CLIENT_PATHS: OnceLock<ClientPaths> = OnceLock::new();
 static CLIENT_LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn append_client_log(category: &str, message: &str) {
+    // Installed applications cannot generally write beside their executable on macOS, and an
+    // AppImage executable path is either mounted read-only or temporary. Keep diagnostics with
+    // the rest of Brawlback's writable per-user data instead.
+    let Ok(directory) = client_directory() else {
+        return;
+    };
+    append_client_log_in(&directory, category, message);
+}
+
+fn append_client_log_in(directory: &Path, category: &str, message: &str) {
     let sanitize = |value: &str, maximum: usize| {
         value
             .chars()
@@ -50,12 +60,6 @@ fn append_client_log(category: &str, message: &str) {
                 _ => character,
             })
             .collect::<String>()
-    };
-    // Installed applications cannot generally write beside their executable on macOS, and an
-    // AppImage executable path is either mounted read-only or temporary. Keep diagnostics with
-    // the rest of Brawlback's writable per-user data instead.
-    let Ok(directory) = client_directory() else {
-        return;
     };
     let log_directory = directory.join("Logs");
     if fs::create_dir_all(&log_directory).is_err() {
@@ -6024,20 +6028,66 @@ fn clear_discord_ipc(state: State<'_, DiscordIpcState>) -> Result<(), String> {
     Ok(())
 }
 
+// The folder Tauri's app_local_data_dir() resolves to (tauri.conf.json sets no
+// appDirectoriesOverride), worked out before the Tauri app exists.
+fn client_data_directory(identifier: &str) -> Result<PathBuf, String> {
+    dirs::data_local_dir()
+        .map(|directory| directory.join(identifier).join("Client"))
+        .ok_or_else(|| "Could not find the local application data folder".to_string())
+}
+
+fn prepare_client(identifier: &str) -> Result<(), String> {
+    bundled_dolphin::initialize()?;
+    ensure_dolphin_file_logging()?;
+    if test_player_number_from_args(std::env::args()).is_none() {
+        let legacy = client_directory()?;
+        let data = client_data_directory(identifier)?;
+        migrate_client_data(&legacy, &data)?;
+        let bundled_configs = legacy.join(game_config::BUNDLED_ROOT_NAME);
+        let _ = CLIENT_PATHS.set(ClientPaths { data, bundled_configs });
+    }
+    Ok(())
+}
+
+// Runs before Tauri starts. An error from Tauri's setup hook becomes a panic, and release builds on
+// Windows have no console, so the client would close without saying why. A blocking message box
+// cannot be shown from inside Tauri on Linux either: GTK already runs on the main thread there.
+fn report_startup_failure(identifier: &str, error: &str) {
+    let data = client_data_directory(identifier).ok();
+    report_startup_failure_at(data.as_deref(), error, |text| {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Brawlback could not start")
+            .set_description(text)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+    });
+}
+
+fn report_startup_failure_at(data: Option<&Path>, error: &str, show: impl FnOnce(&str)) {
+    eprintln!("Brawlback could not start: {error}");
+    let mut text = error.to_string();
+    if let Some(data) = data {
+        append_client_log_in(data, "startup", error);
+        text.push_str(&format!(
+            "\n\nThis message is also in the client log in {}",
+            data.join("Logs").display()
+        ));
+    }
+    show(&text);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = app_context();
+    let identifier = context.config().identifier.clone();
+    if let Err(error) = prepare_client(&identifier) {
+        report_startup_failure(&identifier, &error);
+        std::process::exit(1);
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            bundled_dolphin::initialize()?;
-            ensure_dolphin_file_logging()?;
-            if test_player_number_from_args(std::env::args()).is_none() {
-                let legacy = client_directory()?;
-                let data = app.path().app_local_data_dir()?.join("Client");
-                migrate_client_data(&legacy, &data)?;
-                let bundled_configs = legacy.join(game_config::BUNDLED_ROOT_NAME);
-                let _ = CLIENT_PATHS.set(ClientPaths { data, bundled_configs });
-            }
+        .setup(|_app| {
             // Create the diagnostic file before the WebView starts. If WebKit itself fails during
             // initialization, relying on React's first effect would leave no client log at all.
             append_client_log("app", "native launcher initialized");
@@ -6095,7 +6145,7 @@ pub fn run() {
             export_client_logs,
             detect_connection_type
         ])
-        .build(app_context())
+        .build(context)
         .expect("error while building Brawlback client");
     app.run(|app, event| {
         if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
@@ -6115,6 +6165,19 @@ use rand::RngCore;
 #[cfg(test)]
 mod data_migration_tests {
     use super::*;
+
+    #[test]
+    fn startup_failure_is_logged_and_shown_instead_of_exiting_silently() {
+        let root = tempfile::tempdir().unwrap();
+        let mut shown = String::new();
+        report_startup_failure_at(Some(root.path()), "Could not find a complete Dolphin folder", |text| {
+            shown = text.to_string()
+        });
+        let log = fs::read_to_string(root.path().join("Logs/brawlback-client.log")).unwrap();
+        assert!(log.contains("[startup] Could not find a complete Dolphin folder"));
+        assert!(shown.contains("Could not find a complete Dolphin folder"));
+        assert!(shown.contains(&root.path().join("Logs").display().to_string()));
+    }
 
     #[test]
     fn dolphin_file_logging_is_enabled_for_a_fresh_cross_platform_profile() {
