@@ -739,6 +739,51 @@ impl GameConfigRoots {
             .map(|folder| local.join(folder))
             .find(|directory| directory.join(path).is_file())
     }
+
+    /// Finds the SD card for a bundled config and where an imported one should go.
+    /// Some releases don't ship the SD card, so the player has to bring their own. We keep it
+    /// in the client data folder's `GameConfigs` since updates wipe out the bundled configs.
+    pub fn bundled_sd_card(&self, key: &str) -> Result<BundledSdCard, String> {
+        for (folder, directory) in config_directories(&self.bundled)? {
+            let Ok(manifest) = read_manifest(&directory) else {
+                continue;
+            };
+            if manifest.effective_key().as_deref() != Some(key) {
+                continue;
+            }
+            let Some(GameConfigSdCard::Path(path)) = &manifest.sd_card else {
+                return Err(format!("The {key} game config does not use an SD card image"));
+            };
+            if !is_relative_inside(path) {
+                return Err(format!("The {key} game config names an invalid SD card path"));
+            }
+            let bundled = directory.join(path);
+            let current = if bundled.is_file() {
+                Some(bundled)
+            } else {
+                self.local_sd_directory(&folder, &manifest)
+                    .map(|directory| directory.join(path))
+            };
+            let import_target = self
+                .user
+                .with_file_name(BUNDLED_ROOT_NAME)
+                .join(&folder)
+                .join(path);
+            return Ok(BundledSdCard {
+                current,
+                import_target,
+            });
+        }
+        Err(format!("No bundled game config has the key {key}"))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundledSdCard {
+    /// The SD card the config is using right now, if there is one.
+    pub current: Option<PathBuf>,
+    /// Where we put the SD card when the player imports one.
+    pub import_target: PathBuf,
 }
 
 #[derive(Clone, Debug)]
@@ -1977,6 +2022,45 @@ mod tests {
         let launchers = root.join("Launcher");
         fs::create_dir_all(&launchers).expect("create launcher folder");
         GameConfigRoots::in_directory(root, Some(launchers))
+    }
+
+    #[test]
+    fn bundled_sd_card_is_imported_beside_the_user_configs() {
+        let root = test_root("bundled-sd");
+        let client = root.join("Client");
+        let roots = GameConfigRoots {
+            bundled: root.join("Resources"),
+            ..GameConfigRoots::in_directory(&client, None)
+        };
+        let brawl = write_config(
+            &roots.bundled,
+            "brawl",
+            serde_json::json!({
+                "schema_version": 2, "type": "brawl_mod", "name": "Brawl", "key": "brawl",
+                "game_id": "ID-Brawl Netplay Launcher", "revision": 0,
+                "launcher": { "bundled": "Brawl Netplay Launcher.dol" },
+                "base_disc": ["RSBE01"], "frame_boundary": "vi_begin_field",
+                "sd_card": "Brawl_V4.raw"
+            }),
+        );
+        let target = client.join("GameConfigs/brawl/Brawl_V4.raw");
+
+        let slot = roots.bundled_sd_card("brawl").expect("brawl SD slot");
+        assert_eq!(slot.current, None);
+        assert_eq!(slot.import_target, target);
+
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"imported").unwrap();
+        assert_eq!(roots.bundled_sd_card("brawl").unwrap().current, Some(target.clone()));
+
+        // If the release ships its own SD card, that one wins over the imported one.
+        fs::write(brawl.join("Brawl_V4.raw"), b"bundled").unwrap();
+        assert_eq!(
+            roots.bundled_sd_card("brawl").unwrap().current,
+            Some(brawl.join("Brawl_V4.raw"))
+        );
+        assert!(roots.bundled_sd_card("missing").is_err());
+        fs::remove_dir_all(root).expect("remove fixture");
     }
 
     fn write_config(root: &Path, folder: &str, manifest: serde_json::Value) -> PathBuf {

@@ -75,6 +75,9 @@ import {
   selectGameConfigFile,
   selectGameConfigImport,
   selectOtherGamesFolder,
+  bundledSdCardPath,
+  importBundledSdCard,
+  selectBundledSdCard,
   selectSetupFile,
   startPeerPing,
   stopDolphinMatch,
@@ -1321,6 +1324,17 @@ function App() {
     selectOtherGamesFolder,
     validateFile: validateSetupFile,
     subscribeFileDrop,
+    loadBrawlSd: () => bundledSdCardPath("brawl"),
+    selectBrawlSd: async () => {
+      const path = await selectBundledSdCard("brawl", "Brawl");
+      if (path) await reloadGameConfigs();
+      return path;
+    },
+    importBrawlSd: async (path) => {
+      const installed = await importBundledSdCard("brawl", path);
+      await reloadGameConfigs();
+      return installed;
+    },
   };
 
   const displayedError = formatErrorMessage(error);

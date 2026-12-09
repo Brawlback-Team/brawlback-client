@@ -73,9 +73,10 @@ export function SettingsDialog({
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [openingClientData, setOpeningClientData] = useState(false);
   const [openingUserFolder, setOpeningUserFolder] = useState(false);
+  const [selecting, setSelecting] = useState<SetupKind | "brawl-sd" | "other-games" | null>(null);
+  const [brawlSdPath, setBrawlSdPath] = useState("");
   const [exportingLogs, setExportingLogs] = useState(false);
   const [exportLogsOpen, setExportLogsOpen] = useState(false);
-  const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
   const { closing, finish } = useClosingTransition();
   const titleId = useId();
   const close = () => finish(onClose);
@@ -123,6 +124,28 @@ export function SettingsDialog({
     try {
       const selected = await files.selectFile(kind);
       if (selected) onChange(kind === "brawl" ? { ...settings, brawlIsoPath: selected } : { ...settings, projectPlusSdPath: selected });
+    } catch (reason) {
+      setActionError(String(reason));
+    } finally {
+      setSelecting(null);
+    }
+  }
+
+  useEffect(() => {
+    if (section !== "game-files") return;
+    let current = true;
+    files.loadBrawlSd()
+      .then((path) => { if (current) setBrawlSdPath(path ?? ""); })
+      .catch((reason) => { if (current) setActionError(String(reason)); });
+    return () => { current = false; };
+  }, [section]);
+
+  async function importBrawlSd() {
+    setActionError("");
+    setSelecting("brawl-sd");
+    try {
+      const installed = await files.selectBrawlSd();
+      if (installed) setBrawlSdPath(installed);
     } catch (reason) {
       setActionError(String(reason));
     } finally {
@@ -280,6 +303,13 @@ export function SettingsDialog({
                 placeholder="No fresh Project+ SD card selected"
                 busy={selecting === "project-plus"}
                 onChange={() => void selectGameFile("project-plus")}
+              />
+              <SettingsPathRow
+                label="Fresh Brawl SD card"
+                path={brawlSdPath}
+                placeholder="No Brawl SD card installed"
+                busy={selecting === "brawl-sd"}
+                onChange={() => void importBrawlSd()}
               />
               <SettingsPathRow
                 label="Other games folder"

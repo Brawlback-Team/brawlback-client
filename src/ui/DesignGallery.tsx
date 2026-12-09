@@ -9,7 +9,7 @@ import { UpdatesPanel } from "./UpdatesPanel";
 import { SettingsDialog, type GameConfigSettingsProps } from "./dialogs/SettingsDialog";
 import { GameSetup, type SetupCallbacks } from "./dialogs/SetupWizard";
 
-type Scenario = "play" | "play-hosting" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "lobby-invite" | "update" | "sign-in" | "register";
+type Scenario = "play" | "play-hosting" | "replays" | "settings" | "settings-configs" | "setup-iso" | "setup-brawl-sd" | "setup-sd" | "setup-games" | "create-lobby" | "password-lobby" | "challenge" | "lobby-invite" | "update" | "sign-in" | "register";
 
 const self: User = { id: "designer", username: "designer", display_name: "Designer Preview", email: "designer@example.com", country_code: "JP" };
 const users: User[] = [
@@ -126,6 +126,9 @@ const setupFiles: SetupCallbacks = {
   selectOtherGamesFolder: async () => null,
   validateFile: async (_kind, path) => path,
   subscribeFileDrop: async () => () => undefined,
+  loadBrawlSd: async () => "C:\\Brawlback\\GameConfigs\\brawl\\Brawl_V4.raw",
+  selectBrawlSd: async () => null,
+  importBrawlSd: async (path) => path,
 };
 
 /**
@@ -290,6 +293,7 @@ export function DesignGallery() {
       />
     )}
     {scenario === "setup-iso" && <GameSetup settings={{ ...settings, brawlIsoPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
+    {scenario === "setup-brawl-sd" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={{ ...setupFiles, loadBrawlSd: async () => null }} />}
     {scenario === "setup-sd" && <GameSetup settings={{ ...settings, projectPlusSdPath: "" }} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "setup-games" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" displayName={self.display_name} settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
@@ -309,6 +313,7 @@ export function DesignGallery() {
         <option value="settings">Settings</option>
         <option value="settings-configs">Settings: Configs</option>
         <option value="setup-iso">Setup: ISO</option>
+        <option value="setup-brawl-sd">Setup: Brawl SD</option>
         <option value="setup-sd">Setup: SD</option>
         <option value="setup-games">Setup: Games folder</option>
         <option value="create-lobby">Create lobby</option>
