@@ -87,6 +87,20 @@ export function writeClientLog(category: string, message: string): void {
   void invoke("write_client_log", { category, message }).catch(() => undefined);
 }
 
+/** Asks where to save the logs export; resolves to the path, or null if cancelled. */
+export async function chooseClientLogExportPath(): Promise<string | null> {
+  const destination = await save({
+    defaultPath: `brawlback-logs-${new Date().toISOString().slice(0, 10)}.log`,
+    filters: [{ name: "Log", extensions: ["log"] }],
+  });
+  if (!destination) return null;
+  return destination.toLowerCase().endsWith(".log") ? destination : `${destination}.log`;
+}
+
+export function exportClientLogs(destination: string, includeDolphinLogs: boolean): Promise<void> {
+  return invoke("export_client_logs", { destination, includeDolphinLogs });
+}
+
 export async function requestChallengeAttention(): Promise<void> {
   const currentWindow = getCurrentWindow();
   if (!(await currentWindow.isFocused())) {
