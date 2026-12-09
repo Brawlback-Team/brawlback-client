@@ -1,4 +1,4 @@
-# Brawlback Client (Private Dev)
+# Brawlback Client
 
 Desktop matchmaking and Dolphin launcher for Brawlback, built with Tauri, React, and TypeScript.
 
