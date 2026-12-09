@@ -103,6 +103,20 @@ export function clearDiscordIpc(): Promise<void> {
     });
 }
 
+/** Asks where to save the logs export; resolves to the path, or null if cancelled. */
+export async function chooseClientLogExportPath(): Promise<string | null> {
+  const destination = await save({
+    defaultPath: `brawlback-logs-${new Date().toISOString().slice(0, 10)}.log`,
+    filters: [{ name: "Log", extensions: ["log"] }],
+  });
+  if (!destination) return null;
+  return destination.toLowerCase().endsWith(".log") ? destination : `${destination}.log`;
+}
+
+export function exportClientLogs(destination: string, includeDolphinLogs: boolean): Promise<void> {
+  return invoke("export_client_logs", { destination, includeDolphinLogs });
+}
+
 export async function requestChallengeAttention(): Promise<void> {
   const currentWindow = getCurrentWindow();
   if (!(await currentWindow.isFocused())) {
@@ -288,6 +302,28 @@ export async function selectSetupFile(kind: SetupKind): Promise<string | null> {
   });
   if (typeof selected !== "string") return null;
   return validateSetupFile(kind, selected);
+}
+
+/** Gets the SD card a bundled config is using right now, or null if there isn't one. */
+export function bundledSdCardPath(configKey: string): Promise<string | null> {
+  return invoke<string | null>("bundled_sd_card_path", { configKey });
+}
+
+/** Copies an SD card (like vBrawl_V4.raw) to where the bundled config looks for it. */
+export function importBundledSdCard(configKey: string, path: string): Promise<string> {
+  return invoke<string>("import_bundled_sd_card", { configKey, path });
+}
+
+/** Lets the player pick a config's SD card and copies it in. Returns null if they cancel. */
+export async function selectBundledSdCard(configKey: string, gameName: string): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title: `Select a fresh ${gameName} SD card image`,
+    filters: [{ name: `${gameName} SD card image`, extensions: ["raw", "img"] }],
+  });
+  if (typeof selected !== "string") return null;
+  return importBundledSdCard(configKey, selected);
 }
 
 export function listGameConfigs(): Promise<GameConfigCatalog> {

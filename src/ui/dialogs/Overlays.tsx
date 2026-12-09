@@ -1,9 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import type { GameConfigExportProgress } from "../../app-model";
-import { Modal } from "./ModalBase";
+import { Modal, ModalHeader } from "./ModalBase";
 import { useModalDialog } from "./useModalDialog"; // Focus Trap
-import { AnimatedDots } from "../shared";
+import { AnimatedDots, SettingsToggle } from "../shared";
 
 function formatExportBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB"];
@@ -14,6 +14,37 @@ function formatExportBytes(bytes: number): string {
     unit += 1;
   }
   return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
+}
+
+export interface ExportLogsDialogProps {
+  onConfirm: (includeDolphinLogs: boolean) => void;
+  onClose: () => void;
+}
+
+export function ExportLogsDialog({ onConfirm, onClose }: ExportLogsDialogProps) {
+  const titleId = useId();
+  const [includeDolphinLogs, setIncludeDolphinLogs] = useState(true);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onConfirm(includeDolphinLogs);
+  }
+
+  return (
+    <Modal className="export-logs-dialog" labelledBy={titleId} onSubmit={submit} trapFocus onCancel={onClose}>
+      <ModalHeader title="Export logs" titleId={titleId} onClose={onClose} closeLabel="Close export logs" />
+      <SettingsToggle
+        label="Include Dolphin logs"
+        description="Dolphin's log and the process lifecycle log"
+        checked={includeDolphinLogs}
+        onChange={setIncludeDolphinLogs}
+      />
+      <footer>
+        <button type="button" className="secondary" onClick={onClose}>Cancel</button>
+        <button className="primary" type="submit">Continue</button>
+      </footer>
+    </Modal>
+  );
 }
 
 export interface ExportLockProps {

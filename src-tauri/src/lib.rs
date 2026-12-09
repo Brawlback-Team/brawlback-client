@@ -97,14 +97,18 @@ struct ClientRuntimeInfo {
     previous_update_error: Option<String>,
 }
 
-#[tauri::command]
-fn client_runtime_info() -> Result<ClientRuntimeInfo, String> {
+fn update_error_path() -> Result<PathBuf, String> {
     let executable = bundled_dolphin::client_path()?;
     let install_directory = executable
         .parent()
         .ok_or_else(|| "Could not locate the client installation directory".to_string())?;
-    let update_error_path = install_directory.join(".brawlback-update-error.txt");
-    let previous_update_error = fs::read_to_string(&update_error_path)
+    Ok(install_directory.join(".brawlback-update-error.txt"))
+}
+
+#[tauri::command]
+fn client_runtime_info() -> Result<ClientRuntimeInfo, String> {
+    let executable = bundled_dolphin::client_path()?;
+    let previous_update_error = fs::read_to_string(update_error_path()?)
         .ok()
         .and_then(|error| {
             error
@@ -2286,6 +2290,21 @@ mod replay_tests {
     }
 
     #[test]
+    fn export_sections_copy_present_files_and_mark_missing_ones() {
+        let root = tempfile::tempdir().unwrap();
+        let present = root.path().join("present.log");
+        fs::write(&present, "first line\nsecond line\n").unwrap();
+        let mut report = Vec::new();
+        write_export_section(&mut report, "Present", &present).unwrap();
+        write_export_section(&mut report, "Missing", &root.path().join("absent.log")).unwrap();
+        let text = String::from_utf8(report).unwrap();
+        assert!(text.contains("===== Present ("));
+        assert!(text.contains("first line\nsecond line\n"));
+        assert!(text.contains("===== Missing ("));
+        assert!(text.contains("(no file)"));
+    }
+
+    #[test]
     fn reads_recording_time_from_exported_replay_name() {
         assert_eq!(
             replay_recorded_at("Nyx 2026-10-11 20_45_44 rp_261011_2045_34.bin"),
@@ -3391,6 +3410,75 @@ async fn hash_disc(path: String) -> Result<String, String> {
 mod game_hash_tests {
     use super::*;
 
+    #[test]
+    fn brawl_sd_manifest_matches_its_pinned_vbrawl_release() {
+        // brawl-sd.json says which vBrawl release players get their SD card from. We ask GitHub
+        // for that exact release and make sure the size and SHA-256 we check imports against are
+        // the ones it actually publishes. This needs internet, which CI always has.
+        let manifest = brawl_sd_manifest().expect("Brawl SD manifest");
+        // I don't want this to live in some random folder we need to update, but want a fix for now.
+        // This should ideally live in the gameconfig, as it isn't brawl-specific
+        let raw: serde_json::Value =
+            serde_json::from_str(include_str!("../resources/brawl-sd.json")).unwrap();
+        let release = raw["release"].as_str().expect("brawl-sd.json needs a release link");
+        let file = raw["file"].as_str().expect("brawl-sd.json needs the SD card's file name");
+        let (repository, tag) = release
+            .strip_prefix("https://github.com/")
+            .and_then(|rest| rest.split_once("/releases/tag/"))
+            .expect("the release link should look like https://github.com/owner/repo/releases/tag/v1");
+
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .user_agent(concat!("Brawlback/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .unwrap();
+        let mut request = client
+            .get(format!("https://api.github.com/repos/{repository}/releases/tags/{tag}"))
+            .header("Accept", "application/vnd.github+json");
+        // A token isn't needed for a public repo, but it keeps CI clear of the anonymous rate limit.
+        if let Ok(token) = std::env::var("GH_TOKEN").or_else(|_| std::env::var("GITHUB_TOKEN")) {
+            request = request.bearer_auth(token);
+        }
+        let published: serde_json::Value = request
+            .send()
+            .and_then(reqwest::blocking::Response::error_for_status)
+            .and_then(reqwest::blocking::Response::json)
+            .unwrap_or_else(|error| panic!("couldn't read the {repository} {tag} release: {error}"));
+
+        let asset = published["assets"]
+            .as_array()
+            .and_then(|assets| assets.iter().find(|asset| asset["name"] == file))
+            .unwrap_or_else(|| panic!("the {tag} release has no {file}"));
+        assert_eq!(
+            asset["size"].as_u64(),
+            Some(manifest.size_bytes),
+            "{file} in {tag} is a different size than brawl-sd.json says"
+        );
+        assert_eq!(
+            asset["digest"].as_str(),
+            Some(format!("sha256:{}", manifest.sha256).as_str()),
+            "{file} in {tag} has a different SHA-256 than brawl-sd.json says"
+        );
+    }
+
+    #[test]
+    fn brawl_sd_manifest_is_well_formed() {
+        let manifest = brawl_sd_manifest().expect("Brawl SD manifest");
+        assert!(manifest.size_bytes > 0);
+        assert_eq!(manifest.sha256.len(), 64);
+        assert!(manifest.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert!(expected_sd_card("brawl").is_ok());
+        assert!(expected_sd_card("project-plus").is_err());
+
+        // A file that isn't the right size gets turned away before we bother hashing it.
+        let root = test_root("brawl-sd");
+        let wrong = root.join("vBrawl_V4.raw");
+        fs::write(&wrong, b"not an SD card").unwrap();
+        let error = check_sd_card_matches(&wrong, &manifest).unwrap_err();
+        assert!(error.contains("unexpected file size"), "{error}");
+        fs::remove_dir_all(root).expect("remove fixture");
+    }
+
     fn test_root(name: &str) -> PathBuf {
         let root =
             std::env::temp_dir().join(format!("brawlback-game-hash-{name}-{}", std::process::id()));
@@ -4357,16 +4445,25 @@ fn validate_brawl_iso(path: &Path) -> Result<String, String> {
     })
 }
 
+/// The SD card we expect a player to bring, so we can tell them right away if theirs is wrong.
 #[derive(Deserialize)]
-struct ProjectPlusSdManifest {
+struct SdCardManifest {
     name: String,
     size_bytes: u64,
     sha256: String,
 }
 
-fn project_plus_sd_manifest() -> Result<ProjectPlusSdManifest, String> {
+fn project_plus_sd_manifest() -> Result<SdCardManifest, String> {
     serde_json::from_str(include_str!("../resources/project-plus-sd.json"))
         .map_err(|error| format!("The bundled Project+ SD manifest is invalid: {error}"))
+}
+
+/// The vBrawl release we ship against. When vBrawl puts out a new SD card, update this file
+/// with the vBrawl_V4.raw size and SHA-256 from the release page. CI warns when they differ from
+/// the latest vBrawl release (scripts/Test-BrawlSdManifest.ps1).
+fn brawl_sd_manifest() -> Result<SdCardManifest, String> {
+    serde_json::from_str(include_str!("../resources/brawl-sd.json"))
+        .map_err(|error| format!("The bundled Brawl SD manifest is invalid: {error}"))
 }
 
 fn validate_project_plus_sd_path(path: &Path) -> Result<(), String> {
@@ -4387,7 +4484,11 @@ fn validate_project_plus_sd_path(path: &Path) -> Result<(), String> {
 
 fn validate_project_plus_sd(path: &Path) -> Result<(), String> {
     validate_project_plus_sd_path(path)?;
-    let manifest = project_plus_sd_manifest()?;
+    check_sd_card_matches(path, &project_plus_sd_manifest()?)
+}
+
+/// Checks the size first since that's quick, then the full SHA-256.
+fn check_sd_card_matches(path: &Path, manifest: &SdCardManifest) -> Result<(), String> {
     let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
     if metadata.len() != manifest.size_bytes {
         return Err(format!(
@@ -4418,6 +4519,89 @@ fn validate_setup_file_with_brawl_validator(
         _ => return Err("Unknown setup file type".into()),
     }
     Ok(selected.to_string_lossy().into_owned())
+}
+
+/// The SD card a bundled config expects the player to bring. Add a config here together with its
+/// manifest file to let players import that config's SD card.
+fn expected_sd_card(config_key: &str) -> Result<SdCardManifest, String> {
+    match config_key {
+        "brawl" => brawl_sd_manifest(),
+        _ => Err(format!("No SD card image is known for the {config_key} game config")),
+    }
+}
+
+/// Gets the SD card a bundled config is using right now, if there is one.
+#[tauri::command]
+async fn bundled_sd_card_path(config_key: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let slot = game_config_roots()?.bundled_sd_card(&config_key)?;
+        Ok(slot.current.map(|path| path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| format!("SD card lookup failed: {error}"))?
+}
+
+/// Takes an SD card the player picked (like a vBrawl_V4.raw from an older release) and copies it
+/// to where the bundled config looks for it, renamed to what the config expects.
+#[tauri::command]
+async fn import_bundled_sd_card(config_key: String, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = PathBuf::from(path.trim());
+        if !source.is_file() {
+            return Err("The selected SD card image does not exist".to_string());
+        }
+        if !has_sd_image_extension(&source) {
+            return Err("Select a .raw or .img SD card image".into());
+        }
+        // Make sure it's the SD card the config expects before we copy anything.
+        check_sd_card_matches(&source, &expected_sd_card(&config_key)?)?;
+        let slot = game_config_roots()?.bundled_sd_card(&config_key)?;
+        install_sd_image(&source, &slot.import_target)?;
+        let current = game_config_roots()?
+            .bundled_sd_card(&config_key)?
+            .current
+            .ok_or("The imported SD card image could not be found")?;
+        if current != slot.import_target {
+            return Err(format!(
+                "This client already includes an SD card image at {}",
+                current.display()
+            ));
+        }
+        Ok(current.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|error| format!("SD card import failed: {error}"))?
+}
+
+fn has_sd_image_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("raw") || value.eq_ignore_ascii_case("img"))
+}
+
+/// We copy to a temp file first so a failed copy doesn't leave half an SD card behind.
+fn install_sd_image(source: &Path, target: &Path) -> Result<(), String> {
+    if source
+        .canonicalize()
+        .ok()
+        .is_some_and(|source| target.canonicalize().ok().as_ref() == Some(&source))
+    {
+        return Ok(());
+    }
+    let directory = target
+        .parent()
+        .ok_or("The SD card destination has no parent folder")?;
+    fs::create_dir_all(directory)
+        .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
+    let temporary = directory.join(".sd-card-importing");
+    fs::copy(source, &temporary).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        format!("Could not copy the SD card image: {error}")
+    })?;
+    fs::rename(&temporary, target).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        format!("Could not install the SD card image at {}: {error}", target.display())
+    })
 }
 
 #[tauri::command]
@@ -4516,6 +4700,67 @@ fn open_system_directory(directory: &Path, label: &str) -> Result<(), String> {
 fn open_client_data_directory() -> Result<(), String> {
     let directory = client_directory()?;
     open_system_directory(&directory, "Brawlback user data")
+}
+
+fn write_export_section(report: &mut impl Write, label: &str, path: &Path) -> std::io::Result<()> {
+    writeln!(report, "\n===== {label} ({}) =====", path.display())?;
+    match fs::File::open(path) {
+        Ok(mut file) => {
+            std::io::copy(&mut file, report)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => writeln!(report, "(no file)")?,
+        Err(error) => writeln!(report, "(could not read: {error})")?,
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn export_client_logs(destination: String, include_dolphin_logs: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let mut sources = vec![(
+            "Brawlback client log".to_string(),
+            client_directory()?.join("Logs/brawlback-client.log"),
+        )];
+        let update_error = update_error_path()?;
+        if update_error.is_file() {
+            let modified = fs::metadata(&update_error)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|since_epoch| since_epoch.as_millis().to_string())
+                .unwrap_or_else(|| "unknown".to_string());
+            sources.push((
+                format!("Previous update error, last modified {modified} (unix ms)"),
+                update_error,
+            ));
+        }
+        if include_dolphin_logs {
+            let dolphin_logs = bundled_dolphin::user_directory()?.join("Logs");
+            sources.push(("Dolphin log".to_string(), dolphin_logs.join("dolphin.log")));
+            sources.push((
+                "Dolphin process lifecycle log".to_string(),
+                dolphin_logs.join("brawlback-process-lifecycle.log"),
+            ));
+        }
+        let destination = PathBuf::from(destination.trim());
+        let export_error = |error: std::io::Error| {
+            format!("Could not export logs to {}: {error}", destination.display())
+        };
+        let mut report = fs::File::create(&destination).map_err(&export_error)?;
+        writeln!(
+            report,
+            "Brawlback client {}\nPlatform: {}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS
+        )
+        .map_err(&export_error)?;
+        for (label, path) in &sources {
+            write_export_section(&mut report, label, path).map_err(&export_error)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("Log export failed: {error}"))?
 }
 
 fn set_ini_value(contents: &str, section: &str, key: &str, value: &str) -> String {
@@ -5814,6 +6059,8 @@ pub fn run() {
             test_player_number,
             save_client_state,
             validate_setup_file,
+            bundled_sd_card_path,
+            import_bundled_sd_card,
             validate_save_path,
             configure_dolphin,
             refresh_dolphin_game_list,
@@ -5845,6 +6092,8 @@ pub fn run() {
             detect_connection_type,
             set_discord_ipc,
             clear_discord_ipc
+            export_client_logs,
+            detect_connection_type
         ])
         .build(app_context())
         .expect("error while building Brawlback client");
