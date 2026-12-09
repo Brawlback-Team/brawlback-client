@@ -199,6 +199,7 @@ export interface ClientSettings {
   settingsDefaultsVersion: number;
   saveReplays: boolean;
   enableInGameChat: boolean;
+  enableDiscordRichPresence: boolean;
   disableProjectPlusMusic: boolean;
   enableDeepLogging: boolean;
   enableNetplayReplays: boolean;

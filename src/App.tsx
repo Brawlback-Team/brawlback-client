@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AuthenticationRequiredError, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
 import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, MatchProbe, ModerationCapabilities, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, ServerEvent, User } from "./types";
 import {
@@ -70,6 +70,8 @@ import {
   resolveGameHash,
   resolveMatchSessionConfig,
   saveClientState,
+  setDiscordIpc,
+  clearDiscordIpc,
   saveGameConfig,
   searchGameTitles,
   selectGameConfigFile,
@@ -188,6 +190,15 @@ function App() {
   const queueAttemptRef = useRef(0);
   const challengeAudioRef = useRef<HTMLAudioElement | null>(null);
 
+  const publishLauncherIpc = useCallback(() => {
+    if (!settingsRef.current.enableDiscordRichPresence) return;
+    void setDiscordIpc(
+      "Idle",
+      "In the Brawlback Client",
+      Math.floor(Date.now() / 1000),
+    );
+  }, []);
+
   useEffect(() => {
     writeClientLog("app", "launcher started");
     return () => {
@@ -199,6 +210,12 @@ function App() {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    if (!stateLoaded) return;
+    if (settings.enableDiscordRichPresence) publishLauncherIpc();
+    else void clearDiscordIpc();
+  }, [stateLoaded, settings.enableDiscordRichPresence, publishLauncherIpc]);
 
   useEffect(() => {
     playerFilterRef.current = playerFilter;
@@ -224,10 +241,12 @@ function App() {
     }).catch((reason) => setError(`Could not monitor Dolphin status: ${String(reason)}`));
     void subscribeDolphinExit((payload) => {
       if (payload.matchId.startsWith("replay-")) {
+        publishLauncherIpc();
         if (payload.result !== "normal") setError(`Replay playback ended unexpectedly${payload.exitCode === null ? "" : ` (code ${payload.exitCode})`}`);
         return;
       }
       if (payload.matchId.startsWith("offline-")) {
+        publishLauncherIpc();
         if (offlineLaunchIdRef.current === payload.matchId) offlineLaunchIdRef.current = "";
         setOfflineLaunchState("idle");
         if (payload.result !== "normal" && payload.result !== "cancelled")
@@ -235,6 +254,7 @@ function App() {
         return;
       }
       if (payload.result === "restart") return;
+      publishLauncherIpc();
       launchedMatchesRef.current.delete(payload.matchId);
       if (payload.result === "cancelled") {
         setMatch((current) => current?.match_id === payload.matchId ? null : current);
@@ -337,6 +357,7 @@ function App() {
           settingsDefaultsVersion: state.settings?.settingsDefaultsVersion ?? defaultSettings.settingsDefaultsVersion,
           saveReplays: state.settings?.saveReplays ?? defaultSettings.saveReplays,
           enableInGameChat: state.settings?.enableInGameChat ?? defaultSettings.enableInGameChat,
+          enableDiscordRichPresence: state.settings?.enableDiscordRichPresence ?? defaultSettings.enableDiscordRichPresence,
           disableProjectPlusMusic: state.settings?.disableProjectPlusMusic ?? defaultSettings.disableProjectPlusMusic,
           enableDeepLogging: state.settings?.enableDeepLogging ?? defaultSettings.enableDeepLogging,
           enableNetplayReplays: state.settings?.enableNetplayReplays ?? defaultSettings.enableNetplayReplays,
@@ -1143,6 +1164,10 @@ function App() {
     setError("");
     try {
       await launchDolphinMatch(ticket, settingsRef.current, launchFiles(ticket.game));
+      if (settingsRef.current.enableDiscordRichPresence) {
+        const currentGameName = gameDefinitionsRef.current.get(ticket.game)?.name ?? ticket.game;
+        void setDiscordIpc(`Playing ${currentGameName}`, "In an online match", Math.floor(Date.now() / 1000));
+      }
     } catch (reason) {
       launchedMatchesRef.current.delete(ticket.match_id);
       setLaunchState("failed");
@@ -1158,6 +1183,9 @@ function App() {
       const launchId = await launchOfflineGame(queueGame, settingsRef.current, launchFiles(queueGame));
       offlineLaunchIdRef.current = launchId;
       setOfflineLaunchState("running");
+      if (settingsRef.current.enableDiscordRichPresence) {
+        void setDiscordIpc(`Playing ${gameName(queueGame, gameOptions)}`, "In offline mode", Math.floor(Date.now() / 1000));
+      }
     } catch (reason) {
       setOfflineLaunchState("idle");
       setError(`Could not start offline game: ${String(reason)}`);
@@ -1215,6 +1243,9 @@ function App() {
     setError("");
     try {
       await launchReplay(replay, settingsRef.current, launchFiles(replay.gameKey));
+      if (settingsRef.current.enableDiscordRichPresence) {
+        void setDiscordIpc("Watching a replay", gameName(replay.gameKey, gameOptions), Math.floor(Date.now() / 1000));
+      }
     } catch (reason) {
       setError(`Could not play replay: ${String(reason)}`);
     }

@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager, State};
+use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 
 mod game_config;
 mod game_titles;
@@ -897,6 +898,8 @@ struct ClientSettings {
     save_replays: bool,
     #[serde(default = "default_enable_in_game_chat")]
     enable_in_game_chat: bool,
+    #[serde(default = "default_enable_discord_rich_presence")]
+    enable_discord_rich_presence: bool,
     #[serde(default)]
     disable_project_plus_music: bool,
     #[serde(default = "default_enable_deep_logging")]
@@ -947,6 +950,10 @@ fn default_save_replays() -> bool {
 }
 
 fn default_enable_in_game_chat() -> bool {
+    true
+}
+
+fn default_enable_discord_rich_presence() -> bool {
     true
 }
 
@@ -1057,6 +1064,7 @@ impl Default for ClientSettings {
             settings_defaults_version: CLIENT_SETTINGS_DEFAULTS_VERSION,
             save_replays: default_save_replays(),
             enable_in_game_chat: default_enable_in_game_chat(),
+            enable_discord_rich_presence: true,
             disable_project_plus_music: false,
             enable_deep_logging: default_enable_deep_logging(),
             enable_netplay_replays: default_enable_netplay_replays(),
@@ -5942,6 +5950,80 @@ fn app_context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
 
+
+/// Discord Rich Presence code
+#[derive(Default)]
+struct DiscordIpcState(Mutex<Option<DiscordIpcClient>>);
+
+#[tauri::command]
+async fn set_discord_ipc(
+    state: State<'_, DiscordIpcState>,
+    details: String,
+    activity_state: String,
+    started_at: i64,
+) -> Result<(), String> {
+    let Some(client_id) = option_env!("BRAWLBACK_DISCORD_CLIENT_ID") else {
+        append_client_log(
+            "discord",
+            "RPC was requested, but BRAWLBACK_DISCORD_CLIENT_ID was not set at build time",
+        );
+        return Ok(());
+    };
+    let client_id = client_id.trim();
+    if client_id.is_empty() {
+        append_client_log("discord", "RPC is disabled because the Discord application ID is empty");
+        return Ok(());
+    }
+    if !client_id.chars().all(|character| character.is_ascii_digit()) {
+        let message = "BRAWLBACK_DISCORD_CLIENT_ID must contain only decimal digits";
+        append_client_log("discord", message);
+        return Err(message.into());
+    }
+
+    let mut guard = state.0.lock().map_err(|_| "Discord RPC state is unavailable".to_string())?;
+    if guard.is_none() {
+        let mut client = DiscordIpcClient::new(client_id);
+        if let Err(error) = client.connect() {
+            let message = format!("Could not connect to the Discord desktop RPC service: {error:?}");
+            append_client_log("discord", &message);
+            return Err(message);
+        }
+        append_client_log("discord", "Connected to the Discord desktop RPC service");
+        *guard = Some(client);
+    }
+
+    let payload = activity::Activity::new()
+        .details(details.chars().take(128).collect::<String>())
+        .state(activity_state.chars().take(128).collect::<String>())
+        .timestamps(activity::Timestamps::new().start(started_at));
+
+    let result = match guard.as_mut() {
+        Some(client) => client.set_activity(payload),
+        None => return Err("Discord RPC connection was not initialized".into()),
+    };
+    if let Err(error) = result {
+        let message = format!("Could not publish Discord Rich Presence activity: {error:?}");
+        append_client_log("discord", &message);
+        if let Some(mut client) = guard.take() {
+            let _ = client.close();
+        }
+        return Err(message);
+    }
+    append_client_log("discord", "Rich Presence activity successfully published");
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_discord_ipc(state: State<'_, DiscordIpcState>) -> Result<(), String> {
+    let mut guard = state.0.lock().map_err(|_| "Discord IPC state is unavailable".to_string())?;
+    if let Some(mut client) = guard.take() {
+        let _ = client.clear_activity();
+        let _ = client.close();
+    }
+    append_client_log("discord", "Rich Presence cleared");
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -5962,6 +6044,7 @@ pub fn run() {
             Ok(())
         })
         .manage(DolphinProcessState::default())
+        .manage(DiscordIpcState::default())
         .manage(updater::UpdateState::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -6006,6 +6089,9 @@ pub fn run() {
             start_peer_ping,
             client_runtime_info,
             write_client_log,
+            detect_connection_type,
+            set_discord_ipc,
+            clear_discord_ipc,
             export_client_logs,
             detect_connection_type
         ])
@@ -6014,7 +6100,12 @@ pub fn run() {
     app.run(|app, event| {
         if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
             if code.is_none() && updater::install_on_close(app) { api.prevent_exit(); }
-            else { stop_active_dolphin_for_client_exit(app); }
+            else {
+                if let Some(ipc) = app.try_state::<DiscordIpcState>() {
+                    let _ = clear_discord_ipc(ipc);
+                }
+                stop_active_dolphin_for_client_exit(app);
+            }
         }
     });
 }

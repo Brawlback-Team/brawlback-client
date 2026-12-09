@@ -239,6 +239,7 @@ export const defaultSettings: ClientSettings = {
   settingsDefaultsVersion: 3,
   saveReplays: true,
   enableInGameChat: true,
+  enableDiscordRichPresence: true,
   disableProjectPlusMusic: false,
   enableDeepLogging: false,
   enableNetplayReplays: true,

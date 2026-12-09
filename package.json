@@ -14,7 +14,9 @@
     "test:locale": "node --test scripts/test-locale.mjs",
     "check:ui-boundary": "node scripts/check-ui-boundary.mjs",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:debug-ui": "vite build --configLoader runner --sourcemap inline --minify false",
+    "tauri:debug": "tauri build --debug --no-bundle --config src-tauri/tauri.debug.conf.json && node scripts/run-debug-client.mjs"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.0",
