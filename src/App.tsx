@@ -1146,7 +1146,8 @@ function App() {
     try {
       await launchDolphinMatch(ticket, settingsRef.current, launchFiles(ticket.game));
       if (settingsRef.current.enableDiscordRichPresence) {
-        void setDiscordIpc(`Playing ${gameName(ticket.game, gameOptions)}`, "In an online match", Math.floor(Date.now() / 1000));
+        const currentGameName = gameDefinitionsRef.current.get(ticket.game)?.name ?? ticket.game;
+        void setDiscordIpc(`Playing ${currentGameName}`, "In an online match", Math.floor(Date.now() / 1000));
       }
     } catch (reason) {
       launchedMatchesRef.current.delete(ticket.match_id);
