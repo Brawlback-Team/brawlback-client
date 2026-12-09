@@ -78,12 +78,24 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install p7zip
 
+      - name: Check the expected Brawl SD card against the vBrawl release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path vbrawl-release -Force | Out-Null
+          gh api repos/djpvstv/vBrawl/releases/latest > vbrawl-release/release.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/Test-BrawlSdManifest.ps1 -ReleaseJsonPath vbrawl-release/release.json | Out-Null
+
       - name: Build application
         run: npm run tauri -- build --target "${{ matrix.target }}" -- --locked
 
       - name: Test Rust
         env:
           MACOSX_DEPLOYMENT_TARGET: "10.13"
+          # A Rust test checks brawl-sd.json against whatever is pinned, not the latest on the brawl repo
+          GH_TOKEN: ${{ github.token }}
         run: >-
           cargo test --locked --release --target "${{ matrix.target }}"
           --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml -- --test-threads=1
@@ -93,7 +105,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release download --repo djpvstv/vBrawl --pattern gameconfig.7z --pattern Launcher.7z --dir vbrawl-release
+          # The same release the expected SD card was read from before the build.
+          $tag = (Get-Content -LiteralPath vbrawl-release/release.json -Raw | ConvertFrom-Json).tag_name
+          gh release download $tag --repo djpvstv/vBrawl --pattern gameconfig.7z --pattern Launcher.7z --dir vbrawl-release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path -LiteralPath vbrawl-release/gameconfig.7z -PathType Leaf)) {
             throw 'The vBrawl release is missing gameconfig.7z'

@@ -43,7 +43,9 @@ import {
   detectConnectionType,
   deleteGameConfig,
   cancelGameConfigExport,
+  chooseClientLogExportPath,
   chooseGameConfigExportPath,
+  exportClientLogs,
   exportGameConfig,
   preventWindowClose,
   subscribeGameConfigExportProgress,
@@ -75,6 +77,9 @@ import {
   selectGameConfigFile,
   selectGameConfigImport,
   selectOtherGamesFolder,
+  bundledSdCardPath,
+  importBundledSdCard,
+  selectBundledSdCard,
   selectSetupFile,
   startPeerPing,
   stopDolphinMatch,
@@ -196,11 +201,8 @@ function App() {
 
   useEffect(() => {
     writeClientLog("app", "launcher started");
-    const challengeAudio = new Audio("/audio/brawlback-challenge.mp3");
-    challengeAudio.preload = "auto";
-    challengeAudioRef.current = challengeAudio;
     return () => {
-      challengeAudio.pause();
+      challengeAudioRef.current?.pause();
       challengeAudioRef.current = null;
     };
   }, []);
@@ -319,14 +321,24 @@ function App() {
   useEffect(() => {
     let disposed = false;
     const minimumBootDisplay = new Promise<void>((resolve) => window.setTimeout(resolve, 800));
+    writeClientLog("boot", "loading client state");
     const stateLoad = Promise.all([
-      loadClientState().catch((reason) => {
+      loadClientState().then((state) => {
+        writeClientLog("boot", "load_client_state resolved");
+        return state;
+      }).catch((reason) => {
         throw new Error(`Could not load local client settings: ${String(reason)}`);
       }),
-      testServerOverride().catch((reason) => {
+      testServerOverride().then((value) => {
+        writeClientLog("boot", "test_server_override resolved");
+        return value;
+      }).catch((reason) => {
         throw new Error(`Could not read the local test-server override: ${String(reason)}`);
       }),
-      testPlayerNumber().catch((reason) => {
+      testPlayerNumber().then((value) => {
+        writeClientLog("boot", "test_player_number resolved");
+        return value;
+      }).catch((reason) => {
         throw new Error(`Could not read the local test player: ${String(reason)}`);
       }),
     ])
@@ -395,8 +407,12 @@ function App() {
         localStorage.removeItem("brawlback.settings");
 
       })
-      .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason) => {
+        writeClientLog("boot", `failed: ${String(reason)}`);
+        setError(reason instanceof Error ? reason.message : String(reason));
+      });
     void Promise.all([stateLoad, minimumBootDisplay]).then(() => {
+      writeClientLog("boot", "boot gate passed");
       if (!disposed) setStateLoaded(true);
     });
     return () => { disposed = true; };
@@ -1126,13 +1142,16 @@ function App() {
 
   /** Plays the alert sound and flashes the taskbar for something the player needs to answer. */
   function alertPlayer(source: string) {
-    const challengeAudio = challengeAudioRef.current;
-    if (challengeAudio) {
-      challengeAudio.currentTime = 0;
-      void challengeAudio.play().catch((reason) => {
-        writeClientLog(source, `could not play alert: ${String(reason)}`);
-      });
+    if (!challengeAudioRef.current) {
+      const challengeAudio = new Audio("/audio/brawlback-challenge.mp3");
+      challengeAudio.preload = "auto";
+      challengeAudioRef.current = challengeAudio;
     }
+    const challengeAudio = challengeAudioRef.current;
+    challengeAudio.currentTime = 0;
+    void challengeAudio.play().catch((reason) => {
+      writeClientLog(source, `could not play alert: ${String(reason)}`);
+    });
     void requestChallengeAttention().catch((reason) => {
       writeClientLog(source, `could not request taskbar attention: ${String(reason)}`);
     });
@@ -1236,6 +1255,11 @@ function App() {
     if (activeView === "replays") void refreshReplays();
   }, [activeView]);
 
+  async function exportClientLogsToFile(includeDolphinLogs: boolean) {
+    const destination = await chooseClientLogExportPath();
+    if (destination) await exportClientLogs(destination, includeDolphinLogs);
+  }
+
   const gameDefinitions = useMemo(() => buildGameDefinitions(gameConfigCatalog, dolphinGames), [gameConfigCatalog, dolphinGames]);
   const gameDefinitionMap = useMemo(() => new Map(gameDefinitions.map((definition) => [definition.id, definition])), [gameDefinitions]);
   const gameOptions = useMemo<ReadonlyArray<GameOption>>(
@@ -1331,6 +1355,17 @@ function App() {
     selectOtherGamesFolder,
     validateFile: validateSetupFile,
     subscribeFileDrop,
+    loadBrawlSd: () => bundledSdCardPath("brawl"),
+    selectBrawlSd: async () => {
+      const path = await selectBundledSdCard("brawl", "Brawl");
+      if (path) await reloadGameConfigs();
+      return path;
+    },
+    importBrawlSd: async (path) => {
+      const installed = await importBundledSdCard("brawl", path);
+      await reloadGameConfigs();
+      return installed;
+    },
   };
 
   const displayedError = formatErrorMessage(error);
@@ -1378,7 +1413,7 @@ function App() {
     {updatePanel}
     {showCreateLobby && <CreateLobbyDialog defaultGame={queueGame} displayName={user?.display_name ?? "Player"} settings={settings} games={gameOptions} isAvailable={isGameAvailable} onSubmit={createGameLobby} onClose={() => setShowCreateLobby(false)} />}
     {passwordLobby && <PasswordLobbyDialog lobby={passwordLobby} onJoin={(password) => joinGameLobby(passwordLobby, password)} onClose={() => setPasswordLobby(null)} />}
-    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onOpenClientDataFolder={openClientDataFolder} onOpenDolphinUserFolder={openDolphinUserFolder} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
+    {user && showSettings && <SettingsDialog user={user} initialSection={settingsSection} settings={settings} onOpenClientDataFolder={openClientDataFolder} onOpenDolphinUserFolder={openDolphinUserFolder} onExportLogs={exportClientLogsToFile} onChange={setSettings} onUpdateProfile={updateUserProfile} onOpenGravatar={() => openExternalUrl("https://gravatar.com/profile")} onClose={() => setShowSettings(false)} onConfigureDolphin={configureDolphin} onSelectOtherGamesFolder={selectOtherGamesFolder} files={setupCallbacks} gameConfigs={{ catalog: gameConfigCatalog, dolphinGames, callbacks: gameConfigCallbacks }} />}
     {showSetup && <GameSetup settings={settings} onChange={setSettings} onClose={() => setShowSetup(false)} files={setupCallbacks} />}
     {exporting && <ExportLock name={exporting.name} withFiles={exporting.withFiles} progress={exporting.progress} cancelling={Boolean(exporting.cancelling)} onCancel={exporting.withFiles ? () => {
       exportCancelled.current = true;

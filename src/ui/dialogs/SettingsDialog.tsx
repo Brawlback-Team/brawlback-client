@@ -5,6 +5,7 @@ import type { AspectRatio, BrawlControllerAction, ClientSettings, ControllerType
 import { countries } from "../../countries";
 import { GameConfigSettings, type GameConfigCallbacks } from "../GameConfigSettings";
 import { Modal, ModalHeader, useClosingTransition } from "./ModalBase";
+import { ExportLogsDialog } from "./Overlays";
 import type { SetupCallbacks } from "./SetupWizard";
 import { AnimatedDots, Icon, SettingsToggle, ThemeToggle, UserAvatar, type IconName } from "../shared";
 
@@ -29,6 +30,7 @@ export interface SettingsDialogProps {
   settings: ClientSettings;
   onOpenClientDataFolder: () => Promise<void>;
   onOpenDolphinUserFolder: () => Promise<void>;
+  onExportLogs: (includeDolphinLogs: boolean) => Promise<void>;
   onChange: (settings: ClientSettings) => void;
   onUpdateProfile: (changes: ProfileChanges) => Promise<void>;
   onOpenGravatar: () => Promise<void>;
@@ -56,6 +58,7 @@ export function SettingsDialog({
   settings,
   onOpenClientDataFolder,
   onOpenDolphinUserFolder,
+  onExportLogs,
   onChange,
   onUpdateProfile,
   onOpenGravatar,
@@ -70,7 +73,10 @@ export function SettingsDialog({
   const [openingDolphin, setOpeningDolphin] = useState(false);
   const [openingClientData, setOpeningClientData] = useState(false);
   const [openingUserFolder, setOpeningUserFolder] = useState(false);
-  const [selecting, setSelecting] = useState<SetupKind | "other-games" | null>(null);
+  const [selecting, setSelecting] = useState<SetupKind | "brawl-sd" | "other-games" | null>(null);
+  const [brawlSdPath, setBrawlSdPath] = useState("");
+  const [exportingLogs, setExportingLogs] = useState(false);
+  const [exportLogsOpen, setExportLogsOpen] = useState(false);
   const { closing, finish } = useClosingTransition();
   const titleId = useId();
   const close = () => finish(onClose);
@@ -103,12 +109,43 @@ export function SettingsDialog({
     finally { setOpeningClientData(false); }
   }
 
+  async function exportLogs(includeDolphinLogs: boolean) {
+    setExportLogsOpen(false);
+    setActionError("");
+    setExportingLogs(true);
+    try { await onExportLogs(includeDolphinLogs); }
+    catch (reason) { setActionError(String(reason)); }
+    finally { setExportingLogs(false); }
+  }
+
   async function selectGameFile(kind: SetupKind) {
     setActionError("");
     setSelecting(kind);
     try {
       const selected = await files.selectFile(kind);
       if (selected) onChange(kind === "brawl" ? { ...settings, brawlIsoPath: selected } : { ...settings, projectPlusSdPath: selected });
+    } catch (reason) {
+      setActionError(String(reason));
+    } finally {
+      setSelecting(null);
+    }
+  }
+
+  useEffect(() => {
+    if (section !== "game-files") return;
+    let current = true;
+    files.loadBrawlSd()
+      .then((path) => { if (current) setBrawlSdPath(path ?? ""); })
+      .catch((reason) => { if (current) setActionError(String(reason)); });
+    return () => { current = false; };
+  }, [section]);
+
+  async function importBrawlSd() {
+    setActionError("");
+    setSelecting("brawl-sd");
+    try {
+      const installed = await files.selectBrawlSd();
+      if (installed) setBrawlSdPath(installed);
     } catch (reason) {
       setActionError(String(reason));
     } finally {
@@ -269,6 +306,13 @@ export function SettingsDialog({
                 onChange={() => void selectGameFile("project-plus")}
               />
               <SettingsPathRow
+                label="Fresh Brawl SD card"
+                path={brawlSdPath}
+                placeholder="No Brawl SD card installed"
+                busy={selecting === "brawl-sd"}
+                onChange={() => void importBrawlSd()}
+              />
+              <SettingsPathRow
                 label="Other games folder"
                 path={settings.otherGamesPath}
                 placeholder="No additional games folder selected"
@@ -318,11 +362,20 @@ export function SettingsDialog({
                 </span>
                 <Icon name="chevron-right" className="settings-action-arrow" />
               </button>
+              <button className="settings-action" disabled={exportingLogs} onClick={() => setExportLogsOpen(true)}>
+                <Icon name="files" className="settings-action-icon" />
+                <span>
+                  <strong>{exportingLogs ? <>Exporting<AnimatedDots /></> : "Export Logs"}</strong>
+                  <small>Save the client and Dolphin logs to one text file for bug reports</small>
+                </span>
+                <Icon name="chevron-right" className="settings-action-arrow" />
+              </button>
               <div className="settings-debug-meta">
                 <small>Client v{clientVersion}</small>
               </div>
             </>
           )}
+          {exportLogsOpen && <ExportLogsDialog onConfirm={(includeDolphinLogs) => void exportLogs(includeDolphinLogs)} onClose={() => setExportLogsOpen(false)} />}
           {actionError && <p className="error">{actionError}</p>}
         </section>
       </div>
