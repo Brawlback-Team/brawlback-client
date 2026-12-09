@@ -6091,7 +6091,7 @@ pub fn run() {
             write_client_log,
             detect_connection_type,
             set_discord_ipc,
-            clear_discord_ipc
+            clear_discord_ipc,
             export_client_logs,
             detect_connection_type
         ])
