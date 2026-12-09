@@ -894,7 +894,7 @@ struct ClientSettings {
     save_replays: bool,
     #[serde(default = "default_enable_in_game_chat")]
     enable_in_game_chat: bool,
-    #[serde(default)]
+    #[serde(default = "default_enable_discord_rich_presence")]
     enable_discord_rich_presence: bool,
     #[serde(default)]
     disable_project_plus_music: bool,
@@ -946,6 +946,10 @@ fn default_save_replays() -> bool {
 }
 
 fn default_enable_in_game_chat() -> bool {
+    true
+}
+
+fn default_enable_discord_rich_presence() -> bool {
     true
 }
 
@@ -5707,7 +5711,7 @@ fn app_context() -> tauri::Context<tauri::Wry> {
 struct DiscordIpcState(Mutex<Option<DiscordIpcClient>>);
 
 #[tauri::command]
-fn set_discord_ipc(
+async fn set_discord_ipc(
     state: State<'_, DiscordIpcState>,
     details: String,
     activity_state: String,

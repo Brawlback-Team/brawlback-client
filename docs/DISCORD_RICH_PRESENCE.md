@@ -1,6 +1,6 @@
 # Discord Rich Presence
 
-Discord Rich Presence is **opt-in** by default! You can enable it in **Settings → Netplay → Discord Rich Presence**
+Discord Rich Presence is **turned on** by default! You can enable it in **Settings → Netplay → Discord Rich Presence**
 
 The Rust backend uses the `discord-rich-presence` crate. If Discord is not running, connection failures are logged and the launcher continues normally. No Discord account login is required in the Brawlback client itself!
 
