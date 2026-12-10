@@ -221,6 +221,7 @@ fn try_vps_windows_update(
     if candidate <= current {
         return Some(ResolvedUpdate::Current);
     }
+    crate::vps_release::verify_signature(&vps, crate::vps_release::UPDATE_PUBLIC_KEY).ok()?;
     let parsed_url = reqwest::Url::parse(&vps.download_url).ok()?;
     let client = crate::vps_release::client_for_url(&parsed_url, Duration::from_secs(600)).ok()?;
     Some(ResolvedUpdate::Download {
@@ -493,10 +494,10 @@ mod tests {
         assert!(
             try_vps_windows_update(Some(&server_url), "0.1.40", "windows", "aarch64").is_none()
         );
-        assert!(matches!(
-            try_vps_windows_update(Some(&server_url), "0.1.40", "windows", "x86_64"),
-            Some(ResolvedUpdate::Download { .. })
-        ));
+        // This manifest isn't signed, so the client must refuse to download it.
+        assert!(
+            try_vps_windows_update(Some(&server_url), "0.1.40", "windows", "x86_64").is_none()
+        );
         assert!(matches!(
             try_vps_windows_update(Some(&server_url), "0.2.0", "windows", "x86_64"),
             Some(ResolvedUpdate::Current)

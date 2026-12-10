@@ -13,6 +13,7 @@ pub struct VpsRelease {
     pub sha256: String,
     pub size: u64,
     pub download_url: String,
+    pub signature: String,
 }
 
 #[derive(Deserialize)]
@@ -23,6 +24,33 @@ struct RawManifest {
     sha256: String,
     size: u64,
     download_url: String,
+    #[serde(default)]
+    signature: String,
+}
+
+/// The key that signs server-hosted updates, as base64 of the raw 32-byte Ed25519 public key.
+/// Builds made without one never install updates from the server, because anyone who could
+/// point the client at their own server could otherwise hand it any program they like.
+pub const UPDATE_PUBLIC_KEY: Option<&str> = option_env!("BRAWLBACK_UPDATE_PUBLIC_KEY");
+
+/// Checks the release's signature. The signed text is "<version> <sha256>", so a signature
+/// can't be reused for a different file or to pass an old build off as a newer version.
+pub fn verify_signature(release: &VpsRelease, public_key: Option<&str>) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let public_key = public_key
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .ok_or("This build has no update signing key")?;
+    let key = STANDARD
+        .decode(public_key)
+        .map_err(|_| "Invalid update signing key".to_string())?;
+    let signature = STANDARD
+        .decode(release.signature.trim())
+        .map_err(|_| "Invalid VPS release signature".to_string())?;
+    let message = format!("{} {}", release.version, release.sha256);
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(message.as_bytes(), &signature)
+        .map_err(|_| "VPS release signature does not match".to_string())
 }
 
 pub fn is_loopback_host(url: &Url) -> bool {
@@ -130,6 +158,7 @@ fn validate_manifest(base: &Url, raw: RawManifest) -> Result<VpsRelease, String>
         sha256,
         size: raw.size,
         download_url: resolved.to_string(),
+        signature: raw.signature,
     })
 }
 
@@ -205,6 +234,7 @@ mod tests {
                 sha256: hash.clone(),
                 size: 1024,
                 download_url: "https://evil.example/payload.zip".into(),
+                signature: String::new(),
             }
         )
         .is_err());
@@ -216,8 +246,34 @@ mod tests {
                 sha256: hash,
                 size: 1024,
                 download_url: "/downloads/not-a-zip.exe".into(),
+                signature: String::new(),
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn accepts_only_releases_signed_by_the_update_key() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let key = STANDARD.encode(pair.public_key().as_ref());
+        let mut release = VpsRelease {
+            version: "0.1.41".into(),
+            filename: "brawlback-latest-windows-x64.zip".into(),
+            sha256: "c".repeat(64),
+            size: 1024,
+            download_url: "https://mm.brawlback.gg/downloads/brawlback-latest-windows-x64.zip".into(),
+            signature: String::new(),
+        };
+        release.signature =
+            STANDARD.encode(pair.sign(format!("0.1.41 {}", "c".repeat(64)).as_bytes()).as_ref());
+        assert!(verify_signature(&release, Some(&key)).is_ok());
+        assert!(verify_signature(&release, None).is_err());
+
+        // Same signature, but claiming a newer version than the one that was signed.
+        release.version = "9.0.0".into();
+        assert!(verify_signature(&release, Some(&key)).is_err());
     }
 }

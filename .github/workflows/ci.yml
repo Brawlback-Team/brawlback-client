@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 60
     env:
       BRAWLBACK_DISCORD_CLIENT_ID: ${{ vars.DISCORD_CLIENT_ID }}
+      BRAWLBACK_UPDATE_PUBLIC_KEY: ${{ vars.BRAWLBACK_UPDATE_PUBLIC_KEY }}
 
     strategy:
       fail-fast: false
