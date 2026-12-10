@@ -345,6 +345,10 @@ function App() {
       .then(async ([state, localServerOverride, localTestPlayer]) => {
         testServerOverrideRef.current = localServerOverride;
         const loadedSettings: ClientSettings = {
+          // These are old server addresses people might still have saved. If the saved address
+          // is one of them, we swap it for the current default so everyone ends up on the same
+          // server. Keep old entries here, since removing one would leave anyone who still has
+          // it saved stuck on it.
           serverUrl: localServerOverride ?? ([
             "",
             "ws://127.0.0.1:8080",

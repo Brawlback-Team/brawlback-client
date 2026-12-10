@@ -264,7 +264,7 @@ mod tests {
             filename: "brawlback-latest-windows-x64.zip".into(),
             sha256: "c".repeat(64),
             size: 1024,
-            download_url: "https://15.204.91.26/downloads/brawlback-latest-windows-x64.zip".into(),
+            download_url: "https://mm.brawlback.gg/downloads/brawlback-latest-windows-x64.zip".into(),
             signature: String::new(),
         };
         release.signature =
