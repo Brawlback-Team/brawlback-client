@@ -50,7 +50,8 @@ fn append_client_log(category: &str, message: &str) {
     append_client_log_in(&directory, category, message);
 }
 
-fn append_client_log_in(directory: &Path, category: &str, message: &str) {
+/// Returns whether the line was written.
+fn append_client_log_in(directory: &Path, category: &str, message: &str) -> bool {
     let sanitize = |value: &str, maximum: usize| {
         value
             .chars()
@@ -63,25 +64,27 @@ fn append_client_log_in(directory: &Path, category: &str, message: &str) {
     };
     let log_directory = directory.join("Logs");
     if fs::create_dir_all(&log_directory).is_err() {
-        return;
+        return false;
     }
     let _guard = CLIENT_LOG_LOCK.get_or_init(|| Mutex::new(())).lock().ok();
     let timestamp_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
-    if let Ok(mut file) = OpenOptions::new()
+    let Ok(mut file) = OpenOptions::new()
         .create(true)
         .append(true)
         .open(log_directory.join("brawlback-client.log"))
-    {
-        let _ = writeln!(
-            file,
-            "{timestamp_ms} [{}] {}",
-            sanitize(category, 48),
-            sanitize(message, 2048)
-        );
-    }
+    else {
+        return false;
+    };
+    writeln!(
+        file,
+        "{timestamp_ms} [{}] {}",
+        sanitize(category, 48),
+        sanitize(message, 2048)
+    )
+    .is_ok()
 }
 
 #[tauri::command]
@@ -6036,12 +6039,21 @@ fn client_data_directory(identifier: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| "Could not find the local application data folder".to_string())
 }
 
+// A `--test-player` run keeps its data, logs included, beside the executable.
+fn client_data_directory_for_this_run(identifier: &str) -> Result<PathBuf, String> {
+    if test_player_number_from_args(std::env::args()).is_some() {
+        executable_directory()
+    } else {
+        client_data_directory(identifier)
+    }
+}
+
 fn prepare_client(identifier: &str) -> Result<(), String> {
     bundled_dolphin::initialize()?;
     ensure_dolphin_file_logging()?;
     if test_player_number_from_args(std::env::args()).is_none() {
         let legacy = client_directory()?;
-        let data = client_data_directory(identifier)?;
+        let data = client_data_directory_for_this_run(identifier)?;
         migrate_client_data(&legacy, &data)?;
         let bundled_configs = legacy.join(game_config::BUNDLED_ROOT_NAME);
         let _ = CLIENT_PATHS.set(ClientPaths { data, bundled_configs });
@@ -6053,7 +6065,7 @@ fn prepare_client(identifier: &str) -> Result<(), String> {
 // Windows have no console, so the client would close without saying why. A blocking message box
 // cannot be shown from inside Tauri on Linux either: GTK already runs on the main thread there.
 fn report_startup_failure(identifier: &str, error: &str) {
-    let data = client_data_directory(identifier).ok();
+    let data = client_data_directory_for_this_run(identifier).ok();
     report_startup_failure_at(data.as_deref(), error, |text| {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
@@ -6067,8 +6079,7 @@ fn report_startup_failure(identifier: &str, error: &str) {
 fn report_startup_failure_at(data: Option<&Path>, error: &str, show: impl FnOnce(&str)) {
     eprintln!("Brawlback could not start: {error}");
     let mut text = error.to_string();
-    if let Some(data) = data {
-        append_client_log_in(data, "startup", error);
+    if let Some(data) = data.filter(|data| append_client_log_in(data, "startup", error)) {
         text.push_str(&format!(
             "\n\nThis message is also in the client log in {}",
             data.join("Logs").display()
@@ -6177,6 +6188,16 @@ mod data_migration_tests {
         assert!(log.contains("[startup] Could not find a complete Dolphin folder"));
         assert!(shown.contains("Could not find a complete Dolphin folder"));
         assert!(shown.contains(&root.path().join("Logs").display().to_string()));
+    }
+
+    #[test]
+    fn startup_failure_does_not_point_at_a_log_it_could_not_write() {
+        let root = tempfile::tempdir().unwrap();
+        let not_a_directory = root.path().join("file");
+        fs::write(&not_a_directory, b"").unwrap();
+        let mut shown = String::new();
+        report_startup_failure_at(Some(&not_a_directory), "reason", |text| shown = text.to_string());
+        assert_eq!(shown, "reason");
     }
 
     #[test]
