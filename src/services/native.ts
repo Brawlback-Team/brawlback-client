@@ -7,6 +7,7 @@ import {
   controllerTagSessionFields,
   type ClientState,
   type LauncherUpdateStatus,
+  type PreviousUpdate,
   type DolphinExited,
   type DolphinGame,
   type DolphinStatus,
@@ -77,7 +78,8 @@ export function subscribeLauncherUpdate(onStatus: (status: LauncherUpdateStatus)
 
 export function checkClientUpdate(serverUrl?: string): Promise<void> { return invoke("check_client_update", { serverUrl: serverUrl || null }); }
 export function updatePolicy(busy: boolean): Promise<void> { return invoke("update_policy", { busy }); }
-export function previousUpdateResult(): Promise<string | null> { return invoke("previous_update_result"); }
+export function previousUpdateResult(): Promise<PreviousUpdate | null> { return invoke("previous_update_result"); }
+export function releaseNotes(version: string): Promise<string | null> { return invoke("release_notes", { version }); }
 export function installClientUpdate(): Promise<void> { return invoke("install_client_update", { restart: true }); }
 export function saveClientState(state: ClientState): Promise<void> {
   return invoke("save_client_state", { state });

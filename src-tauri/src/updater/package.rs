@@ -143,6 +143,9 @@ fn extract_package(archive: &Path, destination: &Path, root_name: &str) -> Resul
 #[derive(Debug, Deserialize)]
 pub(super) struct Release {
     pub tag_name: String,
+    // The release notes, as markdown. GitHub sends null when a release has no description.
+    #[serde(default)]
+    pub body: Option<String>,
     pub draft: bool,
     pub prerelease: bool,
     pub assets: Vec<Asset>,
@@ -919,6 +922,7 @@ mod tests {
         });
         Release {
             tag_name: format!("v{version}"),
+            body: None,
             draft: false,
             prerelease: false,
             assets,
