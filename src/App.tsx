@@ -351,6 +351,7 @@ function App() {
             "ws://localhost:8080",
             "ws://15.204.91.26",
             "ws://15.204.91.26:8080",
+            "wss://15.204.91.26",
           ].includes(state.settings?.serverUrl?.trim() ?? "")
             ? defaultSettings.serverUrl
             : state.settings.serverUrl.trim()),

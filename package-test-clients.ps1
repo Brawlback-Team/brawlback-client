@@ -1,6 +1,6 @@
 param(
     [string]$CleanRelease = (Join-Path $PSScriptRoot '..\Project-Plus-Dolphin - Copy\Binary\Clean release'),
-    [string]$PublicServerUrl = 'wss://15.204.91.26'
+    [string]$PublicServerUrl = 'wss://mm.brawlback.gg'
 )
 
 $ErrorActionPreference = 'Stop'
