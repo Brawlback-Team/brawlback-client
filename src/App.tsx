@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AuthenticationRequiredError, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
+import { AuthenticationRequiredError, ServerMaintenanceError, connectSocket, createBrawlbackSession, createLocalTestSession, deleteBrawlbackSession, getProfile, updateProfile } from "./api";
 import type { ClientSettings, GameLobbyState, GameLobbySummary, IncomingChallenge, IncomingLobbyInvite, MatchFound, MatchProbe, ModerationCapabilities, OutgoingChallenge, OutgoingLobbyInvite, PeerPingResult, PresenceStatus, ServerEvent, User } from "./types";
 import {
   buildGameDefinitions,
@@ -121,6 +121,8 @@ function formatErrorMessage(message: string): string {
 
 function App() {
   const testServerOverrideRef = useRef<string | null>(null);
+  // The maintenance notice we're showing, if any, so it stays up and goes away once we reconnect.
+  const maintenanceMessageRef = useRef("");
   const [settings, setSettings] = useState(defaultSettings);
   const [dolphinGames, setDolphinGames] = useState<DolphinGame[]>([]);
   const [dolphinGamesLoaded, setDolphinGamesLoaded] = useState(false);
@@ -531,7 +533,9 @@ function App() {
           if (disposed) return;
           writeClientLog("websocket", "connected");
           setConnected(true);
-          setError((current) => current === "Connection failed" ? "" : current);
+          const maintenanceMessage = maintenanceMessageRef.current;
+          maintenanceMessageRef.current = "";
+          setError((current) => current === "Connection failed" || (maintenanceMessage && current === maintenanceMessage) ? "" : current);
         };
         socketRef.current = socket;
       } catch (reason) {
@@ -542,7 +546,13 @@ function App() {
           setError("Session expired. Sign in again.");
           return;
         }
-        setError("Connection failed");
+        if (reason instanceof ServerMaintenanceError) {
+          maintenanceMessageRef.current = reason.message;
+          setError(reason.message);
+        } else {
+          maintenanceMessageRef.current = "";
+          setError("Connection failed");
+        }
         scheduleReconnect();
       }
     };
@@ -625,7 +635,8 @@ function App() {
   }, [playerMenu]);
 
   useEffect(() => {
-    if (!user || !error) return;
+    // A maintenance notice stays up until we reconnect, instead of fading after a few seconds.
+    if (!user || !error || error === maintenanceMessageRef.current) return;
     const timer = window.setTimeout(() => setError(""), 6000);
     return () => window.clearTimeout(timer);
   }, [error, user]);

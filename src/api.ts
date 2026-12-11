@@ -11,6 +11,10 @@ interface LogoutResult {
 
 export class AuthenticationRequiredError extends Error {}
 
+// The server (or Caddy in front of it) sends a 503 with "maintenance": true while we're doing
+// planned work. The message is whatever the server says, so we can tell players when it'll be back.
+export class ServerMaintenanceError extends Error {}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -197,7 +201,11 @@ export async function connectSocket(
     method: "POST",
     headers: { authorization: `Bearer ${token}` },
   });
-  const ticketPayload = (await ticketResponse.json()) as { ticket?: string; error?: string };
+  const ticketPayload = (await ticketResponse.json()) as { ticket?: string; error?: string; maintenance?: boolean };
+  if (ticketResponse.status === 503 && ticketPayload.maintenance === true) {
+    const message = typeof ticketPayload.error === "string" ? ticketPayload.error.trim().slice(0, 300) : "";
+    throw new ServerMaintenanceError(message || "The Brawlback server is down for maintenance");
+  }
   if (ticketResponse.status === 401)
     throw new AuthenticationRequiredError(ticketPayload.error ?? "Session expired");
   if (!ticketResponse.ok || !ticketPayload.ticket)
