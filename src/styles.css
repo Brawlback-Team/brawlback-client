@@ -3968,8 +3968,19 @@ div.game-config-field > small {
   font-size: var(--text-xs);
 }
 
-.updates-modal { width: min(460px, 92vw); }
 .updates-panel { min-width: 0; color: var(--color-ink); font-size: var(--text-sm); }
 .updates-panel p { margin: 8px 0; overflow-wrap: anywhere; }
 .updates-panel button { padding: 6px 10px; margin: 8px 8px 0 0; border: 1px solid var(--color-rule); }
 .updates-panel progress { display: block; width: 100%; margin-top: 8px; }
+.updates-modal { width: min(560px, 92vw); }
+.updates-panel .update-result { font-weight: 600; }
+/* Release notes can be long, so they scroll on their own instead of growing the modal. */
+.release-notes { margin-top: 12px; border-top: var(--rule-hair) solid var(--color-rule); padding-top: 8px; }
+.release-notes h3 { margin: 0 0 6px; font-size: var(--text-sm); }
+.release-notes-body { max-height: min(45vh, 360px); overflow-y: auto; padding-right: 6px; }
+.release-notes-body h4 { margin: 10px 0 4px; font-size: var(--text-sm); }
+.release-notes-body h4:first-child { margin-top: 0; }
+.release-notes-body ul, .release-notes-body ol { margin: 4px 0; padding-left: 20px; }
+.release-notes-body li { margin: 2px 0; overflow-wrap: anywhere; }
+.release-notes-body code { font-family: ui-monospace, monospace; font-size: 0.9em; }
+.release-notes-body a { color: var(--color-accent); }

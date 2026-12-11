@@ -6147,6 +6147,7 @@ pub fn run() {
             updater::install_client_update,
             updater::update_policy,
             updater::previous_update_result,
+            updater::release_notes,
             start_peer_ping,
             client_runtime_info,
             write_client_log,

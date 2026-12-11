@@ -1,10 +1,13 @@
 import { useId } from "react";
-import type { LauncherUpdateStatus } from "../app-model";
+import type { LauncherUpdateStatus, PreviousUpdate } from "../app-model";
 import { Modal, ModalHeader, useClosingTransition } from "./dialogs/ModalBase";
+import { ReleaseNotes } from "./ReleaseNotes";
 
-export function UpdatesPanel({ status, previousResult, busy, onInstall, onClose }: {
-  status: LauncherUpdateStatus; previousResult?: string | null; busy: boolean;
-  onInstall: () => void; onClose: () => void;
+export function UpdatesPanel({ status, previousResult, notes, busy, onInstall, onClose, onOpenLink }: {
+  status: LauncherUpdateStatus; previousResult?: PreviousUpdate | null;
+  /** Release notes for the version being downloaded, or else the one just installed. */
+  notes?: { version: string; notes: string } | null; busy: boolean;
+  onInstall: () => void; onClose: () => void; onOpenLink: (url: string) => void;
 }) {
   const titleId = useId();
   const { closing, finish } = useClosingTransition();
@@ -22,10 +25,11 @@ export function UpdatesPanel({ status, previousResult, busy, onInstall, onClose 
   return <Modal className="updates-modal" labelledBy={titleId} closing={closing} onCancel={close} trapFocus>
     <ModalHeader title="Updates" titleId={titleId} onClose={close} closeLabel="Close updates" />
     <div className="updates-panel">
+      {previousResult && <p role="status" className={previousResult.succeeded ? "update-result" : undefined}>{previousResult.message}</p>}
       <p role="status">{labels[status.phase]}</p>
       {status.phase === "downloading" && <progress aria-label="Client update download" max={status.total || 1} value={status.total ? status.downloaded : undefined} />}
-      {previousResult && <p role="status">{previousResult}</p>}
       {status.message && <p role="status">{status.message}</p>}
+      {notes && <ReleaseNotes key={notes.version} notes={notes.notes} title={`What's new in ${notes.version}`} onOpenLink={onOpenLink} />}
       {status.phase === "ready" && <p>The client update will install when you exit, or you can restart now.</p>}
       {status.phase === "ready" && <button disabled={busy} onClick={onInstall}>Restart to update</button>}
       {busy && status.phase === "ready" && <p>Finish the current activity to install.</p>}

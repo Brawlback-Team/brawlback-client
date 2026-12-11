@@ -23,6 +23,7 @@ import {
   type ChatLine,
   type ClientState,
   type LauncherUpdateStatus,
+  type PreviousUpdate,
   type GameConfigExportProgress,
   type CreateLobbySubmission,
   type DolphinGame,
@@ -54,6 +55,7 @@ import {
   updatePolicy,
   previousUpdateResult,
   installClientUpdate,
+  releaseNotes,
   launchDolphinMatch,
   launchOfflineGame,
   launchReplay,
@@ -175,7 +177,7 @@ function App() {
   const [replayFolder, setReplayFolder] = useState("");
   const [replayFilter, setReplayFilter] = useState("");
   const [replayLoading, setReplayLoading] = useState(false);
-  const [previousClientUpdate, setPreviousClientUpdate] = useState<string | null>(null);
+  const [previousClientUpdate, setPreviousClientUpdate] = useState<PreviousUpdate | null>(null);
   const [launcherUpdate, setLauncherUpdate] = useState<LauncherUpdateStatus>({ phase: "idle", version: "", downloaded: 0, total: 0, message: null });
   const socketRef = useRef<WebSocket | null>(null);
   const settingsRef = useRef(settings);
@@ -1391,6 +1393,8 @@ function App() {
       const previous = await previousUpdateResult();
       if (disposed) return;
       setPreviousClientUpdate(previous);
+      // First launch after an update: pop the same modal open to say it worked and show what's new.
+      if (previous) setShowUpdates(true);
       if (!import.meta.env.DEV && !testServerOverrideRef.current) await checkClientUpdate(settingsRef.current.serverUrl);
     })().catch((reason) => { if (!disposed) setLauncherUpdate({ phase: "error", version: "", downloaded: 0, total: 0, message: String(reason) }); });
     return () => { disposed = true; unsubscribe?.(); };
@@ -1406,13 +1410,27 @@ function App() {
       setShowUpdates(true);
     }
   }, [launcherUpdate.phase, launcherUpdate.version, updateBusy]);
+  // Notes for the update on its way, or else for the one we just installed. Only one is shown,
+  // so we only fetch that one.
+  const notesVersion = (launcherUpdate.phase === "downloading" || launcherUpdate.phase === "ready") && launcherUpdate.version
+    ? launcherUpdate.version
+    : previousClientUpdate?.succeeded ? previousClientUpdate.version : "";
+  const [updateNotes, setUpdateNotes] = useState<{ version: string; notes: string } | null>(null);
+  useEffect(() => {
+    if (!notesVersion || updateNotes?.version === notesVersion) return;
+    let disposed = false;
+    releaseNotes(notesVersion)
+      .then((notes) => { if (!disposed && notes) setUpdateNotes({ version: notesVersion, notes }); })
+      .catch((reason) => writeClientLog("updater", `Could not load release notes: ${String(reason)}`));
+    return () => { disposed = true; };
+  }, [notesVersion, updateNotes?.version]);
   async function installUpdate() {
     if (updateBusy) return;
     setLauncherUpdate((status) => ({ ...status, phase: "installing", message: null }));
     try { await installClientUpdate(); }
     catch (reason) { setLauncherUpdate((status) => ({ ...status, phase: "ready", message: String(reason) })); }
   }
-  const updatePanel = showUpdates && <UpdatesPanel previousResult={previousClientUpdate} status={launcherUpdate} busy={updateBusy} onInstall={() => void installUpdate()} onClose={() => setShowUpdates(false)} />;
+  const updatePanel = showUpdates && <UpdatesPanel previousResult={previousClientUpdate} status={launcherUpdate} notes={updateNotes?.version === notesVersion ? updateNotes : null} busy={updateBusy} onInstall={() => void installUpdate()} onClose={() => setShowUpdates(false)} onOpenLink={(url) => void openExternalUrl(url)} />;
 
   const overlays = <>
     {updatePanel}

@@ -12,6 +12,13 @@ export interface LauncherUpdateStatus {
   message: string | null;
 }
 
+/** How the last update went, read once on the first launch after installing it. */
+export interface PreviousUpdate {
+  message: string;
+  version: string;
+  succeeded: boolean;
+}
+
 /** Bytes a zipped config export has written so far, out of its total. */
 export interface GameConfigExportProgress {
   written: number;

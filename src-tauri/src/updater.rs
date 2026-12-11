@@ -62,8 +62,16 @@ pub fn update_policy(state: State<'_, UpdateState>, busy: bool) {
     );
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviousUpdate {
+    message: String,
+    version: String,
+    succeeded: bool,
+}
+
 #[tauri::command]
-pub fn previous_update_result(app: tauri::AppHandle) -> Result<Option<String>, String> {
+pub fn previous_update_result(app: tauri::AppHandle) -> Result<Option<PreviousUpdate>, String> {
     let data_directory = app
         .path()
         .app_data_dir()
@@ -75,13 +83,15 @@ pub fn previous_update_result(app: tauri::AppHandle) -> Result<Option<String>, S
     let expected: String = serde_json::from_slice(&fs::read(&path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     fs::remove_file(path).map_err(|e| e.to_string())?;
-    if expected == env!("CARGO_PKG_VERSION") {
+    let succeeded = expected == env!("CARGO_PKG_VERSION");
+    if succeeded {
         cleanup_update_cache(&data_directory);
     }
-    Ok(Some(verification_message(
-        &expected,
-        env!("CARGO_PKG_VERSION"),
-    )))
+    Ok(Some(PreviousUpdate {
+        message: verification_message(&expected, env!("CARGO_PKG_VERSION")),
+        version: expected,
+        succeeded,
+    }))
 }
 
 fn cleanup_update_cache(data_directory: &std::path::Path) {
@@ -135,13 +145,15 @@ enum ResolvedUpdate {
     },
 }
 
-fn try_github_update(
+fn client_repository() -> &'static str {
+    option_env!("BRAWLBACK_CLIENT_REPOSITORY").unwrap_or("Brawlback-Team/brawlback-client")
+}
+
+/// Fetches one release from the GitHub API. `path` is "latest" or "tags/<tag>".
+fn fetch_github_release(
     repository: &str,
-    current_version: &str,
-    os: &str,
-    arch: &str,
-) -> Option<ResolvedUpdate> {
-    use std::io::Read;
+    path: &str,
+) -> Option<(package::Release, reqwest::blocking::Client, Option<String>)> {
     if repository.split('/').count() != 2
         || repository.split('/').any(|part| part.is_empty())
         || !repository
@@ -160,7 +172,7 @@ fn try_github_update(
         .ok()
         .filter(|t| !t.trim().is_empty());
     let mut request = client.get(format!(
-        "https://api.github.com/repos/{repository}/releases/latest"
+        "https://api.github.com/repos/{repository}/releases/{path}"
     ));
     if let Some(token) = &token {
         request = request.bearer_auth(token);
@@ -169,7 +181,35 @@ fn try_github_update(
     if !response.status().is_success() {
         return None;
     }
-    let release: package::Release = response.json().ok()?;
+    let release = response.json().ok()?;
+    Some((release, client, token))
+}
+
+/// The markdown notes from a version's GitHub release, if it has any.
+#[tauri::command]
+pub async fn release_notes(version: String) -> Result<Option<String>, String> {
+    // Versions only ever look like 1.2.3, so anything else shouldn't end up in the URL.
+    if Version::parse(&version).is_err() {
+        return Err("Invalid version".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        fetch_github_release(client_repository(), &format!("tags/v{version}"))
+            .and_then(|(release, _, _)| release.body)
+            .map(|notes| notes.trim().replace("\r\n", "\n"))
+            .filter(|notes| !notes.is_empty())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn try_github_update(
+    repository: &str,
+    current_version: &str,
+    os: &str,
+    arch: &str,
+) -> Option<ResolvedUpdate> {
+    use std::io::Read;
+    let (release, client, token) = fetch_github_release(repository, "latest")?;
     match package::select_for_platform(&release, current_version, os, arch) {
         PlatformRelease::Current => Some(ResolvedUpdate::Current),
         PlatformRelease::Unavailable => None,
@@ -242,8 +282,7 @@ async fn check_and_download(
         .filter(|value| !value.trim().is_empty())
         .or_else(super::configured_server_url);
     tauri::async_runtime::spawn_blocking(move || {
-        let repository =
-            option_env!("BRAWLBACK_CLIENT_REPOSITORY").unwrap_or("Brawlback-Team/brawlback-client");
+        let repository = client_repository();
         let current_version = env!("CARGO_PKG_VERSION");
         let os = std::env::consts::OS;
         let arch = std::env::consts::ARCH;

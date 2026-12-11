@@ -298,7 +298,26 @@ export function DesignGallery() {
     {scenario === "setup-games" && <GameSetup settings={settings} onChange={setSettings} onClose={() => choose("play")} files={setupFiles} />}
     {scenario === "create-lobby" && <CreateLobbyDialog defaultGame="project-plus" displayName={self.display_name} settings={settings} games={games} isAvailable={() => true} onSubmit={(submission) => { setSettings((current) => ({ ...current, latencyOverrideEnabled: submission.latencyOverrideEnabled, latencyOverrideDelay: submission.latencyOverrideDelay, latencyOverrideRollback: submission.latencyOverrideRollback })); choose("play"); }} onClose={() => choose("play")} />}
     {scenario === "password-lobby" && <PasswordLobbyDialog lobby={lobbies[1]} onJoin={() => choose("play")} onClose={() => choose("play")} />}
-    {scenario === "update" && <UpdatesPanel status={{ phase: "downloading", version: "0.2.0", downloaded: 62, total: 100, message: null }} busy={false} onInstall={() => undefined} onClose={() => choose("play")} />}
+    {scenario === "update" && (
+        <UpdatesPanel
+          status={{
+            phase: "downloading",
+            version: "0.2.0",
+            downloaded: 62,
+            total: 100,
+            message: null,
+          }}
+          notes={{
+            version: "0.2.0",
+            notes:
+              "- Fixed security vulnerability\n- Fixed hotkeys being empty on some setups",
+          }}
+          busy={false}
+          onInstall={() => undefined}
+          onClose={() => choose("play")}
+          onOpenLink={() => undefined}
+        />
+      )}
   </>;
 
   const picker =
